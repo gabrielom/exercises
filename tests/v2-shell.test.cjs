@@ -311,7 +311,79 @@ scenarios.panel = async browser => {
   await ctx.close();
 };
 
-// ————— 6. between the classic app and v2 —————
+// ————— 6. a visit the system ends —————
+// A phone that runs out of memory closes the page without a word. The next
+// visit has to be able to say so, and to say what the page was doing.
+scenarios.ended = async browser => {
+  const A = build('A', 1000);
+  await serve(A);
+  const { ctx, errors } = await profile(browser);
+  const endings = page => page.evaluate(() => JSON.parse(localStorage.getItem('exv2.diag.endings') || '[]'));
+  const settled = page => until(page, () => {
+    const all = JSON.parse(localStorage.getItem('exv2.diag.visits') || '{}');
+    return Object.keys(all).length >= 1 && document.visibilityState === 'visible';
+  });
+
+  // Left in the ordinary way: nothing to report.
+  let page = await ctx.newPage();
+  await page.goto(V2);
+  await started(page);
+  await settled(page);
+  await page.goto(CLASSIC + '?classic=1');
+  await page.waitForSelector('nav.tabbar');
+  await page.goto(V2);
+  await started(page);
+  await settled(page);
+  check('a visit that was left leaves no note behind', (await endings(page)).length === 0 && (await page.evaluate(() => globalThis.__exv2.lastVisit)) === null);
+
+  // A second window while the first is still open: the first is not mistaken for a dead one.
+  const second = await ctx.newPage();
+  await second.goto(V2);
+  await started(second);
+  await settled(second);
+  await sleep(300);
+  check('a window that is still open is not taken for an ended visit',
+    (await endings(second)).length === 0 && (await second.evaluate(() => globalThis.__exv2.lastVisit)) === null
+    && (await second.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('exv2.diag.visits'))).length)) === 2);
+  await second.close();
+
+  // The app says what it is doing, and then the page dies.
+  await page.evaluate(() => {
+    globalThis.__exv2.report('doing', '"load all"');
+    globalThis.__exv2.report('figures', '{"listed":122,"decoded":80}');
+  });
+  const cdp = await ctx.newCDPSession(page);
+  const crashed = new Promise(resolve => page.once('crash', resolve));
+  cdp.send('Page.crash').catch(() => {});
+  await crashed;
+  await page.close().catch(() => {});
+
+  page = await ctx.newPage();
+  await page.goto(V2);
+  await started(page);
+  await until(page, () => !!globalThis.__exv2.lastVisit);
+  const last = await page.evaluate(() => globalThis.__exv2.lastVisit);
+  check('a visit that ended in view is noticed at the next start, with what it was doing',
+    last.values.doing === 'load all' && last.values.figures.decoded === 80 && last.values.standin.label === 'A', JSON.stringify(last.values));
+  await page.click('#openPanel');
+  await page.waitForSelector('#copyReport');
+  const text = await page.textContent('#panel');
+  check('the panel says so', /Visits the system ended/.test(text) && /during load all · 80 of 122 figures decoded/.test(text));
+  await page.close();
+
+  // It is told once, and kept for the report.
+  page = await ctx.newPage();
+  await page.goto(V2);
+  await started(page);
+  await settled(page);
+  await sleep(300);
+  check('it is noticed once and kept for the report',
+    (await page.evaluate(() => globalThis.__exv2.lastVisit)) === null && (await endings(page)).length === 1);
+  check('no page errors', errors.length === 0, errors.join(' | '));
+  await ctx.close();
+};
+
+// ————— 7. between the classic app and v2 —————
 scenarios.classic = async browser => {
   const A = build('A', 1000), broken = build('broken', 2000);
   await serve(A);

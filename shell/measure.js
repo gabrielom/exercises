@@ -313,6 +313,7 @@ function report() {
     },
     launches: ls.get("exv2.diag.launches", []),
     compileRuns: ls.get("exv2.diag.compiles", []),
+    endedInView: ls.get("exv2.diag.endings", []),     // visits the system ended, with what the app had last reported
     app: shell.values,
     tailCallBug: local.tailCall, serverHeaders: local.headers, logicOnly: local.logic,
     classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage },
@@ -323,6 +324,13 @@ function report() {
 }
 
 // ————— the panel —————
+// One line for a visit that the system ended: what was running, and how far the figures had got.
+function endedDoing(e) {
+  const v = e.values || {};
+  const figures = v.figures ? `${v.figures.decoded} of ${v.figures.listed} figures decoded` : "no figures decoded";
+  return (v.doing ? "during " + v.doing : "nothing running") + " · " + figures;
+}
+
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const row = (label, value, cls = "") => `<div class="row ${cls}"><b>${esc(label)}</b><span>${esc(value)}</span></div>`;
 const yes = (label, ok, extra = "") => row(label, (ok ? "yes" : "no") + (extra ? " · " + extra : ""), ok ? "good" : "bad");
@@ -345,6 +353,7 @@ function render() {
   const paints = Object.fromEntries(performance.getEntriesByType("paint").map(p => [p.name, round(p.startTime)]));
   const t = local.tailCall, h = local.headers, s = local.storage;
   const launchOn = ls.get("exv2.launch", null) === 1;
+  const endings = ls.get("exv2.diag.endings", []);
 
   let html = `<div class="inner">
     <header><h2>Measurements</h2><button class="btn" id="closePanel" type="button">Done</button></header>
@@ -393,6 +402,9 @@ function render() {
       ${v.timer ? row("Timer", `${v.timer.lateMs} ms late · chime ${v.timer.chimePlayed ? "played" : "silent"} · wake lock ${v.timer.wakeLock}`, v.timer.chimePlayed && v.timer.wakeLock === "held" ? "good" : "") : row("Timer", "tap Timer 10 s")}
       ${v.text ? row("Typed", v.text.typed + " characters") : row("Text field", "type a word")}
     </div>
+    ${endings.length ? `<h3>Visits the system ended</h3>
+    <div class="card">${endings.map(e => row(new Date(e.at).toLocaleString(), endedDoing(e), "bad")).join("")}</div>
+    <p>Each of these stopped while the page was in view, without being left or closed. The usual cause is the system taking the memory back.</p>` : ""}
 
     <h3>Browser</h3>
     <div class="card">

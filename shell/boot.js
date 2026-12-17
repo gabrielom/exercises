@@ -38,11 +38,14 @@ const shell = globalThis.__exv2 = {
   install: null,         // { first, files, bytes, ms } for the download this launch did, if any
   figures: [], figureBase: "../img/gen/", fonts: {},
   controlled: false,     // whether v2's own worker answers this page's requests
+  lastVisit: null,       // the visit before this one, if the system ended it while it was in view
   errors: [],
   listeners: new Set(),
   ready() { this._ready && this._ready(); },
   report(key, json) {
     try { this.values[key] = JSON.parse(json); } catch { this.values[key] = String(json); }
+    visit.values[key] = this.values[key];
+    keepVisit();
     this.changed();
   },
   changed() { for (const fn of this.listeners) { try { fn(); } catch { /* a listener's problem */ } } },
@@ -54,6 +57,52 @@ addEventListener("error", e => shell.errors.push(String(e.message || e.error || 
 document.addEventListener("securitypolicyviolation", e =>
   shell.errors.push("blocked by the content security policy: " + e.violatedDirective + " " + (e.blockedURI || "inline")));
 addEventListener("unhandledrejection", e => shell.errors.push(String((e.reason && e.reason.message) || e.reason)));
+
+// ————— how the visit before this one ended —————
+// A phone that runs out of memory closes the page without a word, and whatever
+// the page had measured goes with it. So every visit keeps a note while it
+// lasts: when it began, whether it is in view, and what the app last reported.
+// Leaving in the ordinary way takes the note back.
+//
+// A note left behind is not proof by itself: its page may still be open in
+// another window. Each visit therefore also holds a lock, which the browser
+// lets go when the page is gone, however it went. A note that says "in view"
+// and whose lock nobody holds is a visit the system ended.
+const VISITS = "exv2.diag.visits", ENDINGS = "exv2.diag.endings";
+const visitId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const visit = { at: new Date().toISOString(), inView: document.visibilityState === "visible", values: {} };
+const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; } };
+function keepVisit(gone = false) {
+  try {
+    const all = stored(VISITS, {});
+    if (gone) delete all[visitId]; else all[visitId] = visit;
+    localStorage.setItem(VISITS, JSON.stringify(all));
+  } catch { /* private mode */ }
+}
+(async function earlierVisits() {
+  try {
+    if (!navigator.locks) return;
+    navigator.locks.request("exv2-visit-" + visitId, () => new Promise(() => {}));   // held for as long as this page lives
+    const held = new Set((await navigator.locks.query()).held.map(l => l.name));
+    const all = stored(VISITS, {}), endings = stored(ENDINGS, []);
+    for (const [id, v] of Object.entries(all)) {
+      if (id === visitId || held.has("exv2-visit-" + id)) continue;
+      if (v && v.inView) {
+        const ended = { at: v.at, noticed: visit.at, values: v.values || {} };
+        endings.push(ended);
+        if (!shell.lastVisit || ended.at > shell.lastVisit.at) shell.lastVisit = ended;
+      }
+      delete all[id];
+    }
+    localStorage.setItem(VISITS, JSON.stringify(all));
+    if (shell.lastVisit) localStorage.setItem(ENDINGS, JSON.stringify(endings.slice(-5)));
+    shell.changed();
+  } catch { /* no locks or no storage here: nothing to say */ }
+})();
+keepVisit();
+document.addEventListener("visibilitychange", () => { visit.inView = document.visibilityState === "visible"; keepVisit(); });
+addEventListener("pagehide", () => keepVisit(true));
+addEventListener("pageshow", e => { if (e.persisted) keepVisit(); });
 
 // ————— the classic app's launch switch —————
 // The classic start page may have sent us here ("open v2 when the app starts").

@@ -217,6 +217,7 @@ fun Spike() {
                     val audio = primeAudio()
                     secondsLeft = 10
                     scope.launch {
+                        doing("timer")
                         val lock = requestWakeLock()
                         val total = 10_000.0
                         val start = nowMs()
@@ -235,6 +236,7 @@ fun Spike() {
                             "timer",
                             "{\"lateMs\":${late.roundToInt()},\"audioStarted\":$audio,\"chimePlayed\":$rang,\"wakeLock\":\"$lock\"}",
                         )
+                        doing("")
                     }
                 }
             }
@@ -248,6 +250,7 @@ fun Spike() {
                 if (!busy) {
                     busy = true
                     scope.launch {
+                        doing("load all")
                         val t0 = nowMs()
                         var n = 0
                         for (name in names) {
@@ -255,9 +258,11 @@ fun Spike() {
                             n++
                             status = "Decoding $n of ${names.size}"
                             if (n % 3 == 0) withFrameNanos { }   // let a frame through
+                            if (n % 10 == 0) store.report(names.size)
                         }
                         val wall = nowMs() - t0
                         store.report(names.size, wall)
+                        doing("")
                         status = "${store.images.size} decoded in ${(wall / 100).roundToInt() / 10.0} s"
                         busy = false
                     }
@@ -268,9 +273,11 @@ fun Spike() {
                     busy = true
                     scope.launch {
                         status = "Scrolling…"
+                        doing("scroll test")
                         val result = scrollTest(grid, density)
                         shellReport("scroll", result.json)
                         store.report(names.size)
+                        doing("")
                         status = result.summary
                         busy = false
                     }
@@ -333,6 +340,13 @@ private fun Tile(name: String, store: FigureStore, c: Palette, label: TextStyle)
         )
     }
 }
+
+/**
+ * Says what is running. The shell keeps it across visits: a phone that runs out
+ * of memory closes the page without a word, and the next visit can then tell
+ * what the page was doing.
+ */
+private fun doing(what: String) = shellReport("doing", "\"$what\"")
 
 private class ScrollResult(val json: String, val summary: String)
 

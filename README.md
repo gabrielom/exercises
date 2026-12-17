@@ -19,6 +19,27 @@ hamstrings · front split · pancake & glutes) — built from the
 - Installable: open the live URL on your phone → share menu → **Add to Home Screen** → launches standalone and works offline.
 - No build step, no framework, no dependencies.
 
+## Two versions: classic 1.99 and the v2 preview
+
+The app described above is the **classic** version. It used to count builds
+(v99); it is now **1.99**, build 100, and stays the app in daily use.
+
+**v2** is a rewrite in Kotlin Multiplatform and WebAssembly, built milestone by
+milestone from the roadmap. It lives beside the classic app at
+https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
+
+- In the classic app, **History → Settings → Try v2** opens it. The first time
+  it downloads about 4 MB with a progress bar; after that it starts from the
+  device, offline too.
+- In v2, **‹ Classic** leads back, and **Measure** has a switch, "Open v2 when
+  the app starts". If v2 ever fails to start, the app opens the classic version
+  again by itself.
+- For now v2 is milestone 0: a spike that exists to be measured on real
+  devices. It reads the size of your stored data and changes none of it.
+
+What each milestone found is in [`docs/rewrite/`](docs/rewrite/README.md).
+Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).
+
 ## Enable GitHub Pages (one-time)
 
 Repo **Settings → Pages → Build and deployment → Source: Deploy from a branch → `main` / `(root)` → Save**.
@@ -61,13 +82,21 @@ js/app.js             grid, fullscreen auto-advancing player, history, export/im
 js/routine.js         guided hold / rest routine player
 js/store.js           localStorage state + logging
 js/sync.js            optional private-gist cross-device sync
-img/gen/              120 generated exercise figures (transparent WebP)
+js/launch.js          the "open v2 when the app starts" switch, with its fallback
+img/gen/              122 generated exercise figures (transparent WebP)
 tools/genimages.mjs   figure generator (Gemini "Nano Banana")
 tools/optimize.mjs    png → transparent 768px WebP
 sw.js                 offline cache (bump VERSION to deploy updates)
 manifest.webmanifest  PWA manifest
 PLAN.html             project plan & full routine table
 docs/HANDOFF.md       initial reference handoff (from the original build thread)
+
+shell/                v2: hand-written start page, start script, worker, measurements
+spike/                v2: milestone 0's Kotlin modules (logic, platform, compose)
+tools/assemble-v2.mjs v2: builds the v2/ folder and its release.json
+v2/                   v2 as served. Generated: never edit it by hand
+tests/                browser tests (Playwright) and a server that behaves like Pages
+docs/rewrite/         what each milestone of the rewrite found
 ```
 
 ## Reference

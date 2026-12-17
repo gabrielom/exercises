@@ -3,6 +3,10 @@
 // (the hand-written page, start script and worker) and the two Kotlin builds.
 //
 //   node tools/assemble-v2.mjs            after ./gradlew …wasmJsBrowserDistribution
+//   node tools/assemble-v2.mjs --prebuilt v2 --out /tmp/v2
+//                                         the shell as it is now, around the app
+//                                         files of an earlier build (for working
+//                                         on shell/ where Compose cannot be built)
 //
 // What it does, in order:
 //   1. copies shell/ (without its probe sources);
@@ -35,9 +39,14 @@ for (let i = 2; i < process.argv.length; i++) {
   args[k] = v !== undefined ? v : (process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[++i] : true);
 }
 const inRoot = p => path.resolve(ROOT, p);
-const APP = inRoot(args.app || "spike/compose/build/dist/wasmJs/productionExecutable");
-const LOGIC = args.logic === "none" ? null : inRoot(args.logic || "spike/logic/build/dist/wasmJs/productionExecutable");
+// --prebuilt <folder>: take app/ and logic/ from an assembled v2 folder. Its
+// Skia loader has been rewritten already, which is checked instead of redone.
+const PREBUILT = args.prebuilt ? inRoot(args.prebuilt) : null;
+const APP = PREBUILT ? path.join(PREBUILT, "app") : inRoot(args.app || "spike/compose/build/dist/wasmJs/productionExecutable");
+const LOGIC = args.logic === "none" ? null
+  : PREBUILT ? path.join(PREBUILT, "logic") : inRoot(args.logic || "spike/logic/build/dist/wasmJs/productionExecutable");
 const OUT = inRoot(args.out || "v2");
+if (PREBUILT && OUT === PREBUILT) throw new Error("--prebuilt and --out are the same folder");
 const QUICK = !!args.quick;                       // local test runs: skip the slow Brotli pass
 
 const git = (...a) => execFileSync("git", a, { cwd: ROOT, encoding: "utf8" }).trim();
@@ -147,6 +156,15 @@ function withoutTailCalls(source) {
   return { text: out, patched };
 }
 
+// For --prebuilt: the same file after the rewrite. Every wrapper must have the
+// rewritten shape.
+function alreadyWithoutTailCalls(source) {
+  const shape = /^export let (\w+) = \(\.\.\.a\) => \{ try \{ return \(\1 = loadedWasm\._\["\1"\]\)\(\.\.\.a\) \} catch \(e\) \{ throw e \} \}$/;
+  const wrappers = source.split("\n").filter(l => l.startsWith("export let "));
+  if (!wrappers.length || !wrappers.every(l => shape.test(l))) throw new Error("skiko.mjs in the prebuilt folder does not have the Safari workaround");
+  return { text: source, patched: wrappers.length };
+}
+
 // ————— 0. a clean output folder —————
 // Only ever wipe a folder this script made.
 if (exists(OUT)) {
@@ -158,7 +176,7 @@ if (exists(OUT)) {
 fs.mkdirSync(OUT, { recursive: true });
 
 // ————— 1. the shell —————
-const SHELL = inRoot("shell");
+const SHELL = inRoot(args.shell || "shell");       // --shell: another copy of it, for experiments
 const NOT_SHIPPED = /^probes\//;                  // sources of the tiny test modules embedded in the scripts
 for (const rel of listFiles(SHELL)) {
   if (!NOT_SHIPPED.test(rel)) put(rel, read(path.join(SHELL, rel)));
@@ -173,7 +191,7 @@ let patchedWrappers = 0;
 for (const rel of appFiles) {
   let bytes = read(path.join(APP, rel));
   if (rel === "skiko.mjs") {
-    const fixed = withoutTailCalls(bytes.toString("utf8"));
+    const fixed = (PREBUILT ? alreadyWithoutTailCalls : withoutTailCalls)(bytes.toString("utf8"));
     patchedWrappers = fixed.patched;
     bytes = Buffer.from(fixed.text, "utf8");
   }
@@ -278,7 +296,7 @@ const release = {
 put("release.json", JSON.stringify(release, null, 1) + "\n");
 
 // ————— report —————
-const kb = n => (n / 1024).toFixed(1).padStart(9) + " kB";
+const kb = n => (n / 1000).toFixed(1).padStart(9) + " kB";   // 1 kB = 1000 bytes
 const line = (p, f) => `  ${p.padEnd(34)}${kb(f.size)}${kb(f.gzip)}${f.br ? kb(f.br) : ""}`;
 console.log(`v2 ${VERSION} · ${id} · seq ${SEQ} · commit ${COMMIT.slice(0, 7)}`);
 console.log(`  ${"file".padEnd(34)}${"size".padStart(12)}${"gzip".padStart(12)}${QUICK ? "" : "Brotli".padStart(12)}`);

@@ -33,4 +33,5 @@ dependencyResolutionManagement {
 rootProject.name = "exercises"
 
 include(":spike:logic")
+include(":spike:platform")
 include(":spike:compose")

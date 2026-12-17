@@ -20,8 +20,12 @@ kotlin {
 
     sourceSets {
         wasmJsMain.dependencies {
+            implementation(project(":spike:platform"))
+            // Foundation only: no Material. The app draws its own sage theme.
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
+            // Column, Row and padding live here, and foundation does not pass it on.
+            implementation(libs.compose.foundation.layout)
             implementation(libs.compose.ui)
             implementation(libs.kotlinx.browser)
             implementation(libs.kotlinx.coroutines.core)

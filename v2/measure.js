@@ -9,9 +9,10 @@
 const SCOPE = new URL("./", location.href);
 const $ = id => document.getElementById(id);
 const round = n => Math.round(n);
-const kb = n => (n / 1024).toFixed(n < 10240 ? 1 : 0) + " kB";
-const mb = n => (n / 1048576).toFixed(2) + " MB";
-const size = n => (n >= 1048576 ? mb(n) : kb(n));
+// Sizes in thousands and millions of bytes, as browsers and stores show them.
+const kb = n => (n / 1000).toFixed(n < 10000 ? 1 : 0) + " kB";
+const mb = n => (n / 1e6).toFixed(2) + " MB";
+const size = n => (n >= 1e6 ? mb(n) : kb(n));
 
 let shell = null;
 let tools = null;

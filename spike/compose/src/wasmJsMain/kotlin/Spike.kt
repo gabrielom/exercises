@@ -224,7 +224,8 @@ fun Spike() {
                             val left = total - (nowMs() - start)
                             if (left <= 0) break
                             secondsLeft = ceil(left / 1000).toInt()
-                            delay(100)
+                            // Never sleep past the end: "late" below is then the timer's own error.
+                            delay(minOf(100.0, left).toLong().coerceAtLeast(1L))
                         }
                         val late = nowMs() - start - total
                         val rang = chime()
@@ -364,5 +365,6 @@ private suspend fun scrollTest(grid: LazyGridState, density: Float): ScrollResul
     val percent = (within * 1000).roundToInt() / 10.0
     val json = "{\"frames\":${sorted.size},\"seconds\":${tenth((nowMs() - started) / 1000)}," +
         "\"within16_7\":$percent,\"p50\":${tenth(at(0.5))},\"p95\":${tenth(at(0.95))},\"max\":${tenth(sorted.last())}}"
-    return ScrollResult(json, "$percent% of ${sorted.size} frames in 16.7 ms · p95 ${tenth(at(0.95))} ms")
+    // Short enough for the status line on a phone; the full numbers are in the report.
+    return ScrollResult(json, "${percent.roundToInt()}% in 16.7 ms · p95 ${at(0.95).roundToInt()} ms")
 }

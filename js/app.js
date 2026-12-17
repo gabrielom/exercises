@@ -1346,6 +1346,7 @@ const ICON_SET = {
   import: '<path d="M12 20V9m0 0l-4.5 4.5M12 9l4.5 4.5M5 4h14"/>',
   trash: '<path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6"/>',
   copy: '<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M6 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1"/>',
+  spark: '<path d="M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9z"/>',
 };
 const setIcon = (name, size) =>
   `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor"
@@ -1395,6 +1396,7 @@ function renderGear() {
         <span class="set-text"><b>Version <span class="tnum" id="appVer">…</span></b><small id="verSub">${EMBEDDED ? 'Desktop app · install a new build to update' : 'Checking…'}</small></span>
         ${EMBEDDED ? '' : '<button class="ghostpill" data-act="update">Check</button>'}
       </div>
+      ${EMBEDDED ? '' : dataRow('open-v2', 'spark', 'Try v2', 'Preview of the rewrite · this classic version stays as it is')}
     </div>
     <div class="verline diag" id="layoutDiag" hidden>${layoutReport()}</div>
     <input type="file" id="importFile" accept="application/json" hidden>
@@ -1409,11 +1411,11 @@ function renderGear() {
     const at = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     if (v.stale) {
       el.classList.add('stale');
-      if (sub) sub.textContent = `${v.ready || 'An update'} is ready · checked ${at}`;
+      if (sub) sub.textContent = `${v.ready ? `Build ${v.ready.slice(1)}` : 'An update'} is ready · checked ${at}`;
       const btn = view.querySelector('button[data-act="update"]');
       if (btn) { btn.textContent = 'Update'; btn.classList.add('accent'); }
     } else if (sub) {
-      sub.textContent = `Up to date · checked ${at}`;
+      sub.textContent = `Classic · build ${BUILD.slice(1)} · up to date · checked ${at}`;
     }
   });
 
@@ -1449,6 +1451,19 @@ async function checkForUpdate() {
   } catch {
     toast('Could not check — no connection?');
   }
+}
+
+// The rewrite lives beside this app, at v2/, with a worker of its own. It has to
+// download once before it can start offline, so say so rather than hand an
+// offline device a browser error page.
+async function openV2() {
+  let installed = false;
+  try {
+    const reg = await navigator.serviceWorker?.getRegistration('v2/');
+    installed = !!reg?.active && reg.scope.endsWith('/v2/');   // not this app's own, wider registration
+  } catch { /* no workers here */ }
+  if (!installed && navigator.onLine === false) { toast('v2 needs a connection the first time'); return; }
+  location.href = 'v2/';
 }
 
 function agoLabel(ts) {
@@ -1899,6 +1914,7 @@ view.addEventListener('click', e => {
   if (act === 'gear') { state.hView = 'gear'; renderHistory(); scrollTo(0, 0); return; }
   if (act === 'weights') { state.hView = state.hView === 'weights' ? 'list' : 'weights'; renderHistory(); return; }
   if (act === 'update') { checkForUpdate(); return; }
+  if (act === 'open-v2') { openV2(); return; }
   if (act === 'h-back') { state.hView = 'list'; renderHistory(); scrollTo(0, 0); return; }
   if (actBtn.dataset.act === 'export') doExport();
   else if (actBtn.dataset.act === 'import') view.querySelector('#importFile').click();
@@ -2084,6 +2100,31 @@ applyTheme();
 render();
 if (sync.connected()) sync.schedule(1500); // pull other devices' sets shortly after open
 
+// v2 was set to open at launch and did not come up. js/launch.js noticed,
+// stayed here and turned the switch off; say so once.
+try {
+  if (localStorage.getItem('exv2.fellBack')) {
+    localStorage.removeItem('exv2.fellBack');
+    setTimeout(() => toast('v2 did not start. Back on the classic version.'), 500);
+  }
+} catch { /* private mode */ }
+
+// One number for the rewrite to be measured against: how long this app takes,
+// on this device, from the start of navigation to its first painted screen.
+// The measurement page in v2/ reads it and nothing else does. The key sits
+// outside the exercises. prefix on purpose, so export and sync never see it.
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  try {
+    localStorage.setItem('exdiag.classic', JSON.stringify({
+      build: BUILD,
+      ms: Math.round(performance.now()),
+      at: Date.now(),
+      installed: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true,
+      fromWorker: !!navigator.serviceWorker?.controller,
+    }));
+  } catch { /* private mode */ }
+}));
+
 // ————— updates —————
 // Everything is served cache-first, so a deploy only reaches the device once a
 // new service worker takes over. Left to itself iOS can sit on the old one for
@@ -2164,7 +2205,12 @@ const shortVer = v => (v || '').replace('exercises-', '');
 // on running the code it started with — so the screen claimed a version it was
 // not executing. A constant compiled into the running script cannot lie.
 // Bump it with sw.js on every deploy.
-const BUILD = 'v99';
+const BUILD = 'v100';
+
+// What the Settings screen calls this app. The build number above goes on
+// counting up, because the update check compares builds as numbers; the name is
+// for people. This is the classic app, 1.x, and the rewrite in v2/ is 2.x.
+const RELEASE = '1.99';
 
 async function cachedVersion() {
 
@@ -2177,5 +2223,5 @@ async function cachedVersion() {
 
 export async function appVersion() {
   const cached = shortVer(await cachedVersion());
-  return { label: BUILD, stale: !!cached && cached !== BUILD, ready: cached };
+  return { label: RELEASE, stale: !!cached && cached !== BUILD, ready: cached };
 }

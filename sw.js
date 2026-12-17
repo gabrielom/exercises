@@ -1,10 +1,21 @@
 // Cache-first app-shell service worker. Bump VERSION on every deploy.
-const VERSION = "exercises-v99";
+const VERSION = "exercises-v100";
+
+// Every cache this app has ever made is named "exercises-v<number>". The name
+// matters twice over: Cache Storage is shared by every site on this origin
+// (all of *.github.io/<project>), and the rewrite in v2/ keeps its own caches.
+const OURS = /^exercises-v\d+$/;
+
+// v2/ is the Kotlin and WebAssembly rewrite. It has a worker of its own, and
+// this one must neither answer for it nor keep copies of its files: cache-first
+// here would pin the first build of v2 a device ever saw.
+const V2 = new URL("v2/", self.registration.scope).pathname;
 const SHELL = [
   "./",
   "index.html",
   "css/style.css",
   "js/app.js",
+  "js/launch.js",
   "js/data.js",
   "js/store.js",
   "js/sync.js",
@@ -156,10 +167,13 @@ self.addEventListener("install", e => {
   );
 });
 
+// Only this app's own superseded caches go. This used to delete every cache
+// that was not VERSION, which on a shared origin meant every other app's
+// offline copy as well, each time a new build of this one took over.
 self.addEventListener("activate", e => {
   e.waitUntil(
     caches.keys()
-      .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+      .then(keys => Promise.all(keys.filter(k => OURS.test(k) && k !== VERSION).map(k => caches.delete(k))))
       .then(() => self.clients.claim())
   );
 });
@@ -178,14 +192,19 @@ self.addEventListener("message", e => {
 self.addEventListener("fetch", e => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
+  if (url.pathname.startsWith(V2)) return;          // the rewrite looks after itself
   e.respondWith(
-    caches.match(e.request, { ignoreSearch: true }).then(hit =>
+    // Look in this build's cache only. A bare caches.match searches every cache
+    // on the origin, other apps' included.
+    caches.open(VERSION).then(c => c.match(e.request, { ignoreSearch: true })).then(hit =>
       hit ||
       fetch(e.request).then(res => {
         const copy = res.clone();
         caches.open(VERSION).then(c => c.put(e.request, copy));
         return res;
-      }).catch(() => (e.request.mode === "navigate" ? caches.match("./") : undefined))
+      }).catch(() => (e.request.mode === "navigate"
+        ? caches.open(VERSION).then(c => c.match("./"))
+        : undefined))
     )
   );
 });

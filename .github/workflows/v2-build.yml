@@ -1,0 +1,67 @@
+name: v2 build
+
+# Builds and tests the Kotlin and WebAssembly rewrite, and hands back the folder
+# that would be served at v2/. The classic app in the repository root has no
+# build step and is not touched here.
+#
+# This workflow only reads the repository. It publishes nothing and holds no
+# secrets, so a build that goes wrong cannot change the live site.
+
+on:
+  push:
+    paths:
+      - 'shell/**'
+      - 'spike/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'kotlin-js-store/**'
+      - 'tools/assemble-v2.mjs'
+      - '.github/workflows/v2-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Test the logic on the JVM
+        run: ./gradlew :spike:logic:jvmTest --stacktrace
+
+      - name: Build both WebAssembly modules
+        run: ./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution --stacktrace
+
+      - name: List what the build produced
+        if: always()
+        run: |
+          for d in spike/logic/build/dist/wasmJs/productionExecutable spike/compose/build/dist/wasmJs/productionExecutable; do
+            echo "== $d"
+            if [ -d "$d" ]; then find "$d" -type f -printf '%10s  %P\n' | sort -k2; else echo "(missing)"; fi
+          done
+
+      - name: Keep the build output
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-wasm
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            spike/logic/build/dist/wasmJs/productionExecutable
+            spike/compose/build/dist/wasmJs/productionExecutable
+            kotlin-js-store

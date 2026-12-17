@@ -23,7 +23,7 @@ const typeOf = path => TYPES[path.slice(path.lastIndexOf(".") + 1)] || "applicat
 
 const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
-const mb = n => (n / 1048576).toFixed(1);
+const mb = n => (n / 1e6).toFixed(1);                           // megabytes of a million bytes, as browsers show them
 
 // ————— one object shared with the app and with the measurements panel —————
 // Times are milliseconds since the navigation started (performance.now()).
@@ -49,6 +49,10 @@ const shell = globalThis.__exv2 = {
 };
 
 addEventListener("error", e => shell.errors.push(String(e.message || e.error || "error")));
+// Anything the page's content security policy stopped. In a healthy build this
+// never fires; if a library tries to reach elsewhere, the report says so.
+document.addEventListener("securitypolicyviolation", e =>
+  shell.errors.push("blocked by the content security policy: " + e.violatedDirective + " " + (e.blockedURI || "inline")));
 addEventListener("unhandledrejection", e => shell.errors.push(String((e.reason && e.reason.message) || e.reason)));
 
 // ————— the classic app's launch switch —————

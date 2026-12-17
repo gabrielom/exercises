@@ -301,7 +301,12 @@ scenarios.panel = async browser => {
     && report.launches.length === 1 && report.serverHeaders['release.json'].status === 200 && report.tailCallBug.present === false
     && report.features.webAssemblyGc === true && report.logicOnly && report.logicOnly.startMs > 0);
   check('report: classic data is counted, never copied', report.classic.storage.logEntries === 1 && !JSON.stringify(report).includes('secret-exercise'));
-  check('report: no third-party origins', report.thirdPartyOrigins.length === 0);
+  check('report: no third-party origins, and no errors', report.thirdPartyOrigins.length === 0 && report.errors.length === 0, report.errors.join(' | '));
+  // The page's content security policy: a request to anywhere else is refused
+  // by the browser, and the shell notes it.
+  const outside = await page.evaluate(() => fetch('https://example.com/').then(() => 'sent', () => 'refused'));
+  const noted = await page.evaluate(() => globalThis.__exv2.errors.join(' | '));
+  check('a request to another site is refused by the browser and noted', outside === 'refused' && /content security policy: connect-src/.test(noted), noted);
   check('no page errors', errors.length === 0, errors.join(' | '));
   await ctx.close();
 };

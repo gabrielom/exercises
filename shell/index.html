@@ -2,6 +2,12 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
+  <!-- The browser itself refuses any request that leaves this site: no font,
+       script, picture or call to a third party can creep in through a library.
+       'wasm-unsafe-eval' permits compiling WebAssembly and nothing else that
+       "eval" covers. Hosts are added to connect-src in the change that first
+       needs them (sync, later), so this line always states what the app talks to. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'">
   <!-- viewport-fit=cover lets the page draw under the notch and the home bar;
        the bar and the splash then keep clear of them with env(safe-area-inset-*). -->
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">

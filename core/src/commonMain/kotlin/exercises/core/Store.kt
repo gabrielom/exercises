@@ -1,0 +1,343 @@
+package exercises.core
+
+import exercises.core.json.Js
+import exercises.core.json.Json
+import exercises.core.json.JsonArray
+import exercises.core.json.JsonNull
+import exercises.core.json.JsonNumber
+import exercises.core.json.JsonObject
+import exercises.core.json.JsonParseException
+import exercises.core.json.JsonString
+import exercises.core.json.JsonValue
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+
+/** A key holds something of the wrong shape, for example text where the log should be a list. Nothing was written. */
+class StoreFormatException(val key: String, message: String) : Exception(message)
+
+/** The file is not a backup of this app. */
+class ImportException(message: String) : Exception(message)
+
+/**
+ * Everything the app keeps: the log of sets, deletions, weight changes and
+ * preferences. This is the classic app's js/store.js, function for function.
+ *
+ * The classic app is the specification for stored data, so the functions here
+ * do what theirs do, in the same order, down to the order of the fields they
+ * write. Like the classic app, every function reads the key again before it
+ * changes it: the stored text is the truth, and another tab or the classic
+ * app itself may have written since. Records stay the JSON objects they
+ * arrived as, so a field this code does not know survives every rewrite.
+ *
+ * @param prefix what every key starts with. The classic app's data is under
+ *   "exercises."; the preview keeps its own until cutover.
+ */
+class Store(
+    private val storage: Storage,
+    private val clock: Clock,
+    private val device: DeviceIdentity,
+    val prefix: String = CLASSIC_PREFIX,
+) {
+    companion object {
+        const val CLASSIC_PREFIX = "exercises."
+        const val VERSION = 1
+
+        /** The keys a backup carries, in the order the export file lists them. */
+        val BACKUP_KEYS = listOf("v", "prefs", "log", "routine", "settings", "deleted", "wlog")
+
+        /** More sets than this in one go is a damaged preference, not a prescription. */
+        const val MOST_SETS_AT_ONCE = 10_000
+
+        /** The identity of a set, also what a deletion records. */
+        fun logKey(e: JsonValue): String {
+            val side = Js.prop(e, "side")
+            return Js.str(Js.prop(e, "t")) + "|" + Js.str(Js.prop(e, "ex")) + "|" + (if (Js.truthy(side)) Js.str(side) else "")
+        }
+
+        /** One weight record per exercise and day. */
+        fun weightKey(e: JsonValue): String = Js.str(Js.prop(e, "ex")) + "|" + Js.str(Js.prop(e, "d"))
+
+        internal fun time(e: JsonValue): Double = Js.num(Js.prop(e, "t"))
+    }
+
+    private val changes = MutableStateFlow(0)
+
+    /**
+     * Goes up by one each time the data changes in a way worth syncing: where
+     * the classic app sends its `exercises:changed` event.
+     */
+    val revision: StateFlow<Int> get() = changes
+
+    private val failures = MutableStateFlow<List<String>>(emptyList())
+
+    /**
+     * The keys whose last write failed, oldest first. The classic app only
+     * notes a failed write in the console; here it is state a screen can show.
+     */
+    val failedWrites: StateFlow<List<String>> get() = failures
+
+    private fun changed() {
+        changes.value += 1
+    }
+
+    // ————— keys —————
+
+    private class Read(val text: String, val value: JsonValue)
+
+    private val lastRead = HashMap<String, Read>()
+
+    /**
+     * The value under a key, or null if the key is empty or does not hold
+     * JSON. A stored `null` comes back as [JsonNull], which is not the same.
+     */
+    fun get(k: String): JsonValue? {
+        val text = try { storage.read(prefix + k) } catch (e: StorageException) { null } ?: return null
+        // Reading the same text again gives the same value, and values never change.
+        lastRead[k]?.let { if (it.text == text) return it.value }
+        val value = try { Json.parse(text) } catch (e: JsonParseException) { return null }
+        lastRead[k] = Read(text, value)
+        return value
+    }
+
+    fun set(k: String, value: JsonValue) {
+        val text = Json.stringify(value)
+        try {
+            storage.write(prefix + k, text)
+        } catch (e: StorageException) {
+            failures.value = failures.value - k + k
+            return
+        }
+        if (k in failures.value) failures.value = failures.value - k
+        if (Json.losesOnTheWay(value)) lastRead.remove(k) else lastRead[k] = Read(text, value)
+    }
+
+    fun remove(k: String) {
+        lastRead.remove(k)
+        storage.remove(prefix + k)
+    }
+
+    /** A key that holds a list, empty if the key is. */
+    private fun list(k: String): List<JsonValue> = when (val v = get(k)) {
+        null -> emptyList()
+        is JsonArray -> v.items
+        else -> throw StoreFormatException(k, "\"$k\" should hold a list")
+    }
+
+    fun init() {
+        val v = get("v")
+        if (v == null || v === JsonNull) set("v", JsonNumber(VERSION))
+        // An older build kept weight deletions under this key. The classic app drops it at every start.
+        remove("wdeleted")
+    }
+
+    // ————— the log of sets —————
+    // A set: { t: ms since 1970, d: local day, ex: id, mode: "reps" or "time", v, w?, side?, routine? }
+
+    /** Today, as the log writes it. */
+    fun today(): String = clock.localDay(clock.nowMs())
+
+    /**
+     * Logs the same set `n` times: a prescription of 3 × 30 in one go. The
+     * times differ by a millisecond each, because the time is part of a set's
+     * identity and sync folds equal identities into one.
+     */
+    fun logSets(entry: JsonObject, n: Double = 1.0) {
+        val log = list("log").toMutableList()
+        val t = clock.nowMs()
+        val d = clock.localDay(t)
+        var i = 0
+        while (i < n) {
+            if (i >= MOST_SETS_AT_ONCE) throw IllegalArgumentException("$n sets at once")
+            log.add(JsonObject.build { put("t", t + i); put("d", d); putAll(entry) })
+            i++
+        }
+        set("log", JsonArray(log))
+        changed()
+    }
+
+    fun logSet(entry: JsonObject) = logSets(entry, 1.0)
+
+    /**
+     * Deletes every set that matches, and records each one's identity under
+     * "deleted" so that the next sync does not bring it back. Returns what
+     * was removed, which [restoreEntries] can put back.
+     */
+    fun deleteEntries(matches: (JsonValue) -> Boolean): List<JsonValue> {
+        val keep = ArrayList<JsonValue>()
+        val removed = ArrayList<JsonValue>()
+        for (e in list("log")) (if (matches(e)) removed else keep).add(e)
+        if (removed.isEmpty()) return emptyList()
+        val deleted = list("deleted").toMutableList()
+        for (e in removed) deleted.add(JsonString(logKey(e)))
+        set("deleted", JsonArray(deleted))
+        set("log", JsonArray(keep))
+        changed()
+        return removed
+    }
+
+    /** Puts deleted sets back and forgets that they were deleted. */
+    fun restoreEntries(entries: List<JsonValue>?) {
+        if (entries.isNullOrEmpty()) return
+        val log = list("log").toMutableList()
+        // A JavaScript Set: each value once, in the order it first appeared.
+        val deleted = LinkedHashMap<Any?, JsonValue>()
+        for (key in list("deleted")) Js.identity(key).let { if (it !in deleted) deleted[it] = key }
+        for (e in entries) {
+            log.add(e)
+            deleted.remove(logKey(e))
+        }
+        set("log", JsonArray(Js.sortedByNumber(log, ::time)))
+        set("deleted", JsonArray(deleted.values.toList()))
+        changed()
+    }
+
+    fun log(): List<JsonValue> = list("log")
+
+    /** Today's sets of one exercise. */
+    fun todayFor(exId: String): List<JsonValue> {
+        val today = today()
+        return list("log").filter { Js.strictEquals(Js.prop(it, "ex"), exId) && Js.strictEquals(Js.prop(it, "d"), today) }
+    }
+
+    // ————— weight changes —————
+    // One record per exercise and day: { t, d, ex, from, to }. A deletion is a
+    // record too, { t, d, ex, deleted: true }, so that the newest write for a
+    // day wins on every device, whether it sets a value or removes one.
+
+    fun weightLog(): List<JsonValue> = list("wlog")
+
+    fun liveWeightLog(): List<JsonValue> = list("wlog").filter { !Js.truthy(Js.prop(it, "deleted")) }
+
+    private fun putWeight(record: JsonObject) {
+        val key = weightKey(record)
+        val wlog = list("wlog").filter { weightKey(it) != key }.toMutableList()
+        wlog.add(record)
+        set("wlog", JsonArray(Js.sortedByNumber(wlog, ::time)))
+        changed()
+    }
+
+    /** Records that an exercise's weight went from one value to another today. */
+    fun logWeightChange(exId: String, from: JsonValue?, to: JsonValue?) {
+        if (Js.strictEquals(from, to) || from == null || from === JsonNull || to == null || to === JsonNull) return
+        val d = today()
+        val current = liveWeightLog().firstOrNull { Js.strictEquals(Js.prop(it, "ex"), exId) && Js.strictEquals(Js.prop(it, "d"), d) }
+        val t = clock.nowMs()
+        when {
+            current == null || !Js.truthy(current) ->
+                putWeight(JsonObject.build { put("t", t); put("d", d); put("ex", exId); put("from", from); put("to", to) })
+            // Back where the day started: the day has no change after all.
+            Js.strictEquals(Js.prop(current, "from"), to) ->
+                putWeight(JsonObject.build { put("t", t); put("d", d); put("ex", exId); put("deleted", true) })
+            else ->
+                putWeight(JsonObject.build { Js.spread(this, current); put("t", t); put("to", to) })
+        }
+    }
+
+    fun deleteWeightChanges(matches: (JsonValue) -> Boolean): List<JsonValue> {
+        val wlog = list("wlog")
+        val removed = wlog.filter { !Js.truthy(Js.prop(it, "deleted")) && matches(it) }
+        if (removed.isEmpty()) return emptyList()
+        val gone = removed.map(::weightKey).toSet()
+        val t = clock.nowMs()
+        val next = wlog.filter { weightKey(it) !in gone }.toMutableList()
+        for (e in removed) next.add(deletion(t, e))
+        set("wlog", JsonArray(Js.sortedByNumber(next, ::time)))
+        changed()
+        return removed
+    }
+
+    /**
+     * Wipes every weight change. Each becomes a fresh deletion instead of
+     * vanishing, so that the wipe reaches the other devices. Returns how many
+     * were live.
+     */
+    fun clearWeightChanges(): Int {
+        val wlog = list("wlog")
+        if (wlog.isEmpty()) return 0
+        val t = clock.nowMs()
+        val live = wlog.count { !Js.truthy(Js.prop(it, "deleted")) }
+        set("wlog", JsonArray(wlog.map { deletion(t, it) }))
+        changed()
+        return live
+    }
+
+    private fun deletion(t: Long, e: JsonValue): JsonObject = JsonObject.build {
+        put("t", t)
+        putDefined("d", Js.prop(e, "d"))
+        putDefined("ex", Js.prop(e, "ex"))
+        put("deleted", true)
+    }
+
+    /** Puts weight changes back, stamped now so that they are newer than their deletion. */
+    fun restoreWeightChanges(entries: List<JsonValue>?) {
+        for (e in entries.orEmpty()) putWeight(JsonObject.build { Js.spread(this, e); put("t", clock.nowMs()) })
+    }
+
+    // ————— preferences, one object per exercise —————
+    // { mode, weight, time, reps, sets, _ts }
+
+    /** An exercise's preferences. Empty if there are none. */
+    fun pref(exId: String): JsonValue = Js.or(Js.prop(get("prefs") ?: JsonObject.EMPTY, exId), JsonObject.EMPTY)
+
+    /** Changes some of an exercise's preferences and stamps them with the time, which decides who wins in sync. */
+    fun setPref(exId: String, patch: JsonObject) {
+        val prefs = when (val v = get("prefs")) {
+            null -> JsonObject.EMPTY
+            is JsonObject -> v
+            else -> throw StoreFormatException("prefs", "\"prefs\" should hold an object")
+        }
+        val merged = JsonObject.build {
+            Js.spread(this, Js.or(prefs[exId], JsonObject.EMPTY))
+            putAll(patch)
+            put("_ts", clock.nowMs())
+        }
+        set("prefs", prefs.with(exId, merged))
+        changed()
+    }
+
+    // ————— this device —————
+    // Not in backups and not merged by sync: a backup from another phone must
+    // not make this one claim to be that phone.
+
+    fun device(): JsonValue {
+        val d = get("device")
+        val id = if (d == null || d === JsonNull) null else Js.prop(d, "id")
+        if (Js.truthy(id)) return d!!
+        val made = JsonObject.build { put("id", device.newId()); put("name", device.guessName()) }
+        set("device", made)
+        return made
+    }
+
+    // ————— backup —————
+
+    /** The export file: every backup key as it is stored, with the time of the export. */
+    fun exportData(): String = Json.stringifyPretty(
+        JsonObject.build {
+            put("app", "exercises")
+            put("exported", Calendar.isoString(clock.nowMs()))
+            for (k in BACKUP_KEYS) put(k, get(k) ?: JsonNull)
+        },
+    )
+
+    /**
+     * Replaces each backup key the file carries. Throws [JsonParseException]
+     * if the text is not JSON and [ImportException] if it is not a backup.
+     */
+    fun importData(json: String) {
+        val data = Json.parse(json)
+        if (!Js.truthy(data) || !Js.strictEquals(Js.prop(data, "app"), "exercises")) throw ImportException("Not an Exercises backup file")
+        for (k in BACKUP_KEYS) {
+            val v = Js.prop(data, k)
+            if (v != null && v !== JsonNull) set(k, v)
+        }
+    }
+
+    /** Removes every key of this app, and no key of any other. */
+    fun resetAll() {
+        for (key in storage.keys()) {
+            if (key.startsWith(prefix)) storage.remove(key)
+        }
+        lastRead.clear()
+        init()
+    }
+}

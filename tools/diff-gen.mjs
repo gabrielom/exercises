@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// Differential test data for the Kotlin core (roadmap section 09, milestone 1).
+//
+// The classic app is the specification for stored data. This script runs the
+// classic app's own JavaScript on generated inputs and writes down what it
+// did. The Kotlin tests in core/ then do the same things and must end up with
+// the same characters in every key.
+//
+//   node tools/diff-gen.mjs --out <folder> [--fixture <file.kt>]
+//                           [--cases 10000] [--seed 1] [--export <backup.json>]
+//   node tools/diff-gen.mjs --explain <case id> [--seed 1]
+//
+// Gradle runs it before the core's tests (task generateDiffCases), so nothing
+// here is checked in. It needs Node 20 or newer and nothing else.
+//
+// What it writes:
+//   <folder>/values.tsv        numbers as text, JSON, and JavaScript's own rules
+//   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
+//   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
+//   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
+//   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
+//   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
+//   <folder>/summary.json      how many of each
+//   <file.kt>                  a small share of the above as Kotlin source, for the
+//                              targets that cannot read files (WebAssembly)
+//
+// --explain prints one case with every text in full instead of fingerprints:
+// what to read when a Kotlin test names a case that disagrees.
+
+import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { createGzip } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { Readable } from 'node:stream';
+import { rng } from './diff/rng.mjs';
+import { valueVectors } from './diff/values.mjs';
+import { loadClassic } from './diff/classic.mjs';
+import { makeCase } from './diff/cases.mjs';
+
+const args = process.argv.slice(2);
+const opt = (name, fallback) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? fallback : args[i + 1];
+};
+const seed = Number(opt('seed', '1'));
+const classic = loadClassic();
+
+const explain = opt('explain');
+if (explain) {
+  const backup = opt('export');
+  const c = await makeCase(classic, seed, explain[0], Number(explain.slice(1)), { verbose: true, backup: backup ? readFileSync(backup, 'utf8') : undefined });
+  console.log(JSON.stringify({ ...c, ops: undefined }, null, 1));
+  for (const [i, op] of c.ops.entries()) console.log(`${i}\t${JSON.stringify(op)}`);
+  process.exit(0);
+}
+
+const out = opt('out');
+if (!out) {
+  console.error('usage: node tools/diff-gen.mjs --out <folder> [--fixture <file.kt>] [--cases 10000] [--seed 1] [--export <backup.json>]');
+  process.exit(2);
+}
+const cases = Number(opt('cases', '10000'));
+const fixture = opt('fixture');
+const exportFile = opt('export');
+const started = Date.now();
+
+mkdirSync(out, { recursive: true });
+
+// The low layer. Its size follows the number of cases, so a quick run stays quick.
+const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)));
+writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
+
+const summary = { seed, values: values.length, cut: 0 };
+const built = { cases: [], corpo: [] };
+
+/** Makes `count` cases of one family and writes them as one gzipped line each. */
+async function family(letter, count, file, options = {}) {
+  let steps = 0;
+  let made = 0;
+  async function* lines() {
+    for (let n = 0; n < count; n++) {
+      const c = await makeCase(classic, seed, letter, n, options);
+      if (c.cut) {
+        // The classic app itself broke here. The steps before it still count.
+        summary.cut += 1;
+        if (summary.cut <= 5) console.error(`case ${c.id} was cut short: ${c.cut}`);
+      }
+      steps += c.ops.length;
+      made += 1;
+      const line = JSON.stringify(c);
+      options.keep?.(c, line);
+      yield line + '\n';
+    }
+  }
+  await pipeline(Readable.from(lines()), createGzip({ level: 6 }), createWriteStream(join(out, file)));
+  summary[file] = { cases: made, steps };
+}
+
+const dataCases = Math.round(cases * 0.6);
+const appCases = cases - dataCases;
+// The Kotlin fixture takes the first small cases of each family.
+const keepSmall = (most, longest) => {
+  let kept = 0;
+  return (c, line) => {
+    if (fixture && kept < most && line.length <= longest && !c.cut) { built.cases.push(line); kept += 1; }
+  };
+};
+await family('S', dataCases, 'store.jsonl.gz', { keep: keepSmall(Math.min(150, Math.ceil(dataCases / 10)), 5000) });
+await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall(Math.min(100, Math.ceil(appCases / 10)), 7000) });
+await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
+await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
+if (exportFile) {
+  const backup = readFileSync(exportFile, 'utf8');
+  await family('E', 40, 'export.jsonl.gz', { backup });
+}
+
+if (fixture) {
+  const small = valueVectors(rng(seed + 1), 10);
+  mkdirSync(dirname(fixture), { recursive: true });
+  writeFileSync(fixture, kotlinFixture({ values: small, cases: built.cases, corpo: built.corpo }));
+  summary.fixture = { values: small.length, cases: built.cases.length, corpo: built.corpo.length };
+}
+
+summary.seconds = Math.round((Date.now() - started) / 1000);
+writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
+console.log(JSON.stringify(summary));
+if (summary.cut > cases / 200) {
+  console.error(`${summary.cut} cases were cut short because the classic app broke on them. The generator should stay inside what the classic app can do.`);
+  process.exit(1);
+}
+
+// ————— the Kotlin fixture —————
+
+function kotlinFixture(lists) {
+  const literal = text => {
+    let s = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      const c = text.charCodeAt(i);
+      if (ch === '\\') s += '\\\\';
+      else if (ch === '"') s += '\\"';
+      else if (ch === '$') s += '\\$';
+      else if (ch === '\n') s += '\\n';
+      else if (ch === '\t') s += '\\t';
+      else if (c < 32 || c > 126) s += '\\u' + c.toString(16).padStart(4, '0');
+      else s += ch;
+    }
+    return `"${s}"`;
+  };
+  let src = '// Generated by tools/diff-gen.mjs from the classic app\'s JavaScript. Not checked in.\n\n';
+  src += 'package exercises.core\n\n';
+  const chunkNames = {};
+  let n = 0;
+  for (const [name, lines] of Object.entries(lists)) {
+    chunkNames[name] = [];
+    // One string constant may not pass 65,535 bytes in a class file, where a
+    // character takes up to three. So the text is cut every 20,000 characters,
+    // wherever that falls, and put together again when it is first read.
+    const text = lines.join('\n');
+    for (let at = 0; at < text.length; at += 20000) {
+      const id = `chunk${n++}`;
+      chunkNames[name].push(id);
+      src += `private val ${id} = ${literal(text.slice(at, at + 20000))}\n`;
+    }
+  }
+  src += '\ninternal object DiffFixture {\n';
+  for (const [name, ids] of Object.entries(chunkNames)) {
+    src += ids.length
+      ? `    val ${name}: List<String> by lazy { buildString { ${ids.map(id => `append(${id})`).join('; ')} }.split('\\n') }\n`
+      : `    val ${name}: List<String> = emptyList()\n`;
+  }
+  src += '}\n';
+  return src;
+}

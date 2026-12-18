@@ -1,0 +1,77 @@
+# The rewrite, milestone by milestone
+
+Exercises is being rewritten in Kotlin Multiplatform and WebAssembly. The plan
+is the roadmap, "Exercises Rewrite Roadmap": twelve milestones, M0 to M11, with
+a gate on real devices after M2. This folder holds what each milestone found:
+the numbers the roadmap asks for, what was decided on the way, and what the
+next milestone inherits.
+
+The app in daily use is the **classic** version, 1.99, at the repository root.
+The rewrite is **v2**. Both are served from the same site and the same
+installed app, and a switch leads from one to the other.
+
+## Milestones
+
+| | Milestone | State | Notes |
+| --- | --- | --- | --- |
+| M0 | Spike and measurements | Built and measured in Chromium. Waiting for the reports from the iPhone, the iPad and the Mac. | [M0.md](M0.md) |
+| M1 | Core port | Written, and it agrees with the classic app's own code on 10,042 generated cases. Waiting for a run on the real backup file. | [M1.md](M1.md) |
+| M2 | Shell, offline, the gate | Not started. Milestone 0 built an early shell, so part of this exists. | |
+| M3 | Grid and player | Not started | |
+| M4 | Routine | Not started | |
+| M5 | History, settings, sync | Not started | |
+| M6 | Cutover | Not started | |
+| M7 | Feel | Not started | |
+| M8 | Portable, content-addressed | Not started | |
+| M9 | Names, signed updates | Not started | |
+| M10 | Sync without a vendor | Not started | |
+| M11 | Native targets | Optional | |
+
+## Decisions
+
+The roadmap lists ten open decisions (section 18). They are answered one at a
+time, as they come up.
+
+| | Decision | Answer | When |
+| --- | --- | --- | --- |
+| 1 | What draws the screen | Option C: Compose screens inside a hand-written HTML shell. One interface on iPhone, iPad, Android phones and tablets, Mac, Windows and Linux. The gate after M2 can still reverse it. | 17 Dec 2026 |
+| 2 | Where the preview lives | Inside the app: `v2/` of this repository and this site, with its own worker and its own key prefix. Not a second repository. | 17 Dec 2026 |
+| 3 | The test bench | Open. The Measure report records each device and its system. | |
+| 4 | One set of screens for every platform | Yes | 17 Dec 2026 |
+| 5 | A long-term address | Open (M9) | |
+| 6 | Pins | Open (M8) | |
+| 7 | Sync direction | Open (M10) | |
+| 8 | Moving figures | Open (M7) | |
+| 9 | Android | In scope | 17 Dec 2026 |
+| 10 | Mirrors beyond HTTPS | Open (M8) | |
+
+Also decided on 17 December 2026:
+
+- The app that was "v99" is the classic version and is labelled 1.99. The
+  rewrite is v2.
+- A switch leads from each version to the other, and v2 can be made the one
+  that opens.
+- The size of the first download (about 4 MB, against 67 kB) is accepted for
+  now. A later release should lean on what each platform already has built in.
+- The first install shows a progress bar.
+
+## Where the build departs from the roadmap
+
+| | The roadmap | What was done | Why |
+| --- | --- | --- | --- |
+| Results | Each milestone writes what it found into the roadmap document | They are written into this folder | The roadmap document is left as it is for now |
+| JSON (07) | kotlinx.serialization | The core has a JSON layer of its own | The stored text has to be, to the character, what the classic app's `JSON.stringify` writes. [M1.md](M1.md#decisions-taken-on-the-way) |
+
+## Where things are
+
+| | |
+| --- | --- |
+| `shell/` | The start page, its script, the worker and the Measure panel. Hand-written. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player. No Compose and no browser. |
+| `spike/` | Milestone 0's Kotlin modules. `app/` and `platform/` replace them from M2 on. |
+| `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |
+| `tools/diff-gen.mjs`, `tools/diff/` | Run the classic app's own code on generated cases and write down what it does, for the core's tests. |
+| `tools/gen-catalog.mjs` | Writes the core's catalog from the classic app's `js/data.js`. |
+| `v2/` | What is served. Generated, never edited by hand. |
+| `tests/` | Browser tests, the measuring scripts, and a server that behaves like GitHub Pages. |
+| `CLAUDE.md` | The rules for every change, and how to build and test. |

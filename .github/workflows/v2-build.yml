@@ -1,0 +1,145 @@
+name: v2 build
+
+# Builds and tests the Kotlin and WebAssembly rewrite and assembles v2/, the
+# folder GitHub Pages serves it from. The classic app in the repository root has
+# no build step and is not touched here.
+#
+# Two jobs, on purpose:
+#
+#   build     runs Gradle and the assemble script with read-only access. Build
+#             tools and their plugins run here, where they can change nothing.
+#   publish   commits the assembled folder to the branch that was pushed. It is
+#             the only job allowed to write, and it runs no build tool: it
+#             unpacks the folder and calls git.
+#
+# Pages serves the main branch, and nothing here writes to main. v2/ reaches it
+# through a pull request, like every other change. A push made by this workflow
+# does not start it again. No secrets are used.
+
+on:
+  push:
+    paths:
+      - 'shell/**'
+      - 'spike/**'
+      - 'img/gen/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'kotlin-js-store/**'
+      - 'tools/assemble-v2.mjs'
+      - '.github/workflows/v2-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: v2-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and assemble
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Test the logic on the JVM
+        run: ./gradlew :spike:logic:jvmTest --stacktrace
+
+      - name: Build both WebAssembly modules
+        run: ./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution --stacktrace
+
+      - name: List what the build produced
+        if: always()
+        run: |
+          for d in spike/logic/build/dist/wasmJs/productionExecutable spike/compose/build/dist/wasmJs/productionExecutable; do
+            echo "== $d"
+            if [ -d "$d" ]; then find "$d" -type f -printf '%10s  %P\n' | sort -k2; else echo "(missing)"; fi
+          done
+
+      - name: Assemble v2/
+        run: |
+          before=$(jq -r .id v2/release.json 2>/dev/null || echo none)
+          node tools/assemble-v2.mjs | tee assemble.txt
+          after=$(jq -r .id v2/release.json)
+          {
+            echo '### v2 build'
+            echo '```'
+            cat assemble.txt
+            echo '```'
+            if [ "$before" = "$after" ]; then
+              echo "The v2/ folder in this commit is this build ($after)."
+            else
+              echo "The v2/ folder in this commit is build $before. This source builds $after."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          # On main nothing republishes, so a difference there means the served
+          # folder was not built from the source beside it.
+          if [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ] && [ "$before" != "$after" ]; then
+            echo "::warning::v2/ on $DEFAULT_BRANCH is build $before, but its source builds $after."
+          fi
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+
+      - name: Keep the assembled folder
+        uses: actions/upload-artifact@v7
+        with:
+          name: v2-site
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            v2
+            kotlin-js-store
+
+  publish:
+    name: Put v2/ on the branch
+    needs: build
+    # Never on main: see the top of this file.
+    if: github.event_name == 'push' && github.ref_type == 'branch' && github.ref_name != github.event.repository.default_branch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.ref_name }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: v2-site
+          path: ${{ runner.temp }}/site
+
+      - name: Commit the build
+        env:
+          BUILT: ${{ github.sha }}
+        run: |
+          if [ "$(git rev-parse HEAD)" != "$BUILT" ]; then
+            echo "The branch has moved on since this build started. The newer commit's own run publishes."
+            exit 0
+          fi
+          test -f "$RUNNER_TEMP/site/v2/release.json" || { echo "::error::The build handed over no v2/release.json."; exit 1; }
+          rm -rf v2
+          cp -R "$RUNNER_TEMP/site/v2" v2
+          git add -A v2
+          if [ -d "$RUNNER_TEMP/site/kotlin-js-store" ]; then
+            rm -rf kotlin-js-store
+            cp -R "$RUNNER_TEMP/site/kotlin-js-store" kotlin-js-store
+            git add -A kotlin-js-store
+          fi
+          if git diff --cached --quiet; then
+            echo "v2/ is already this build."
+            exit 0
+          fi
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit -m "Build v2 from ${BUILT:0:7}" -m "Generated files only: v2/ as assembled by the v2 build workflow from that commit, and the npm lock file it used."
+          git push origin "HEAD:refs/heads/${GITHUB_REF_NAME}"

@@ -1,0 +1,548 @@
+// Runs the classic app's own JavaScript in Node, under a fake browser.
+//
+// The classic app is the specification for stored data, so the differential
+// tests need its real code to run: js/store.js, js/sync.js, js/routine.js and
+// js/app.js, exactly as they are served. This file loads those files from their
+// text and gives them the page they expect, with everything a test must
+// control replaced:
+//
+//   time            a clock that only moves when the test says so
+//   timers          setTimeout and setInterval that fire as that clock advances
+//   localStorage    a map, with an optional quota
+//   the page        elements that accept anything and remember what was assigned
+//   sound, haptics  recorded instead of played
+//   the gist        one text in memory instead of GitHub
+//
+// Nothing in the classic files is edited. Two things are done to their text so
+// that they can run as functions: an `import` line becomes a constant that
+// asks this loader for the other file, and `export` is dropped. Line numbers
+// stay the same, so an error still points at the right line of the real file.
+//
+// The files run inside a separate global (node:vm), so a name they use and
+// this file forgot to provide is an error, never Node's real timer or network.
+
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+
+const ROOT = new URL('../../', import.meta.url);
+const FILE_ORDER = ['data', 'store', 'sync', 'routine', 'app'];
+
+// Names inside each file that the tests look at or call, although the file
+// does not export them. They are read through getters, so `let` variables
+// show their current value. tests/classic-harness.test.cjs reads the same
+// names from the app in a real browser.
+export const INSIDE = {
+  data: [],
+  store: ['guessDeviceName'],
+  sync: ['mergeLogs', 'mergeWeights', 'mergePrefs', 'mergeDevices'],
+  routine: ['st', 'active', 'progress', 'doneMap', 'endAt', 'wakeLock', 'container', 'SERIES'],
+  app: [
+    'player', 'state', 'modeFor', 'doneToday', 'setsFor', 'hasWeight', 'weightFor', 'setWeight',
+    'timeFor', 'setTime', 'quickLog', 'openPlayer', 'closePlayer', 'deleteTarget',
+  ],
+};
+
+// What each file gets as its own, so that the loader knows which file set a
+// timer or asked to hear about an event.
+const OWN = ['document', 'addEventListener', 'removeEventListener', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval'];
+
+function asFunction(name, source, earlier) {
+  const exported = [];
+  let text = source;
+  text = text.replace(/^import \* as (\w+) from '\.\/(\w+)\.js';[ \t]*$/gm,
+    (line, ns, from) => `const ${ns} = __import('${from}');`);
+  text = text.replace(/^import \{ ([^}]+) \} from '\.\/(\w+)\.js';[ \t]*$/gm, (line, names, from) => {
+    const list = names.split(',').map(s => s.trim());
+    if (earlier.includes(from)) return `const { ${list.join(', ')} } = __import('${from}');`;
+    // The two files import each other, and this one runs first. Each name
+    // forwards to the other file at the moment it is called.
+    return list.map(n => `const ${n} = (...a) => __import('${from}').${n}(...a);`).join(' ');
+  });
+  text = text.replace(/^export (async function|function|const) (\w+)/gm, (line, kind, id) => {
+    exported.push(id);
+    return `${kind} ${id}`;
+  });
+  // Statements in these files start in the first column, so an `import` or
+  // `export` left there is one the lines above did not recognise.
+  const left = text.match(/^(import|export)\b.*$/m);
+  if (left) throw new Error(`js/${name}.js has a line this loader does not understand: ${left[0]}`);
+  const getters = list => list.map(id => `get ${id}() { return ${id}; }`).join(', ');
+  return `(function (__import, ${OWN.join(', ')}) { 'use strict'; ${text}\n` +
+    `return { exports: { ${getters(exported)} }, inside: { ${getters(INSIDE[name])} } };\n})`;
+}
+
+// ————— the page —————
+
+/**
+ * True if the HTML that was assigned to an element holds nothing the selector
+ * could find: a class or an id that the selector asks for is not in the text.
+ * Anything less certain counts as possibly there.
+ */
+function surelyAbsent(html, selector) {
+  if (typeof html !== 'string') return false;                 // nothing is known about what is inside
+  const asked = String(selector).replace(/:not\([^)]*\)/g, '').replace(/\[[^\]]*\]/g, '');
+  if (asked.includes(',')) return false;
+  for (const [, kind, name] of asked.matchAll(/([.#])([\w-]+)/g)) {
+    const there = kind === '#'
+      ? html.includes(`id="${name}"`)
+      : new RegExp(`class="[^"]*(?<![\\w-])${name}(?![\\w-])`).test(html);
+    if (!there) return true;
+  }
+  return false;
+}
+
+/**
+ * An element that accepts anything. Reading a property gives another such
+ * element, calling it gives one too, and an assigned property reads back as
+ * assigned. That is enough for code that builds its screen as HTML text and
+ * assigns it, which is how the classic app draws.
+ *
+ * One thing it does know: after HTML was assigned to it, querySelector finds
+ * nothing for a class or id that the HTML does not have. The classic app
+ * decides by that whether a screen is already drawn and can be updated in
+ * place, or has to be drawn afresh.
+ */
+function element(page, label) {
+  const props = new Map();
+  const el = new Proxy(function () {}, {
+    get(_, key) {
+      if (props.has(key)) return props.get(key);
+      if (key === 'querySelector') {
+        return selector => (surelyAbsent(props.get('innerHTML'), selector) ? null : element(page, `${label} ${selector}`));
+      }
+      if (key === 'then' || key === 'toJSON') return undefined;       // not a promise, nothing to serialise
+      if (key === Symbol.toPrimitive) return hint => (hint === 'number' ? 0 : '');
+      if (key === Symbol.iterator) return function* () {};
+      if (typeof key === 'symbol') return undefined;
+      if (key === 'length') return 0;
+      if (key === 'addEventListener') return (type, fn, options) => page.listen(el, type, fn, options);
+      if (key === 'removeEventListener') return () => {};
+      const child = element(page, `${label}.${key}`);
+      props.set(key, child);
+      return child;
+    },
+    set(_, key, value) {
+      props.set(key, value);
+      // The toast's Undo button is made on the spot. Its action is kept so that a test can press it.
+      if (key === 'onclick' && label === '<button>') page.lastUndo = value;
+      return true;
+    },
+    has: () => true,
+    deleteProperty(_, key) {
+      props.delete(key);
+      return true;
+    },
+    apply: () => element(page, `${label}()`),
+    construct: () => element(page, `new ${label}`),
+  });
+  page.labels.set(el, label);
+  return el;
+}
+
+class Page {
+  constructor(world, tabBarHtml) {
+    this.world = world;
+    this.labels = new WeakMap();
+    this.listeners = [];
+    this.loading = null;
+    this.lastUndo = null;
+    this.visibility = 'visible';
+    this.ids = new Map();
+    this.tabBar = element(this, '.tabbar');
+    this.tabBar.innerHTML = tabBarHtml;
+    const page = this;
+    this.document = {
+      get visibilityState() { return page.visibility; },
+      documentElement: element(this, 'html'),
+      body: element(this, 'body'),
+      activeElement: null,
+      getElementById: id => {
+        if (!page.ids.has(id)) page.ids.set(id, element(page, `#${id}`));
+        return page.ids.get(id);
+      },
+      querySelector: selector => (selector === '.tabbar' ? page.tabBar : element(page, selector)),
+      querySelectorAll: selector => element(page, selector),
+      createElement: tag => element(page, `<${tag}>`),
+      dispatchEvent: event => page.fire(page.document, event.type, event),
+    };
+  }
+
+  listen(target, type, fn, options, file = this.loading) {
+    const capture = options === true || !!options?.capture;
+    this.listeners.push({ target, type, fn, capture, file });
+  }
+
+  /** Calls what is listening, in the order it was added. `only` names the files to tell. */
+  fire(target, type, event, only = null) {
+    for (const l of [...this.listeners]) {
+      if (l.target === target && l.type === type && !l.capture && (!only || only.includes(l.file))) l.fn(event);
+    }
+  }
+
+  /** What one file sees as `document`: the same page, with its name on what it listens for. */
+  documentFor(file) {
+    const page = this;
+    return new Proxy(this.document, {
+      get(target, key) {
+        if (key === 'addEventListener') return (type, fn, options) => page.listen(page.document, type, fn, options, file);
+        if (key === 'removeEventListener') return () => {};
+        return target[key];
+      },
+    });
+  }
+}
+
+/** A click as a listener sees it. `hits` maps a selector to what `closest` finds for it. */
+export function click(currentTarget, hits) {
+  return {
+    type: 'click',
+    target: { closest: selector => hits[selector] ?? null },
+    currentTarget,
+    stopPropagation() {},
+    preventDefault() {},
+  };
+}
+
+// ————— storage —————
+
+class FakeStorage {
+  constructor(initial, quota) {
+    this.map = new Map(Object.entries(initial));
+    this.quota = quota;
+  }
+
+  getItem(key) {
+    const k = String(key);
+    return this.map.has(k) ? this.map.get(k) : null;
+  }
+
+  /** Fails like a full localStorage: the characters of all keys and values may not pass the quota. */
+  setItem(key, value) {
+    const k = String(key);
+    const v = String(value);
+    if (this.quota != null) {
+      let size = k.length + v.length;
+      for (const [kk, vv] of this.map) if (kk !== k) size += kk.length + vv.length;
+      if (size > this.quota) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    }
+    this.map.set(k, v);
+  }
+
+  removeItem(key) {
+    this.map.delete(String(key));
+  }
+}
+
+function storageObject(storage) {
+  return new Proxy(storage, {
+    get: (t, key) => (typeof t[key] === 'function' ? t[key].bind(t) : t.map.get(key)),
+    ownKeys: t => [...t.map.keys()],
+    getOwnPropertyDescriptor: (t, key) =>
+      (t.map.has(key) ? { value: t.map.get(key), enumerable: true, configurable: true, writable: true } : undefined),
+  });
+}
+
+// ————— the classic app, loaded —————
+
+const flush = () => new Promise(resolve => setImmediate(resolve));
+
+export function loadClassic() {
+  const sources = {};
+  for (const name of FILE_ORDER) sources[name] = readFileSync(new URL(`js/${name}.js`, ROOT), 'utf8');
+  const html = readFileSync(new URL('index.html', ROOT), 'utf8');
+  const tabBarHtml = html.match(/<nav class="tabbar"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
+  if (!tabBarHtml) throw new Error('index.html has no tab bar');
+
+  let world = null;   // the world of the case that is running
+
+  const g = {};
+  g.window = g;
+  g.self = g;
+  vm.createContext(g);
+
+  // Time. `new Date()` and `Date.now()` read the world's clock; everything
+  // else about dates is the engine's own, in the time zone of the case.
+  g.__now = () => world.now;
+  g.Date = vm.runInContext(`(() => {
+    const Real = Date;
+    return class Date extends Real {
+      constructor(...args) { if (args.length === 0) super(__now()); else super(...args); }
+      static now() { return __now(); }
+    };
+  })()`, g);
+  // Every Math.random() is written down: the classic app builds a new device's id from one.
+  g.__random = () => { const x = world.random(); world.randoms.push(x); return x; };
+  vm.runInContext('Math.random = () => __random()', g);
+  const parseInside = vm.runInContext('text => JSON.parse(text)', g);
+
+  g.console = { log() {}, info() {}, debug() {}, error() {}, warn: (...a) => world.warnings.push(a.map(String).join(' ')) };
+  g.CustomEvent = class CustomEvent {
+    constructor(type, init) { this.type = type; this.detail = init?.detail ?? null; }
+  };
+  g.dispatchEvent = event => { world.events.push(event.type); return true; };
+  g.requestAnimationFrame = () => 0;        // nothing is ever painted
+  g.cancelAnimationFrame = () => {};
+  g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
+  g.getComputedStyle = () => element(world.page, 'style');
+  g.performance = { now: () => 0 };
+  g.innerWidth = 390;
+  g.innerHeight = 844;
+  g.scrollY = 0;
+  g.scrollTo = () => {};
+  g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
+  g.confirm = () => true;
+  g.prompt = () => { world.prompted = true; return world.promptAnswer; };
+  g.btoa = btoa;
+  g.atob = atob;
+  g.fetch = async (url, options = {}) => world.request(String(url), options);
+  g.AudioContext = class AudioContext {
+    constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; }
+    resume() {}
+    createOscillator() {
+      const osc = {
+        frequency: { value: 0 },
+        type: '',
+        connect: node => node,
+        start(t) { osc.from = t; },
+        stop(t) { world.note(osc.frequency.value, osc.from, t); },
+      };
+      return osc;
+    }
+    createGain() {
+      return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect: node => node };
+    }
+  };
+
+  const factories = {};
+  for (const [i, name] of FILE_ORDER.entries()) {
+    const script = new vm.Script(asFunction(name, sources[name], FILE_ORDER.slice(0, i)), { filename: `js/${name}.js` });
+    factories[name] = script.runInContext(g);
+  }
+  // The catalog is constants only, so one copy serves every page.
+  const data = factories.data(() => { throw new Error('js/data.js imports nothing'); });
+
+  class World {
+    /**
+     * @param o.storage  what localStorage holds at the start: { key: text }
+     * @param o.now      the clock, in ms since 1970
+     * @param o.zone     an IANA time zone for local days, for example Etc/GMT+3
+     * @param o.random   a function giving the next Math.random()
+     */
+    constructor(o) {
+      this.storage = new FakeStorage(o.storage ?? {}, o.quota ?? null);
+      this.now = o.now;
+      this.zone = o.zone ?? 'Etc/GMT';
+      this.random = o.random ?? (() => 0.5);
+      this.navigator = {
+        userAgent: o.userAgent ?? 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
+        maxTouchPoints: o.maxTouchPoints ?? 5,
+        onLine: true,
+        vibrate: pattern => { this.effects.push(`vibrate ${[].concat(pattern).join(',')}`); return true; },
+        wakeLock: {
+          request: () => {
+            this.effects.push('wake');
+            return Promise.resolve({ release: () => { this.effects.push('sleep'); return Promise.resolve(); } });
+          },
+        },
+      };
+      this.gist = o.gist ?? null;       // the text of the shared file, or null if there is none
+      this.pushFails = false;
+      this.pushed = [];
+      this.promptAnswer = null;
+      this.prompted = false;
+      this.reloads = 0;
+      this.timers = new Map();
+      this.timerIds = 0;
+      this.events = [];
+      this.effects = [];
+      this.ticks = [];
+      this.randoms = [];
+      this.warnings = [];
+      this.errors = [];
+      this.chime = null;
+      this.page = null;
+      this.files = null;
+    }
+
+    /** Makes this the world the classic code sees. One world at a time. */
+    enter() {
+      world = this;
+      process.env.TZ = this.zone;
+      g.localStorage = storageObject(this.storage);
+      g.navigator = this.navigator;
+    }
+
+    setZone(zone) {
+      this.zone = zone;
+      process.env.TZ = zone;
+    }
+
+    // — sound —
+
+    // The classic app plays a chime as one oscillator per note. The first note
+    // of a chime starts 0.02 s from "now", which this audio context keeps at 0.
+    note(hertz, from, to) {
+      const seconds = Math.round((to - from - 0.02) * 1e6) / 1e6;
+      if (from === 0.02 || !this.chime) {
+        this.chime = [];
+        this.effects.push(this.chime);
+      }
+      this.chime.push(`${hertz}/${seconds}`);
+    }
+
+    // — the gist —
+
+    request(url, options) {
+      const method = options.method || 'GET';
+      const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
+      if (!/^https:\/\/api\.github\.com\/gists\/[\w-]+$/.test(url)) return reply(404, {});
+      if (method === 'GET') {
+        return reply(200, { files: this.gist === null ? {} : { 'exercises-sync.json': { content: this.gist } } });
+      }
+      if (method === 'PATCH') {
+        // What the app tried to write is kept even when the write is refused.
+        const content = JSON.parse(options.body).files['exercises-sync.json'].content;
+        this.pushed.push(content);
+        if (this.pushFails) return reply(500, {});
+        this.gist = content;
+        return reply(200, {});
+      }
+      return reply(405, {});
+    }
+
+    // — timers —
+
+    timersFor(file) {
+      // js/sync.js only uses timers to sync by itself a little after a change.
+      // The tests call a sync when they want one, so its timers never fire.
+      const inert = file === 'sync';
+      const add = (fn, ms, period, args) => {
+        const id = ++this.timerIds;
+        this.timers.set(id, { id, file, fn, args, at: this.now + (Number(ms) || 0), period, inert });
+        return id;
+      };
+      return {
+        setTimeout: (fn, ms, ...args) => add(fn, ms, null, args),
+        setInterval: (fn, ms, ...args) => add(fn, ms, Number(ms) || 0, args),
+        clearTimeout: id => { this.timers.delete(id); },
+        clearInterval: id => { this.timers.delete(id); },
+      };
+    }
+
+    async fireTimer(t, late) {
+      if (t.period === null) this.timers.delete(t.id);
+      else t.at = late ? this.now + t.period : t.at + t.period;
+      this.prompted = false;
+      try {
+        t.fn(...t.args);
+      } catch (e) {
+        this.errors.push(e);
+      }
+      // 'r': the routine's tick. 'p': the player's tick. 't': the long press
+      // on the weight ran out and asked for a number.
+      const kind = t.period !== null ? (t.file === 'routine' ? 'r' : 'p') : this.prompted ? 't' : null;
+      if (kind) this.ticks.push([this.now, kind]);
+      await flush();
+    }
+
+    /** Lets `ms` of time pass with the page awake: every timer fires when it is due. */
+    async advance(ms) {
+      const until = this.now + ms;
+      for (;;) {
+        let next = null;
+        for (const t of this.timers.values()) {
+          if (!t.inert && t.at <= until && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
+        }
+        if (!next) break;
+        if (next.at > this.now) this.now = next.at;
+        await this.fireTimer(next, false);
+      }
+      this.now = until;
+    }
+
+    /**
+     * Lets `ms` pass with the page asleep, as when the phone is locked: no
+     * timer fires in between, and each one that became due fires once after.
+     */
+    async sleep(ms) {
+      this.now += ms;
+      const due = [...this.timers.values()].filter(t => !t.inert && t.at <= this.now).sort((a, b) => a.at - b.at || a.id - b.id);
+      for (const t of due) if (this.timers.has(t.id)) await this.fireTimer(t, true);
+    }
+
+    // — the page —
+
+    /**
+     * Opens the app as a fresh page: new copies of every file, nothing left
+     * of the page before. With `app: false` only the storage and sync files
+     * load, which is all that the data functions need.
+     */
+    async load({ app = true } = {}) {
+      this.enter();
+      this.timers.clear();
+      this.page = new Page(this, tabBarHtml);
+      const files = { data };
+      const run = name => {
+        this.page.loading = name;
+        const own = { ...this.timersFor(name) };
+        own.document = this.page.documentFor(name);
+        own.addEventListener = (type, fn, options) => this.page.listen(g, type, fn, options, name);
+        own.removeEventListener = () => {};
+        files[name] = factories[name](from => {
+          if (!files[from]) throw new Error(`js/${name}.js asked for js/${from}.js before it was loaded`);
+          return files[from].exports;
+        }, ...OWN.map(key => own[key]));
+        this.page.loading = null;
+      };
+      this.files = files;
+      run('store');
+      run('sync');
+      if (app) {
+        run('routine');
+        run('app');
+      } else {
+        files.store.exports.init();     // js/app.js does this as its first line
+      }
+      await flush();
+      return files;
+    }
+
+    /** A value made inside the classic code's own world, from JSON text. */
+    value(jsonText) {
+      return parseInside(jsonText);
+    }
+
+    /** Tells the page it went to the background or came back, as the browser would. */
+    async visibility(state) {
+      this.page.visibility = state;
+      // Only the routine and the app hear it. js/sync.js would start a sync of its own.
+      this.page.fire(this.page.document, 'visibilitychange', { type: 'visibilitychange' }, ['routine', 'app']);
+      await flush();
+    }
+
+    async pagehide() {
+      this.page.fire(g, 'pagehide', { type: 'pagehide' }, ['routine', 'app']);
+      await flush();
+    }
+
+    /** What happened since the last call. */
+    take() {
+      const taken = {
+        events: this.events.filter(type => type === 'exercises:changed').length,
+        effects: this.effects.map(e => (Array.isArray(e) ? `chime ${e.join(' ')}` : e)),
+        ticks: this.ticks,
+        randoms: this.randoms,
+        errors: this.errors,
+      };
+      this.events = [];
+      this.effects = [];
+      this.ticks = [];
+      this.randoms = [];
+      this.errors = [];
+      this.chime = null;
+      return taken;
+    }
+  }
+
+  return { World, data: data.exports, flush };
+}

@@ -1,0 +1,78 @@
+name: core tests
+
+# Tests core/, the pure Kotlin module that holds the rules of the app, against
+# the classic app's own JavaScript. Node runs the classic's files on 10,000
+# generated cases and the whole Corpo routine and writes down what they did,
+# and the Kotlin code has to agree at every step: on the JVM for all of them,
+# and as WebAssembly for a built-in share. The same run checks that the core
+# stays pure and that the catalog is what the classic's data makes.
+#
+# The classic app is the specification, so a change to its code starts this
+# too: if the classic changes what it does, the core has to follow.
+#
+# Read-only, and no secrets are used. Nothing is published from here.
+
+on:
+  push:
+    paths:
+      - 'core/**'
+      - 'tools/diff-gen.mjs'
+      - 'tools/diff/**'
+      - 'tools/gen-catalog.mjs'
+      - 'index.html'
+      - 'js/**'
+      - 'gradle/**'
+      - '*.gradle.kts'
+      - 'gradle.properties'
+      - 'gradlew'
+      - 'kotlin-js-store/**'
+      - '.github/workflows/core-tests.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: core-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test the core against the classic app
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Say which Node runs the classic app
+        run: node --version
+
+      # The whole build, Compose module included, so the npm lock file in
+      # kotlin-js-store/ is compared as it is.
+      - name: Test and check the core
+        run: ./gradlew :core:check --stacktrace
+
+      - name: Sum up
+        if: always()
+        run: |
+          {
+            echo '### core tests'
+            echo '```'
+            # The lines the tests print about what they compared, with the one
+            # that says no backup file was given.
+            grep -hoE '[A-Za-z. -]+: [0-9]+ (cases|steps|agree)[^<]*|export\.jsonl\.gz: [^<]*' core/build/test-results/jvmTest/*.xml 2>/dev/null || echo 'The JVM tests left no results.'
+            for d in jvmTest wasmJsNodeTest; do
+              if ls core/build/test-results/$d/*.xml >/dev/null 2>&1; then
+                echo "$d: $(cat core/build/test-results/$d/*.xml | grep -oE '<testcase ' | wc -l) tests, $(cat core/build/test-results/$d/*.xml | grep -oE '<(failure|error)[ >]' | wc -l) failed"
+              else
+                echo "$d: did not run"
+              fi
+            done
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

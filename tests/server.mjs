@@ -1,0 +1,91 @@
+// Static server for local tests. It serves a folder at /exercises/ the way
+// GitHub Pages does: same path, "cache-control: max-age=600", an ETag, and gzip
+// for text and WebAssembly.
+//
+//   node tests/server.mjs [folder] [port]        default: this repository, 8765
+//
+// Tests steer it through a few addresses outside /exercises/:
+//   /__root?to=<folder>    serve another folder (an older checkout, say)
+//   /__v2?to=<folder>      serve /exercises/v2/ from this folder instead ("" to stop)
+//   /__dead?on=1           drop every connection, as if the network were gone
+//   /__slow?ms=<n>         spread each response body over n milliseconds
+//   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
+//   /__log                 the requests since the last call, as JSON
+//
+// No dependencies.
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+let root = path.resolve(process.argv[2] || path.join(here, '..'));
+let v2root = '';
+const port = Number(process.argv[3] || 8765);
+let dead = false, slow = 0, tamper = '';
+const log = [];
+
+const TYPES = {
+  '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json',
+  '.wasm': 'application/wasm', '.webp': 'image/webp', '.png': 'image/png',
+  '.svg': 'image/svg+xml', '.map': 'application/json', '.txt': 'text/plain; charset=utf-8',
+  '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff2': 'font/woff2',
+};
+const GZIP = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.wasm', '.svg', '.map', '.txt', '.otf', '.ttf']);
+const gz = new Map();
+
+function send(res, body) {
+  if (!slow) { res.end(body); return; }
+  const parts = 20, step = Math.ceil(body.length / parts);
+  let i = 0;
+  const next = () => {
+    if (res.destroyed) return;
+    res.write(body.subarray(i, i + step));
+    i += step;
+    if (i >= body.length) res.end(); else setTimeout(next, slow / parts);
+  };
+  next();
+}
+
+http.createServer((req, res) => {
+  const u = new URL(req.url, 'http://x');
+  const q = name => u.searchParams.get(name) || '';
+  if (u.pathname === '/__root') { root = path.resolve(q('to')); gz.clear(); res.end(root); return; }
+  if (u.pathname === '/__v2') { v2root = q('to') ? path.resolve(q('to')) : ''; gz.clear(); res.end(v2root); return; }
+  if (u.pathname === '/__dead') { dead = q('on') === '1'; res.end(String(dead)); return; }
+  if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; res.end(String(slow)); return; }
+  if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
+  if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
+  if (dead) { req.socket.destroy(); return; }
+  if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }
+
+  const rel = decodeURIComponent(u.pathname.slice('/exercises/'.length));
+  const base = v2root && (rel === 'v2' || rel.startsWith('v2/')) ? v2root : root;
+  let file = path.join(base, base === v2root ? rel.slice(3) : rel);
+  if (!file.startsWith(base)) { res.statusCode = 403; res.end(); return; }
+  try { if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html'); } catch { /* 404 below */ }
+  fs.readFile(file, (err, buf) => {
+    log.push({ path: u.pathname + u.search, method: req.method, status: err ? 404 : 200 });
+    if (err) { res.statusCode = 404; res.setHeader('content-type', 'text/html'); res.end('<h1>404</h1>'); return; }
+    if (tamper && u.pathname.endsWith(tamper)) { buf = Buffer.from(buf); buf[buf.length >> 1] ^= 1; }
+    const ext = path.extname(file);
+    res.setHeader('content-type', TYPES[ext] || 'application/octet-stream');
+    res.setHeader('cache-control', 'max-age=600');
+    res.setHeader('etag', '"' + buf.length + '-' + fs.statSync(file).mtimeMs + (tamper ? '-t' : '') + '"');
+    let body = buf;
+    if (GZIP.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      let z = gz.get(file);
+      if (!z || z.len !== buf.length) { z = { len: buf.length, body: zlib.gzipSync(buf, { level: 6 }) }; gz.set(file, z); }
+      res.setHeader('content-encoding', 'gzip');
+      res.setHeader('vary', 'Accept-Encoding');
+      body = z.body;
+    }
+    res.setHeader('content-length', body.length);
+    if (req.method === 'HEAD') { res.end(); return; }
+    send(res, body);
+  });
+}).listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + port + '/exercises/'));

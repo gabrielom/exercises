@@ -3,3 +3,9 @@ dist/
 node_modules/
 src-tauri/target/
 src-tauri/gen/
+
+# The Kotlin and WebAssembly rewrite (v2): Gradle and Kotlin working files.
+# The lock file in kotlin-js-store/ is kept, like any other lock file.
+.gradle/
+.kotlin/
+build/

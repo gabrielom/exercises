@@ -6,9 +6,10 @@ Two apps live here, served from one GitHub Pages site.
   is version 1.99 (build 100), has no build step, and is the app in daily use.
   It is also the specification for the rewrite.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
-  are `shell/` (hand-written HTML and JavaScript) and the Gradle modules under
-  `spike/` (milestone 0; `core/` and `app/` follow). It is served from `v2/`,
-  which is generated and never edited by hand.
+  are `shell/` (hand-written HTML and JavaScript), `core/` (the rules of the
+  app in pure Kotlin, milestone 1) and the Gradle modules under `spike/`
+  (milestone 0; `platform/` and `app/` follow). It is served from `v2/`, which
+  is generated and never edited by hand.
 
 The plan is the roadmap, "Exercises Rewrite Roadmap" (milestones M0 to M11).
 What each milestone found is in `docs/rewrite/`.
@@ -46,6 +47,22 @@ Three more, learned in milestone 0:
 - v2 reads the classic's stored data for its size only until the cutover
   milestone. It writes nothing under `exercises.*`.
 
+Four more, learned in milestone 1:
+
+- The stored text is, to the character, what the classic's `JSON.stringify`
+  writes. The core's own JSON layer (`core/.../json/`) guarantees that. Before
+  changing how a value is read or written, add the values in question to
+  `tools/diff/values.mjs`, so that JavaScript says what the answer is.
+- A change to the classic's `js/` files or to `index.html` is a change to the
+  specification. Follow it in `core/` in the same pull request: the "core
+  tests" workflow runs on both. After a change to `js/data.js`, run
+  `node tools/gen-catalog.mjs`.
+- A real backup file is private. It is never committed and never sent
+  anywhere. Hand it to the tests by its path, and leave what is generated
+  from it in `core/build/`.
+- What is fast on the JVM is not always fast as WebAssembly. A change to the
+  core's reading or writing is measured on both (`SpeedTest`).
+
 ## Building v2
 
 ```
@@ -57,7 +74,9 @@ node tools/assemble-v2.mjs        # writes v2/ and v2/release.json
 Compose needs Google's Maven repository (`dl.google.com`). Where that host is
 not reachable, push the branch instead: the "v2 build" workflow builds with
 read-only access, and a second job commits `v2/` to the pushed branch (never
-to `main`). Pull that commit before working on.
+to `main`). Pull that commit before working on. The core needs no Compose:
+add `-Pexercises.withoutCompose` to leave that module out, and `core/` builds
+and tests anywhere.
 
 Pages serves `main`, so `v2/` reaches the live site by pull request. Squash
 when merging: the branch carries one copy of the built files per build.
@@ -66,6 +85,23 @@ Versions are pinned in `gradle/libs.versions.toml` and nowhere else. The
 release label is `exercises.v2.version` in `gradle.properties`.
 
 ## Testing
+
+The core, against the classic's own code (`docs/rewrite/M1.md` says how):
+
+```
+./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
+./gradlew :core:jvmTest                                   # all 10,042 generated cases
+./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
+./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full
+node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
+```
+
+The cases are generated before the tests by Node 20 or newer, and nothing
+generated is checked in except `CatalogData.kt`. `core/` holds no code outside
+`commonMain`, and `checkCorePurity` says which rule a change broke.
+
+The shell and the classic, in a browser:
 
 ```
 node tests/server.mjs &                                   # this folder, served like GitHub Pages
@@ -78,12 +114,14 @@ The browser tests need Playwright with Chromium, installed outside this
 repository. They are plain Node scripts on purpose: the test runner arrives
 with milestone 2.
 
-Two more scripts measure and judge nothing. Their numbers are quoted in
+These measure and judge nothing. Their numbers are quoted in
 `docs/rewrite/`, so run them again before changing a number there:
 
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times
 node tests/experiments/code-cache.cjs                     # when Chromium reuses compiled WebAssembly
+node tools/diff-speed.mjs                                 # the classic's data functions on a two-year log
+./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```
 
 Numbers from a build machine say how the pieces behave. How fast a device is

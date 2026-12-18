@@ -1,0 +1,207 @@
+package exercises.core
+
+import exercises.core.json.Js
+import exercises.core.json.JsTypeError
+import exercises.core.json.Json
+import exercises.core.json.JsonArray
+import exercises.core.json.JsonBool
+import exercises.core.json.JsonNull
+import exercises.core.json.JsonNumber
+import exercises.core.json.JsonObject
+import exercises.core.json.JsonParseException
+import exercises.core.json.JsonValue
+
+/**
+ * How two copies of the data become one. These are the merge rules of the
+ * classic app's js/sync.js, rule for rule. They need no network and no clock
+ * of their own, and merging the same thing twice changes nothing.
+ */
+object Merge {
+    private val ZERO = JsonNumber(0)
+
+    /** The union of two logs by identity. The first copy of a set wins. Ordered by time. */
+    fun logs(a: List<JsonValue>, b: List<JsonValue>): List<JsonValue> {
+        val seen = LinkedHashMap<String, JsonValue>()
+        for (e in a + b) {
+            val key = Store.logKey(e)
+            if (key !in seen) seen[key] = e
+        }
+        return Js.sortedByNumber(seen.values.toList(), Store::time)
+    }
+
+    /** One weight record per exercise and day: the newest, whether it sets a value or deletes one. */
+    fun weights(a: List<JsonValue>, b: List<JsonValue>): List<JsonValue> {
+        val best = LinkedHashMap<String, JsonValue>()
+        for (e in a + b) {
+            val key = Store.weightKey(e)
+            val current = best[key]
+            if (current == null || !Js.truthy(current) || Js.greaterThan(Js.or(Js.prop(e, "t"), ZERO), Js.or(Js.prop(current, "t"), ZERO))) best[key] = e
+        }
+        return Js.sortedByNumber(best.values.toList(), Store::time)
+    }
+
+    /** Preferences per exercise: the newer stamp wins, and this device wins a tie. */
+    fun prefs(local: JsonValue, remote: JsonValue): JsonObject {
+        val out = LinkedHashMap<String, JsonValue>()
+        for ((id, p) in Js.entries(remote.orEmptyObject())) out[id] = p
+        for ((id, p) in Js.entries(local)) {
+            val theirs = out[id]
+            if (theirs == null || !Js.truthy(theirs) || Js.atLeast(Js.or(Js.prop(p, "_ts"), ZERO), Js.or(Js.prop(theirs, "_ts"), ZERO))) out[id] = p
+        }
+        return JsonObject.build { for ((id, p) in out) put(id, p) }
+    }
+
+    const val STALE_DAYS = 90
+
+    /**
+     * The devices that sync, by id: the record seen last wins, and a device
+     * that has been silent for [STALE_DAYS] drops off the list.
+     */
+    fun devices(local: JsonValue?, remote: JsonValue?, nowMs: Long): JsonObject {
+        val out = LinkedHashMap<String, JsonValue>()
+        val cutoff = JsonNumber(nowMs - STALE_DAYS * Calendar.DAY_MS)
+        for (d in Js.values(Js.or(remote, JsonObject.EMPTY)) + Js.values(Js.or(local, JsonObject.EMPTY))) {
+            val id = if (d === JsonNull) null else Js.prop(d, "id")
+            if (!Js.truthy(id)) continue
+            val key = Js.str(id)
+            val current = out[key]
+            if (current == null || !Js.truthy(current) || Js.greaterThan(Js.or(Js.prop(d, "seen"), ZERO), Js.or(Js.prop(current, "seen"), ZERO))) out[key] = d
+        }
+        return JsonObject.build {
+            for ((id, d) in out) if (!Js.lessThan(Js.or(Js.prop(d, "seen"), ZERO), cutoff)) put(id, d)
+        }
+    }
+
+    private fun JsonValue.orEmptyObject(): JsonValue = if (this === JsonNull) JsonObject.EMPTY else this
+}
+
+/** What one sync did here, and what it wants written to the shared file. */
+class SyncOutcome(
+    /** How many sets this device did not have before. */
+    val pulled: Int,
+    /** The new text of the shared file, or null if the file already says the same. */
+    val push: String?,
+)
+
+/**
+ * One round of sync, as the classic app's syncNow() does it between reading
+ * the shared file and writing it back. Fetching and sending the file is the
+ * transport's job, and this class does not know how that happens.
+ */
+class Sync(private val store: Store, private val clock: Clock) {
+    companion object {
+        /** How stale this device's own "seen" may get before a sync refreshes it. Without this every sync would rewrite the file. */
+        const val TOUCH_AFTER_MS = 30 * 60_000L
+
+        private val ZERO = JsonNumber(0)
+    }
+
+    /**
+     * Merges the shared file into this device's data and says what to send
+     * back. `remoteText` is the file's text, or null if there is no file.
+     * A file that cannot be read counts as empty and is rewritten.
+     */
+    fun merge(remoteText: String?): SyncOutcome {
+        var remote: JsonValue = JsonObject.build { put("log", JsonArray.EMPTY); put("prefs", JsonObject.EMPTY) }
+        if (remoteText != null) {
+            try {
+                val parsed = Json.parse(remoteText)
+                if (Js.strictEquals(Js.prop(parsed, "app"), "exercises")) remote = parsed
+            } catch (e: JsonParseException) {
+                // An unreadable file is rewritten from the merge below.
+            } catch (e: JsTypeError) {
+                // The file holds `null`: the same.
+            }
+        }
+        fun remote(key: String, fallback: JsonValue): JsonValue = Js.or(Js.prop(remote, key), fallback)
+
+        val localLog = list("log")
+        val remoteLog = remote("log", JsonArray.EMPTY)
+        val remoteDeleted = remote("deleted", JsonArray.EMPTY)
+        // Deletions win over the union: a set deleted on any device stays gone.
+        val deletedSet = LinkedHashMap<Any?, JsonValue>()
+        for (key in list("deleted") + Js.iterate(remoteDeleted)) Js.identity(key).let { if (it !in deletedSet) deletedSet[it] = key }
+        val deleted = deletedSet.values.toList()
+        val log = Merge.logs(localLog, Js.iterate(remoteLog)).filter { Store.logKey(it) !in deletedSet }
+        val prefs = Merge.prefs(store.get("prefs") ?: JsonObject.EMPTY, remote("prefs", JsonObject.EMPTY))
+        val pulled = log.size - localLog.size
+
+        val remoteWeights = remote("wlog", JsonArray.EMPTY)
+        val wlog = Merge.weights(list("wlog"), Js.iterate(remoteWeights))
+        val devices = touchSelf(Merge.devices(store.get("devices") ?: JsonObject.EMPTY, Js.prop(remote, "devices"), clock.nowMs()))
+
+        store.set("log", JsonArray(log))
+        store.set("prefs", prefs)
+        store.set("deleted", JsonArray(deleted))
+        store.set("wlog", JsonArray(wlog))
+        store.set("devices", devices)
+
+        val changed = log.size != Js.length(remoteLog) ||
+            deleted.size != Js.length(remoteDeleted) ||
+            Json.stringify(JsonArray(wlog)) != Json.stringify(remoteWeights) ||
+            Json.stringify(prefs) != Json.stringify(remote("prefs", JsonObject.EMPTY)) ||
+            Json.stringify(devices) != Json.stringify(remote("devices", JsonObject.EMPTY))
+        return SyncOutcome(maxOf(0, pulled), if (changed) Json.stringify(payload(devices)) else null)
+    }
+
+    /** Notes when the last sync finished. Call it once the shared file is written, or needed no writing. */
+    fun finished() {
+        store.set("sync", JsonObject.build { Js.spread(this, store.get("sync")); put("lastSync", clock.nowMs()) })
+    }
+
+    /** The shared file: this device's data as stored, with the list of devices. */
+    fun payload(devices: JsonValue? = null): JsonObject = JsonObject.build {
+        put("app", "exercises")
+        put("v", 1)
+        put("log", store.get("log") ?: JsonArray.EMPTY)
+        put("prefs", store.get("prefs") ?: JsonObject.EMPTY)
+        put("deleted", store.get("deleted") ?: JsonArray.EMPTY)
+        put("wlog", store.get("wlog") ?: JsonArray.EMPTY)
+        put("devices", if (Js.truthy(devices)) devices!! else store.get("devices") ?: JsonObject.EMPTY)
+    }
+
+    /** This device's entry in the list, refreshed only when it is missing, renamed or stale. */
+    private fun touchSelf(devices: JsonObject): JsonObject {
+        val me = store.device()
+        val id = Js.str(Js.prop(me, "id"))
+        val name = Js.prop(me, "name")
+        val current = devices[id]
+        val now = clock.nowMs()
+        if (Js.truthy(current) && Js.strictEquals(Js.prop(current, "name"), name) && now - Js.num(Js.or(Js.prop(current, "seen"), ZERO)) < TOUCH_AFTER_MS) return devices
+        val mine = JsonObject.build { putDefined("id", Js.prop(me, "id")); putDefined("name", name); put("seen", now) }
+        return devices.with(id, mine)
+    }
+
+    /**
+     * Every device that has synced, for the settings screen: this one first,
+     * then the most recently seen. Devices of the same kind share a name, so
+     * the repeats are numbered ("iPhone", "iPhone 2").
+     */
+    fun devices(): List<JsonObject> {
+        val self = store.get("device")
+        val myId = if (self == null || self === JsonNull) null else Js.prop(self, "id")
+        fun isMe(d: JsonValue): Double = if (Js.strictEquals(Js.prop(d, "id"), myId)) 1.0 else 0.0
+        fun seen(d: JsonValue): Double = Js.num(Js.or(Js.prop(d, "seen"), ZERO))
+        val all = Js.sorted(Js.values(store.get("devices") ?: JsonObject.EMPTY)) { a, b ->
+            val first = isMe(b) - isMe(a)
+            if (first != 0.0) first else seen(b) - seen(a)
+        }
+        val counts = HashMap<Any?, Int>()
+        return all.map { d ->
+            val name = Js.prop(d, "name")
+            val n = (counts[Js.identity(name)] ?: 0) + 1
+            counts[Js.identity(name)] = n
+            JsonObject.build {
+                Js.spread(this, d)
+                if (n > 1) put("label", Js.str(name) + " " + n) else putDefined("label", name)
+                put("self", JsonBool.of(isMe(d) == 1.0))
+            }
+        }
+    }
+
+    private fun list(k: String): List<JsonValue> = when (val v = store.get(k)) {
+        null -> emptyList()
+        is JsonArray -> v.items
+        else -> throw StoreFormatException(k, "\"$k\" should hold a list")
+    }
+}

@@ -32,6 +32,13 @@ dependencyResolutionManagement {
 
 rootProject.name = "exercises"
 
+include(":core")
 include(":spike:logic")
 include(":spike:platform")
-include(":spike:compose")
+
+// Compose needs Google's Maven repository. Where that host cannot be reached,
+// -Pexercises.withoutCompose leaves the Compose module out, so the core and
+// its tests still build: ./gradlew -Pexercises.withoutCompose :core:check
+if (!providers.gradleProperty("exercises.withoutCompose").isPresent) {
+    include(":spike:compose")
+}

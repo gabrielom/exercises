@@ -1,7 +1,9 @@
 // The first visit and the start after it: one download with a bar that means
 // it, then the app starts from the device, with or without a network.
 
-const { test, expect, until, started, failed, settled, shellOf, storeOf, lateOf, served, fetched } = require('./support.cjs');
+const fs = require('node:fs');
+const path = require('node:path');
+const { test, expect, REPO, until, started, failed, settled, shellOf, storeOf, storedAs, lateOf, served, fetched } = require('./support.cjs');
 
 test('first install: a bar that means it, one download per file, and the app starts', async ({ page, server, seen, browserName }) => {
   const A = server.build('A', 1000);
@@ -38,6 +40,8 @@ test('first install: a bar that means it, one download per file, and the app sta
   expect.soft(s.controlled && /\/v2\/sw\.js$/.test(s.worker || ''), 'v2\'s own worker answers for the page').toBe(true);
   expect.soft(s.install, 'it is recorded as a first install of every file').toMatchObject({ first: true, files: Object.keys(A.release.files).length });
   expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
+  expect.soft(await page.evaluate(() => getComputedStyle(document.querySelector('.late')).display),
+    'the page\'s own way out, for a start script that never runs, is taken away').toBe('none');
 
   await settled(page);
   const st = await storeOf(page), s2 = await shellOf(page);
@@ -156,6 +160,44 @@ test('if the start script never runs, the page itself offers a way out', async (
   await context.unroute('**/' + served(A, 'boot.js'));
   await late.locator('a', { hasText: 'Try again' }).click();
   await started(page);
-  await expect(page.locator('.late'), 'once the script runs, the links are gone for good').toBeHidden();
+  // Not merely hidden for another ten seconds: taken out of the page.
+  expect.soft(await page.locator('.late').evaluate(el => getComputedStyle(el).display), 'once the script runs, the links are gone for good').toBe('none');
   expect.soft((await shellOf(page)).text).toBe('stand-in A · release ' + A.release.id);
+});
+
+// The classic app keeps the figures in a cache of its own, under the same
+// addresses. v2 takes a copy from there instead of downloading it again, but
+// only a copy that is, byte for byte, the file the build lists.
+test('a copy another app keeps under the same address is used only if it is the listed file', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  const [changed, same] = Object.keys(A.release.figures.files);
+  const address = name => new URL(A.release.figures.base + name, server.v2).href;
+  const bytes = name => fs.readFileSync(path.join(REPO, 'img', 'gen', name));
+  const flipped = Buffer.from(bytes(changed));
+  flipped[flipped.length >> 1] ^= 1;                              // the same length, and not the same picture
+  // Some page of this origin that is not v2 (the server has nothing at this address).
+  await page.goto(server.origin + '/another-app');
+  await page.evaluate(async entries => {
+    const cache = await caches.open('another-app');
+    for (const [url, base64] of entries) {
+      await cache.put(url, new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/webp' } }));
+    }
+  }, [[address(changed), flipped.toString('base64')], [address(same), bytes(same).toString('base64')]]);
+
+  await server.requests();
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const s = await shellOf(page);
+  const asked = (await server.requests()).map(r => r.path).filter(p => p.includes('/img/'));
+  const listed = name => A.release.figures.files[name].sha256;
+  expect.soft(s.figuresStored.reused, 'one picture was taken from the other cache').toBe(1);
+  expect.soft(asked.filter(p => p.includes('/' + same)), 'and not asked of the server').toEqual([]);
+  expect.soft(asked.filter(p => p.includes('/' + changed)).length, 'the one that is not the listed file was fetched instead').toBe(1);
+  expect.soft(await storedAs(page, listed(changed)), 'so the store holds the picture the build lists').toBe(listed(changed));
+  expect.soft(await storedAs(page, listed(same)), 'and the one it took over is the listed file too').toBe(listed(same));
+  expect.soft(await page.evaluate(async () => (await (await caches.open('another-app')).keys()).length), 'the other app\'s cache is as it was').toBe(2);
+  expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

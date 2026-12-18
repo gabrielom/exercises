@@ -105,6 +105,8 @@ test('the gate: three checks are measured, two are marked by a person', async ({
   await expect(check(2)).toContainText('Tap Scroll test');
 
   // 2 and 3: what the app measures and reports.
+  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 94.9, p50: 8.3, p95: 17.1, max: 41 })));
+  expect.soft((await states())[1], 'scrolling fails just under 95%').toBe('fails');
   await page.evaluate(() => {
     const shell = globalThis.__exv2;
     shell.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41 }));
@@ -136,30 +138,61 @@ test('the gate: three checks are measured, two are marked by a person', async ({
 
   // 5: ten minutes on screen. The test cannot wait that long; it reads what a long visit would have left.
   await expect(check(5)).toContainText('0 min');
-  await page.evaluate(id => {
+  const longest = ms => page.evaluate(([id, ms]) => {
     const gate = JSON.parse(localStorage.getItem('exv2.diag.gate'));
-    gate.session = { release: id, ms: 10 * 60 * 1000 + 5000, errors: 0, at: new Date().toISOString() };
+    gate.session = { release: id, ms, errors: 0, at: new Date().toISOString() };
     localStorage.setItem('exv2.diag.gate', JSON.stringify(gate));
     globalThis.__exv2.changed();
-  }, A.release.id);
+  }, [A.release.id, ms]);
+  await longest(10 * 60 * 1000 - 1000);
+  await expect(check(5)).toContainText('9 min 59 s so far');
+  expect.soft((await states())[4], 'a second short of ten minutes is not ten minutes').toBe('open');
+  await longest(10 * 60 * 1000 + 5000);
   await expect(check(5)).toContainText('10 min 05 s so far');
   expect.soft((await states())[4]).toBe('passes');
   await closePanel(page);
 
-  // 1: a start with no network. The browser is told it is offline; the files
-  // come from the device. The app has to be closed and opened for this one, and
-  // what was measured before must still count afterwards.
-  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false, configurable: true }); });
+  // 1: a start with no network. The app has to be closed and opened for this
+  // one. A start that had a network is not what the check asks for.
+  const launches = () => page.evaluate(() => JSON.parse(localStorage.getItem('exv2.diag.launches') || '[]'));
   await page.reload();
   await started(page);
   await until(page, () => JSON.parse(localStorage.getItem('exv2.diag.launches') || '[]').length === 2);
+  await openPanel(page);
+  expect.soft((await launches())[1], 'a repeat start with a network').toMatchObject({ kind: 'repeat', online: true, installed: true });
+  expect.soft((await states())[0], 'leaves the first check open').toBe('open');
+  await expect(check(1)).toContainText('Turn on airplane mode');
+  await closePanel(page);
+
+  // The browser is told it is offline; the files come from the device. What
+  // was measured before must still count afterwards.
+  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false, configurable: true }); });
+  await page.reload();
+  await started(page);
+  await until(page, () => JSON.parse(localStorage.getItem('exv2.diag.launches') || '[]').length === 3);
   await openPanel(page);
   await expect(check(1)).toContainText(/1\. Starts with no network in 1 s or less\s*\d+ ms/);
   expect.soft(await page.evaluate(() => Object.keys(globalThis.__exv2.values)), 'this visit has measured nothing itself').toEqual(['standin']);
   expect.soft(await states(), 'all five pass').toEqual(['passes', 'passes', 'passes', 'passes', 'passes']);
   await expect(page.locator('#panel')).toContainText('5 of 5 pass.');
-  const launches = await page.evaluate(() => JSON.parse(localStorage.getItem('exv2.diag.launches')));
-  expect.soft(launches[1], 'the launch is recorded as one with no network, from the installed app').toMatchObject({ kind: 'repeat', online: false, installed: true });
+  expect.soft((await launches())[2], 'the launch is recorded as one with no network, from the installed app').toMatchObject({ kind: 'repeat', online: false, installed: true });
+});
+
+test('the gate\'s first check is not passed by a start in a browser tab', async ({ page, server, context }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'onLine', { get: () => false, configurable: true }); });
+  await page.reload();
+  await started(page);
+  await until(page, () => JSON.parse(localStorage.getItem('exv2.diag.launches') || '[]').length === 2);
+  await openPanel(page);
+  const first = page.locator('#panel .row.check').first();
+  await expect(first, 'the start with no network is measured and shown').toContainText(/1\. Starts with no network in 1 s or less\s*\d+ ms/);
+  await expect(first, 'with the reason why it does not count').toContainText('in a browser tab: the gate asks for the installed app');
+  expect.soft(await page.evaluate(() => document.querySelector('#panel .row.check > span').textContent), 'and the check stays open').toBe('open');
 });
 
 test('frames are counted by the page while the app runs its scroll test', async ({ page, server }) => {
@@ -181,6 +214,9 @@ test('frames are counted by the page while the app runs its scroll test', async 
   const counted = bars.reduce((n, b) => n + b[1], 0);
   expect.soft(counted, 'the frames of about 0.7 s were counted').toBeGreaterThan(10);
   await expect(page.locator('#panel')).toContainText(`Counted by the page: ${counted} frames`);
+  // The share it names is the share of the first two bars.
+  const said = await page.evaluate(() => (document.getElementById('panel').innerText.match(/Counted by the page: \d+ frames, ([\d.]+)% within 16\.7 ms/) || [])[1]);
+  expect.soft(Number(said), 'the share within 16.7 ms is what the first two bars hold').toBe(Math.round((1000 * (bars[0][1] + bars[1][1])) / counted) / 10);
 });
 
 // A phone that runs out of memory closes the page without a word. The next
@@ -202,6 +238,7 @@ test('a visit that the system ended is noticed at the next start', async ({ cont
   await noted(page);
   await page.goto(server.classic + '?classic=1');
   await page.waitForSelector('nav.tabbar');
+  expect.soft(await page.evaluate(() => localStorage.getItem('exv2.diag.visits')), 'leaving takes the visit\'s note back').toBe('{}');
   await page.goto(server.v2);
   await started(page);
   await noted(page);
@@ -277,6 +314,11 @@ test('Remove v2 takes away everything of v2, and keeps the classic app\'s data a
   await started(page);
   await settled(page);
   expect((await storeOf(page)).copies, 'v2 has made its copy of the data').toBe(1);
+  // What other apps of this site keep: the classic app's cache, and one more.
+  await page.evaluate(async () => { await (await caches.open('another-app')).put('/exercises/another-app/file', new Response('kept')); });
+  const others = () => page.evaluate(async () => (await caches.keys()).filter(k => !k.startsWith('exv2-')).sort());
+  const othersBefore = await others();
+  expect(othersBefore, 'another app has a cache on this site').toContain('another-app');
   await openPanel(page);
   await expect(page.locator('#panel')).toContainText('The copies of your data stay on this device');
   await page.click('#removeV2');
@@ -287,6 +329,7 @@ test('Remove v2 takes away everything of v2, and keeps the classic app\'s data a
     workers: (await navigator.serviceWorker.getRegistrations()).map(r => r.scope).filter(s => s.endsWith('/v2/')),
   }));
   expect.soft(left, 'nothing of v2 is left').toEqual({ caches: [], keys: [], workers: [] });
+  expect.soft((await others()).filter(k => othersBefore.includes(k)), 'what other apps keep on this site is untouched').toEqual(othersBefore);
   expect.soft(await data(), 'the classic app\'s data is as it was').toBe(before);
   const copies = await copiesOf(page);
   expect.soft(copies.length, 'the copy of the data is still on the device').toBe(1);

@@ -117,11 +117,14 @@ const VISITS = "exv2.diag.visits", ENDINGS = "exv2.diag.endings";
 const visitId = Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const visit = { at: new Date().toISOString(), inView: document.visibilityState === "visible", values: {} };
 const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key)) || fallback; } catch { return fallback; } };
-function keepVisit(gone = false) {
+// Set when the page is left. The browser still tells a page that it is hidden
+// after that, and that must not put the note back.
+let left = false;
+function keepVisit() {
   if (shell.removed) return;                          // v2 is being taken off this device (diagnostics.js)
   try {
     const all = stored(VISITS, {});
-    if (gone) delete all[visitId]; else all[visitId] = visit;
+    if (left) delete all[visitId]; else all[visitId] = visit;
     localStorage.setItem(VISITS, JSON.stringify(all));
   } catch { /* private mode */ }
 }
@@ -152,8 +155,9 @@ document.addEventListener("visibilitychange", () => {
   keepVisit();
   if (visit.inView) backInView(); else away = Date.now();
 });
-addEventListener("pagehide", () => keepVisit(true));
-addEventListener("pageshow", e => { if (e.persisted) keepVisit(); });
+addEventListener("pagehide", () => { left = true; keepVisit(); });
+// Kept whole by the browser and shown again, as "back" can do: the visit goes on.
+addEventListener("pageshow", e => { if (e.persisted) { left = false; keepVisit(); } });
 
 // ————— the classic app's launch switch —————
 // The classic start page may have sent us here ("open v2 when the app starts").

@@ -5,7 +5,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, until, started, failed, settled, shellOf, storeOf, lateOf, checkForUpdate, closePanel, served } = require('./support.cjs');
+const { test, expect, REPO, until, started, failed, settled, shellOf, storeOf, storedAs, lateOf, checkForUpdate, closePanel, served, fetched,
+  otherShell } = require('./support.cjs');
 
 // What a page's worker says about itself. Milestone 0's does not say "worker".
 const workerOf = page => page.evaluate(() => new Promise(resolve => {
@@ -23,6 +24,15 @@ const newWorker = page => page.evaluate(() => new Promise((resolve, reject) => {
   navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), { once: true });
   navigator.serviceWorker.getRegistration().then(reg => reg.update()).catch(reject);
 }));
+
+// "Which build am I running?", as a page asks its worker when it starts. A page
+// of milestone 2 says which start script it runs; a page of milestone 0 does not.
+const mine = (page, boot) => page.evaluate(boot => new Promise(resolve => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = e => resolve(e.data.release ? e.data.release.id : null);
+  setTimeout(() => resolve('no answer'), 3000);
+  navigator.serviceWorker.controller.postMessage(boot ? { type: 'mine', boot } : { type: 'mine' }, [channel.port2]);
+}), boot);
 
 // The browser stops a worker that has nothing to do, and with it goes what the
 // worker kept in memory. Chromium lets a test do the same.
@@ -171,6 +181,87 @@ test('a restarted worker still hands every window the files of its own build', a
   expect.soft((await shellOf(one)).text, 'and opened again, it runs the current build').toBe('stand-in C · release ' + C.release.id);
 });
 
+test('asked by a page that names its start script, a restarted worker says which build the page belongs to', async ({ context, page: one, server, tmp, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium lets a test stop the worker');
+  // Two builds whose pages and start scripts differ, each running in a window.
+  const A = server.build('A', 1000), B = server.build('B', 2000, { shell: otherShell(tmp) });
+  await server.serve(A);
+  await one.goto(server.v2);
+  await started(one);
+  await settled(one);
+  await server.serve(B);
+  await checkForUpdate(one);
+  await until(one, () => !!globalThis.__exv2.waiting);
+  await closePanel(one);
+  const two = await context.newPage();
+  await two.goto(server.v2);
+  await started(two);
+  expect(await storeOf(two), 'one window runs the build before, the other the current one').toMatchObject({ active: B.release.id, previous: A.release.id });
+
+  // Each question is put to a worker that remembers nothing: answering one ties
+  // the window to the build it was told.
+  await stopWorkers(context, one);
+  expect.soft(await mine(one, served(A, 'boot.js')), 'the start script of the build before: that build').toBe(A.release.id);
+  await stopWorkers(context, one);
+  expect.soft(await mine(two, served(B, 'boot.js')), 'the start script of the current build: that build').toBe(B.release.id);
+  await stopWorkers(context, one);
+  expect.soft(await mine(one, 'boot.0000000000000000.js'), 'a start script of neither: no build of this device').toBeNull();
+  await stopWorkers(context, one);
+  expect.soft(await mine(one), 'a page that names none, as milestone 0\'s pages do: the build being served').toBe(B.release.id);
+});
+
+// The store can lose a file without losing the rest: another site of this
+// origin that clears caches it does not know, or a browser short of space.
+test('a store that has lost its page: the server\'s page puts it back, or installs its own build', async ({ page, server, tmp, seen }) => {
+  const A = server.build('A', 1000), B = server.build('B', 2000, { shell: otherShell(tmp) });
+  const pageOf = build => build.release.files['index.html'].sha256;
+  const lose = sha => page.evaluate(async sha => (await caches.open('exv2-store')).delete(new URL('_store/' + sha, location.href).href), sha);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+
+  // The server still has the same build. Its page arrives, runs the build
+  // that is on the device, and the file that was missing is fetched again.
+  expect(await lose(pageOf(A)), 'the page of the running build is taken out of the store').toBe(true);
+  await page.reload();
+  await started(page);
+  await settled(page);
+  let s = await shellOf(page);
+  expect.soft(s.text, 'the app starts: the server has the page').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(s.install, 'as the build that is on the device, with nothing installed').toBeNull();
+  expect.soft(await storedAs(page, pageOf(A)), 'and the page is back in the store').toBe(pageOf(A));
+  expect.soft(await page.evaluate(() => globalThis.__exv2.repaired), 'which the shell counts').toBe(1);
+  await server.ctl('/__dead?on=1');
+  await page.reload();
+  await started(page);
+  expect.soft((await shellOf(page)).text, 'so the start after that needs no network').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(await page.evaluate(() => globalThis.__exv2.repaired), 'and has nothing to fetch again').toBe(0);
+  await server.ctl('/__dead?on=0');
+
+  // The same loss when the server has moved on to a build with another page.
+  // That page belongs to no build of this device: it installs its own, and the
+  // worker, which opened the window for the old build, has to hear of it.
+  expect(await lose(pageOf(A))).toBe(true);
+  await server.serve(B);
+  await server.requests();
+  await page.reload();
+  await started(page);
+  s = await shellOf(page);
+  expect.soft(s.text, 'the server\'s build starts').toBe('stand-in B · release ' + B.release.id);
+  expect.soft(s.install, 'installed by the page, on a device that had a build').toMatchObject({ first: false });
+  expect.soft(await storeOf(page), 'and it is the one the device starts from now on').toMatchObject({ active: B.release.id, next: null, previous: A.release.id });
+  expect.soft(fetched(await server.requests(), B).filter(name => name === 'app/app.mjs').length,
+    'the worker heard of it: the app was fetched once, for the store, and then started from there').toBe(1);
+  await settled(page);
+  await server.ctl('/__dead?on=1');
+  await page.reload();
+  await started(page);
+  expect.soft(await shellOf(page), 'the start after that comes from the device').toMatchObject({ text: 'stand-in B · release ' + B.release.id, controlled: true, install: null });
+  await server.ctl('/__dead?on=0');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('a page from some cache that matches nothing: the app is opened again, once, and starts what the server has', async ({ page, context, server, tmp }) => {
   // The server has B. What arrives is A's page and A's start script.
   const A = server.build('A', 1000);
@@ -267,4 +358,35 @@ test('a reload that goes past the worker gets the server\'s build and does not w
   await page.reload();
   await started(page);
   expect.soft((await shellOf(page)), 'an ordinary start after it comes from the device again').toMatchObject({ text: 'stand-in B · release ' + B.release.id, controlled: true, install: null });
+});
+
+// The worker remembers which build it serves, between launches. What a page
+// did to the store in the meantime it hears from that page, if the page lives
+// long enough to say so. A launch must not depend on that.
+test('a launch reads the store again: a build installed without the worker hearing of it is the one that starts', async ({ page, context, server, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium lets a test reload past the worker');
+  const A = server.build('A', 1000), B = server.build('B', 2000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+
+  // From now on, what a page says about an install never arrives.
+  await page.addInitScript(() => {
+    const post = ServiceWorker.prototype.postMessage;
+    ServiceWorker.prototype.postMessage = function (message, ...rest) {
+      if (message && message.type === 'release-changed') return undefined;
+      return post.call(this, message, ...rest);
+    };
+  });
+  await server.serve(B);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Page.reload', { ignoreCache: true });            // past the worker: the page installs the server's build itself
+  await until(page, id => !!globalThis.__exv2 && !!globalThis.__exv2.marks.ready && !!globalThis.__exv2.release && globalThis.__exv2.release.id === id, B.release.id);
+  expect(await storeOf(page), 'the store says B, and the worker was not told').toMatchObject({ active: B.release.id, previous: A.release.id });
+
+  await page.reload();
+  await started(page);
+  expect.soft(await shellOf(page), 'the next launch starts what the store says').toMatchObject({ text: 'stand-in B · release ' + B.release.id, controlled: true, install: null });
+  expect.soft(await lateOf(page), 'with that build\'s files').toBe('B');
 });

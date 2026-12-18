@@ -22,11 +22,46 @@ function standin(tmp, label) {
   const app = path.join(tmp, 'app-' + label);
   if (!fs.existsSync(app)) {
     fs.mkdirSync(app, { recursive: true });
-    for (const name of ['app.mjs', 'tiny.wasm']) fs.copyFileSync(path.join(REPO, 'tests', 'standin', name), path.join(app, name));
+    fs.copyFileSync(path.join(REPO, 'tests', 'standin', 'app.mjs'), path.join(app, 'app.mjs'));
     fs.writeFileSync(path.join(app, 'label.mjs'), `export const label = ${JSON.stringify(label)};\n`);
     fs.writeFileSync(path.join(app, 'late.mjs'), `export const late = ${JSON.stringify(label)};\n`);
+    // The WebAssembly file differs from build to build too, as the real one
+    // does: the label goes into a section of its own, which a browser skips.
+    const name = Buffer.from('label'), text = Buffer.from(label);
+    const section = Buffer.concat([Buffer.from([name.length]), name, text]);
+    if (section.length > 127) throw new Error('a label this long needs a longer length field');
+    fs.writeFileSync(path.join(app, 'tiny.wasm'),
+      Buffer.concat([fs.readFileSync(path.join(REPO, 'tests', 'standin', 'tiny.wasm')), Buffer.from([0, section.length]), section]));
   }
   return app;
+}
+
+// A copy of shell/ with a line added to its page and to its start script. A
+// build made from it differs from today's in the files a change to the shell
+// changes, and in nothing else.
+function otherShell(tmp, name = 'other') {
+  const dir = path.join(tmp, 'shell-' + name);
+  if (!fs.existsSync(dir)) {
+    fs.cpSync(path.join(REPO, 'shell'), dir, { recursive: true });
+    fs.appendFileSync(path.join(dir, 'boot.js'), `\n// The start script of the "${name}" shell.\n`);
+    fs.appendFileSync(path.join(dir, 'index.html'), `\n<!-- The page of the "${name}" shell. -->\n`);
+  }
+  return dir;
+}
+
+// A copy of a build that lists other bytes for one of its pictures: the same
+// build with one figure redrawn. (The server has to serve those bytes too.)
+function withPicture(build, name, bytes) {
+  const dir = build.dir + '-' + sha256(bytes).slice(0, 6);
+  if (!fs.existsSync(dir)) {
+    fs.cpSync(build.dir, dir, { recursive: true });
+    const release = JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8'));
+    if (!release.figures.files[name]) throw new Error('the build has no figure ' + name);
+    release.figures.files[name] = { size: bytes.length, sha256: sha256(bytes) };
+    release.id = sha256(release.id + sha256(bytes)).slice(0, 12);     // other content, so another build
+    fs.writeFileSync(path.join(dir, 'release.json'), JSON.stringify(release, null, 1) + '\n');
+  }
+  return { dir, label: build.label, release: JSON.parse(fs.readFileSync(path.join(dir, 'release.json'), 'utf8')) };
 }
 
 // A release of the stand-in, as the build script makes it today.
@@ -162,6 +197,18 @@ const storeOf = async page => ({
 
 const hasFile = (page, sha) => page.evaluate(async sha =>
   !!(await (await caches.open('exv2-store')).match(new URL('_store/' + sha, location.href).href)), sha);
+// The hash of what the store keeps under a hash, or null if it keeps nothing there.
+const storedAs = (page, sha) => page.evaluate(async sha => {
+  const hit = await (await caches.open('exv2-store')).match(new URL('_store/' + sha, location.href).href);
+  if (!hit) return null;
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', await hit.arrayBuffer())), b => b.toString(16).padStart(2, '0')).join('');
+}, sha);
+// Leaves a note in the store by hand: which build is being served ("active"),
+// waiting ("next") or was served before ("previous").
+const writeMeta = (page, name, release) => page.evaluate(async ([name, release]) => {
+  await (await caches.open('exv2-meta')).put(new URL('_meta/' + name + '.json', location.href).href,
+    new Response(JSON.stringify(release), { headers: { 'content-type': 'application/json' } }));
+}, [name, release]);
 
 // Which build a page's files come from: the ones loaded at the start, and one
 // that is only fetched when asked for.
@@ -264,6 +311,6 @@ const test = base.test.extend({
 });
 
 module.exports = {
-  test, expect: base.expect, REPO, sleep, until, started, failed, settled, shellOf, storeOf, copiesOf, copiesIn, hasFile, lateOf,
-  checkForUpdate, closePanel, served, fetched,
+  test, expect: base.expect, REPO, sleep, until, started, failed, settled, shellOf, storeOf, copiesOf, copiesIn, hasFile, storedAs,
+  writeMeta, lateOf, checkForUpdate, closePanel, served, fetched, otherShell, withPicture, sha256,
 };

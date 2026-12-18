@@ -403,9 +403,9 @@ async function whatIsKept() {
 //
 // The first check asks for the app to be closed and opened again, so what the
 // app measured in one visit has to be there in the next: the scroll test, the
-// timer and the typing are kept per build ("exv2.diag.gate"), beside the marks
-// and the longest visit.
-const MEASURED = ["scroll", "timer", "text"];
+// timer, the typing and the set that was logged are kept per build
+// ("exv2.diag.gate"), beside the marks and the longest visit.
+const MEASURED = ["scroll", "timer", "text", "logged"];
 function keepMeasured() {
   if (!shell.release || shell.removed) return;
   const now = MEASURED.filter(key => shell.values[key] !== undefined);
@@ -456,7 +456,9 @@ function gateChecks() {
   });
 
   // 3. Typing, the timer, its chime and the screen staying on.
-  const t = v.timer, typed = v.text && v.text.typed > 0, pad = marks.keypad && marks.keypad.result;
+  // A set can only be logged with a number typed into its field.
+  const sets = (v.logged && v.logged.sets) || 0;
+  const t = v.timer, typed = (v.text && v.text.typed > 0) || sets > 0, pad = marks.keypad && marks.keypad.result;
   const parts = [
     typed ? "typing works" : "nothing typed yet",
     !t ? "timer not run yet" : `timer ${t.lateMs} ms late, chime ${t.chimePlayed ? "played" : "silent"}, screen ${t.wakeLock === "held" ? "kept on" : "not kept on (" + t.wakeLock + ")"}`,
@@ -474,7 +476,8 @@ function gateChecks() {
   checks.push({
     id: "voiceover", title: "VoiceOver can open an exercise and log a set",
     state: vo || "open",
-    detail: vo ? "marked " + (vo === "pass" ? "as working" : "as not working") + " on " + day(marks.voiceover.at) : "Try it with VoiceOver on, then mark it here.",
+    detail: (vo ? "marked " + (vo === "pass" ? "as working" : "as not working") + " on " + day(marks.voiceover.at) : "Try it with VoiceOver on, then mark it here.")
+      + (sets ? ` · ${count(sets, "set")} logged in this build` : ""),
     mark: "voiceover", marked: vo || null,
   });
 
@@ -542,7 +545,7 @@ function report() {
       marks: shell.marks, paints,
       navigation: nav ? { type: nav.type, responseStartMs: round(nav.responseStart), domContentLoadedMs: round(nav.domContentLoadedEventEnd),
         transferred: nav.transferSize, fromWorker: nav.workerStart > 0 } : null,
-      install: shell.install, figuresStored: shell.figuresStored || null,
+      install: shell.install, figuresStored: shell.figuresStored || null, repaired: shell.repaired || 0,
       snapshot: shell.snapshot,
       requests: res.rows,
     },
@@ -567,7 +570,7 @@ function report() {
 // One line for a visit that the system ended: what was running, and how far the figures had got.
 function endedDoing(e) {
   const v = e.values || {};
-  const figures = v.figures ? `${v.figures.decoded} of ${v.figures.listed} figures decoded` : "no figures decoded";
+  const figures = v.figures ? `${v.figures.decoded} of ${v.figures.listed} ${v.figures.thumbnails ? "thumbnails" : "figures"} decoded` : "no figures decoded";
   return (v.doing ? "during " + v.doing : "nothing running") + " · " + figures;
 }
 
@@ -642,6 +645,7 @@ function render() {
           + row("Pictures", `${r.totals.figures.files} figures · ${size(r.totals.figures.size)}` + (r.totals.thumbs ? ` · ${r.totals.thumbs.files} thumbnails · ${size(r.totals.thumbs.size)}` : ""))
           : row("Running", "nothing yet")}
       ${shell.figuresStored ? row("Pictures on this device", shell.figuresStored.files ? `${shell.figuresStored.files} fetched just now` : "all stored") : ""}
+      ${shell.repaired ? row("Files of this build", `${count(shell.repaired, "file")} had gone missing from this device and ${shell.repaired === 1 ? "was" : "were"} fetched again`, "bad") : ""}
       ${k && k.before ? row("Before it", `${k.before.version} · ${k.before.id}`) : ""}
       ${row("Newer build", updateText, updateClass)}
     </div>
@@ -687,15 +691,16 @@ function render() {
     <div class="card">${gateCard(checks)}</div>
 
     <h3>The spike</h3>
-    <p>Tap <b>Load all</b>, then <b>Scroll test</b>, then <b>Timer 10 s</b>, and type a word in the field. Each fills in a line here.</p>
+    <p>Tap <b>Load all</b>, then <b>Scroll test</b>, then <b>Timer 10 s</b>, and type a word in the field. Then open an exercise, type a number and tap <b>Log set</b>. Each fills in a line here.</p>
     <div class="card">
-      ${v.figures ? row("Figures decoded", `${v.figures.decoded} of ${v.figures.listed} · ${v.figures.decodeMs} ms${v.figures.loadAllMs ? " · all in " + (v.figures.loadAllMs / 1000).toFixed(1) + " s" : ""}`)
+      ${v.figures ? row(v.figures.thumbnails ? "Thumbnails decoded" : "Figures decoded", `${v.figures.decoded} of ${v.figures.listed} · ${v.figures.decodeMs} ms${v.figures.loadAllMs ? " · all in " + (v.figures.loadAllMs / 1000).toFixed(1) + " s" : ""}`)
         + row("Held in memory", size(v.figures.decodedBytes))
         + yes("Transparent backgrounds kept", v.figures.decoded > 0 && v.figures.transparentCorners === v.figures.decoded, `${v.figures.transparentCorners} of ${v.figures.decoded}`)
         : row("Figures", "tap Load all")}
       ${v.scroll ? row("Scrolling", `${v.scroll.within16_7}% of ${v.scroll.frames} frames within 16.7 ms · p95 ${v.scroll.p95} ms`, v.scroll.within16_7 >= 95 ? "good" : "bad") : row("Scrolling", "tap Scroll test")}
       ${v.timer ? row("Timer", `${v.timer.lateMs} ms late · chime ${v.timer.chimePlayed ? "played" : "silent"} · wake lock ${v.timer.wakeLock}`, v.timer.chimePlayed && v.timer.wakeLock === "held" ? "good" : "") : row("Timer", "tap Timer 10 s")}
       ${v.text ? row("Typed", v.text.typed + " characters") : row("Text field", "type a word")}
+      ${v.logged ? row("Sets logged", `${v.logged.sets} · the last one ${v.logged.v} of ${String(v.logged.ex).replace(/-/g, " ")}`) : row("An exercise", "open one and log a set")}
     </div>
     ${local.frames ? `<h3>Frames during the scroll test</h3>
     <div class="card">${frameBars(local.frames)}</div>

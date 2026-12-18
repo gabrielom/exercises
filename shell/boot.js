@@ -62,6 +62,7 @@ const shell = globalThis.__exv2 = {
   release: null,         // the release this page is running
   waiting: null,         // a newer one, downloaded, for the next launch
   install: null,         // { first, files, bytes, ms } for the download this launch did, if any
+  repaired: 0,           // files of the running build that the store had lost and this launch fetched again
   update: null,          // the last look for a newer release: { at, result, error }
   snapshot: null,        // the copy of the stored data made before this build first started, if this launch made one
   figures: [], figureBase: "../img/gen/", thumbs: [], thumbBase: "../img/thumb/", fonts: {},
@@ -583,12 +584,29 @@ async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));
   await sleep(600);
   try {
+    // A file this build starts from that has gone missing from the store is
+    // fetched again now, while there is a network: the next start may have
+    // none. On every other start this finds everything and fetches nothing.
+    const again = await download(startFiles(release), () => {}, 3);
+    if (again.files) { shell.repaired = again.files; shell.changed(); }
+  } catch { /* the server no longer has this build: the look for a newer one, below, is what helps */ }
+  try {
     // The pictures, so that the next start needs no network at all.
     const got = await download(pictureFiles(release), () => {}, 3);
     shell.figuresStored = { ...got, at: Math.round(performance.now()) };
     shell.changed();
   } catch (e) { shell.errors.push("pictures: " + e.message); }
   checkForUpdate().catch(() => {});
+}
+
+// Whether every file a release needs to start is in the store. The worker asks
+// the same before it lets a waiting release take over (sw.js, promote).
+async function whole(release) {
+  const store = await caches.open(STORE);
+  for (const f of Object.values(release.files)) {
+    if (!(await store.match(storeKey(f.sha256)))) return false;
+  }
+  return true;
 }
 
 // A newer release is downloaded whole, beside the running one, and left
@@ -615,15 +633,20 @@ async function lookForUpdate() {
     done("unreachable");
     throw e;
   }
-  const next = await readMeta("next").catch(() => null);
-  if (next && next.seq > running.seq) shell.waiting = next;       // another window may have fetched it
+  // Another window may have fetched one already. Its note counts only if the
+  // release can start: the worker starts none that has a file missing.
+  const noted = await readMeta("next").catch(() => null);
+  const next = noted && noted.seq > running.seq && await whole(noted) ? noted : null;
+  if (next) shell.waiting = next;
   $("updateDot").hidden = !shell.waiting;
   if (latest.id === running.id) return done("current");
-  if (next && latest.id === next.id) return done("waiting");
   // Never backwards: not behind the running release, and not behind one that
   // is already waiting.
   if (latest.seq < Math.max(running.seq, next ? next.seq : 0)) return done("older");
   try {
+    // Also when this very release is noted as waiting: its pictures may still
+    // be missing, and a pass over a store that has everything fetches nothing.
+    //
     // Until a pass finds nothing missing: another window that starts a release
     // in the meantime clears out files nothing refers to yet.
     for (let pass = 0; ; pass++) {

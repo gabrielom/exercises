@@ -31,6 +31,12 @@ private fun jsFigureNames(): String =
 private fun jsFigureBase(): String =
     js("(globalThis.__exv2 && globalThis.__exv2.figureBase) || '../img/gen/'")
 
+private fun jsThumbNames(): String =
+    js("((globalThis.__exv2 && globalThis.__exv2.thumbs) || []).join('|')")
+
+private fun jsThumbBase(): String =
+    js("(globalThis.__exv2 && globalThis.__exv2.thumbBase) || '../img/thumb/'")
+
 private fun jsFontUrl(weight: Int): String =
     js("((globalThis.__exv2 && globalThis.__exv2.fonts) || {})[weight] || ''")
 
@@ -40,8 +46,33 @@ fun figureNames(): List<String> = jsFigureNames().split('|').filter { it.isNotEm
 /** Where the figures are, relative to the page. */
 fun figureBase(): String = jsFigureBase()
 
+/**
+ * File names of the thumbnails, as release.json lists them. A thumbnail has the
+ * name of its figure. A release made before there were thumbnails lists none.
+ */
+fun thumbNames(): Set<String> = jsThumbNames().split('|').filter { it.isNotEmpty() }.toSet()
+
+/** Where the thumbnails are, relative to the page. */
+fun thumbBase(): String = jsThumbBase()
+
 /** Address of the bundled font for a weight (400 or 600), or an empty string. */
 fun fontUrl(weight: Int): String = jsFontUrl(weight)
+
+/**
+ * Hands the shell the question it asks before it starts a newer build under
+ * this one: is nothing running? Until the app has answered here, the shell
+ * takes the answer to be no and never reloads the page by itself.
+ */
+fun shellQuiet(isQuiet: () -> Boolean): Unit =
+    js("void (globalThis.__exv2 && (globalThis.__exv2.quiet = isQuiet))")
+
+/**
+ * Asks the browser to keep this site's storage when the device runs short of
+ * space. The app calls it when the first set is logged: from then on there is
+ * something to lose.
+ */
+fun shellPersist(): Unit =
+    js("void (globalThis.__exv2 && globalThis.__exv2.persist && globalThis.__exv2.persist())")
 
 // ————— files —————
 

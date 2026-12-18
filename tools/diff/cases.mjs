@@ -6,11 +6,16 @@
 // went out, every chime and vibration, what the call returned. The Kotlin
 // tests replay the steps on the same state and must get the same.
 //
-// Two families:
+// The families, named by the first letter of a case's id:
 //   S  the data functions alone (js/store.js, js/sync.js). Cheap, so most
 //      cases are these, and their logs can be long.
 //   A  the whole app: quick log, the player, the Corpo routine, History's
 //      delete and undo, driven through the buttons the classic app draws.
+//   C  the whole Corpo routine, every hold and rest of all four séries:
+//      C00000 straight through, C00001 with a reload and a resume in every slot.
+//   B  starts from a backup file made here, by the classic app's own export
+//      of generated data: imports it, exports it again and goes on like S or A.
+//   E  the same from a real backup file, given with --export.
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -376,6 +381,8 @@ class Recording {
     this.results = new Map();    // step number -> what a delete returned, for a later undo
     this.undo = null;
     this.case = { id, seed: env.seed, zone: env.zone, offset: env.offset, initial: this.initial };
+    // Cases named S are on the data functions alone. Any other case runs the whole app unless it says so.
+    if (!app && id[0] !== 'S') this.case.app = false;
     // With `verbose` a case holds whole texts where it otherwise holds fingerprints, and what a
     // browser needs to go through the same steps: the device it is, the random number behind a
     // new device's id, and where a tap on the routine landed (tests/classic-harness.test.cjs).
@@ -1020,9 +1027,24 @@ async function backupCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+/**
+ * A backup file as the app writes one, made here: the classic app's own
+ * export of some generated data. Cases of family B start from one of these,
+ * so that the way a backup file is replayed is tested in every run and not
+ * only when somebody hands in a real file.
+ */
+async function madeBackup(classic, r, env) {
+  const w = new classic.World({
+    storage: initialState(r, { ...env, bigLogs: true }), now: env.now, zone: env.zone, random: () => r.float(),
+    userAgent: env.agent[0], maxTouchPoints: env.agent[1],
+  });
+  const f = await w.load({ app: false });
+  return f.store.exports.exportData();
+}
+
 // ————— all of them —————
 
-const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1 };
+const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
 export async function makeCase(classic, seed, family, n, options = {}) {
@@ -1037,5 +1059,6 @@ export async function makeCase(classic, seed, family, n, options = {}) {
     if (!options.backup) throw new Error('a case of family E starts from a backup file: give --export <file>');
     return backupCase(classic, r, env, id, options);
   }
+  if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);
 }

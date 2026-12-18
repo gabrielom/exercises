@@ -18,7 +18,8 @@
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
-//   <folder>/export.jsonl.gz   only with --export: cases that start from that backup file
+//   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
+//   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly)
@@ -107,6 +108,7 @@ const keepSmall = (most, longest) => {
 await family('S', dataCases, 'store.jsonl.gz', { keep: keepSmall(Math.min(150, Math.ceil(dataCases / 10)), 5000) });
 await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall(Math.min(100, Math.ceil(appCases / 10)), 7000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
+await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
   const backup = readFileSync(exportFile, 'utf8');
   await family('E', 40, 'export.jsonl.gz', { backup });

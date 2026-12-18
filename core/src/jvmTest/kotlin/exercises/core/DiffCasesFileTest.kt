@@ -8,8 +8,9 @@ import kotlin.test.fail
 
 /**
  * Replays every case that tools/diff-gen.mjs wrote for this build: the data
- * functions, the whole app, the whole Corpo routine, and the cases that start
- * from a real backup file where one was given.
+ * functions, the whole app, the whole Corpo routine, the cases that start
+ * from a backup file the generator made, and those that start from a real
+ * backup file where one was given.
  */
 class DiffCasesFileTest {
     private class Tally(val cases: Int, val steps: Int)
@@ -52,9 +53,15 @@ class DiffCasesFileTest {
         assertTrue(tally.cases == 2 && tally.steps > 600, "${tally.cases} cases, ${tally.steps} steps")
     }
 
+    /** Backup files as the app writes them, made by the generator: imported, exported again, and used from there. */
+    @Test fun backupFilesTheClassicAppWroteAgree() {
+        val tally = replay("backup.jsonl.gz")
+        assertTrue(tally.cases >= 4, "only ${tally.cases} cases")
+    }
+
     @Test fun aRealBackupFileAgrees() {
         if (!File(DiffFiles.dir, "export.jsonl.gz").exists()) {
-            println("export.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export=<file>), so nothing to replay")
+            println("export.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
             return
         }
         val tally = replay("export.jsonl.gz")

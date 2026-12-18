@@ -160,3 +160,12 @@ tasks.named<Test>("jvmTest") {
     // The replay's own summary lines ("6000 cases agree") belong in the build's output.
     testLogging { showStandardStreams = true }
 }
+
+// A case that disagrees says which step and what differed. That belongs in
+// the build's output too, where a log is all there is to read.
+tasks.withType<AbstractTestTask>().configureEach {
+    testLogging {
+        events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+    }
+}

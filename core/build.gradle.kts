@@ -105,3 +105,58 @@ val checkCatalog by tasks.registering(Exec::class) {
 }
 
 tasks.named("check") { dependsOn(checkCorePurity, checkCatalog) }
+
+// ————— differential tests —————
+// The classic app is the specification. Before the tests, Node runs the classic
+// app's own JavaScript on generated cases and writes down what it did:
+// files for the JVM tests, and a small share as Kotlin source for WebAssembly.
+
+val diffDir = layout.buildDirectory.dir("diff")
+val diffFixtureDir = layout.buildDirectory.dir("generated/diff/commonTest/kotlin")
+val diffCases = providers.gradleProperty("exercises.diff.cases").orElse("10000")
+val diffSeed = providers.gradleProperty("exercises.diff.seed").orElse("1")
+// A backup file exported from the app, to run the same tests from real data:
+// -Pexercises.diff.export=/path/to/exercises-backup.json. It is read where it
+// lies and never copied into the repository.
+val diffExport = providers.gradleProperty("exercises.diff.export")
+
+val generateDiffCases by tasks.registering(Exec::class) {
+    description = "Runs the classic app's JavaScript on generated cases and records the results."
+    group = "verification"
+    val root = rootProject.layout.projectDirectory
+    inputs.files(root.files("index.html", "js/data.js", "js/store.js", "js/sync.js", "js/routine.js", "js/app.js"))
+    inputs.file(root.file("tools/diff-gen.mjs"))
+    inputs.dir(root.dir("tools/diff"))
+    inputs.property("cases", diffCases)
+    inputs.property("seed", diffSeed)
+    if (diffExport.isPresent) inputs.file(diffExport.get())
+    outputs.dir(diffDir)
+    outputs.dir(diffFixtureDir)
+    workingDir = rootDir
+    doFirst {
+        // A file from an earlier run with other options must not be read as this run's.
+        delete(diffDir)
+    }
+    commandLine(
+        buildList {
+            addAll(listOf("node", "tools/diff-gen.mjs"))
+            addAll(listOf("--out", diffDir.get().asFile.path))
+            addAll(listOf("--fixture", diffFixtureDir.get().file("exercises/core/DiffFixture.kt").asFile.path))
+            addAll(listOf("--cases", diffCases.get(), "--seed", diffSeed.get()))
+            if (diffExport.isPresent) addAll(listOf("--export", diffExport.get()))
+        },
+    )
+}
+
+kotlin.sourceSets.commonTest {
+    kotlin.srcDir(files(diffFixtureDir).builtBy(generateDiffCases))
+}
+
+tasks.named<Test>("jvmTest") {
+    dependsOn(generateDiffCases)
+    inputs.dir(diffDir)
+    systemProperty("exercises.diff.dir", diffDir.get().asFile.path)
+    systemProperty("exercises.diff.cases", diffCases.get())
+    // The replay's own summary lines ("6000 cases agree") belong in the build's output.
+    testLogging { showStandardStreams = true }
+}

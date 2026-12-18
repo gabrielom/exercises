@@ -1,0 +1,1041 @@
+// Differential cases: what the classic app does, written down step by step.
+//
+// A case is a stored state, a time zone and a list of steps. Each step was
+// done to the classic app's real code (see classic.mjs), and the case records
+// what came of it: which keys changed and to what, how many change events
+// went out, every chime and vibration, what the call returned. The Kotlin
+// tests replay the steps on the same state and must get the same.
+//
+// Two families:
+//   S  the data functions alone (js/store.js, js/sync.js). Cheap, so most
+//      cases are these, and their logs can be long.
+//   A  the whole app: quick log, the player, the Corpo routine, History's
+//      delete and undo, driven through the buttons the classic app draws.
+//
+// What the cases stay away from, because the classic app itself breaks or its
+// result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
+// a log that is not a list, an entry that is not an object, an entry whose
+// time is not a number, an exercise id that is the name of something every
+// JavaScript object has, a routine position that is not a whole number, and
+// a saved rest on the last slot of a série.
+
+import { rng } from './rng.mjs';
+import { click } from './classic.mjs';
+import { anyJson } from './values.mjs';
+
+const DAY = 86400000;
+
+/** A short fingerprint of a text. The Kotlin tests compute the same one. */
+export function hash(text) {
+  let a = 0x811c9dc5 | 0;
+  let b = 0x9747b28c | 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193);
+    b = Math.imul(b + c, 0x5bd1e995);
+    b ^= b >>> 15;
+  }
+  const hex = n => (n >>> 0).toString(16).padStart(8, '0');
+  return `${hex(a)}${hex(b)}/${text.length}`;
+}
+
+// Time zones without daylight saving, with their minutes east of UTC.
+const ZONES = [['Etc/GMT+3', -180], ['Etc/GMT', 0], ['Etc/GMT-14', 840], ['Etc/GMT+12', -720], ['Asia/Kolkata', 330], ['Asia/Kathmandu', 345], ['Etc/GMT-1', 60]];
+
+export const AGENTS = [
+  ['Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1', 5],
+  ['Mozilla/5.0 (iPod touch; CPU iPhone OS 15_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1', 5],
+  ['Mozilla/5.0 (iPad; CPU OS 12_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1 Mobile/15E148 Safari/604.1', 5],
+  ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15', 5],
+  ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15', 0],
+  ['Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Safari/605.1.15', 1],
+  ['Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Mobile Safari/537.36', 5],
+  ['Mozilla/5.0 (Linux; Android 16; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 5],
+  ['Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 0],
+  ['Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0', 0],
+  ['Mozilla/5.0 (X11; CrOS x86_64 16433.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 0],
+  ['Mozilla/5.0 (compatible; SomethingElse/1.0)', 0],
+  ['', 0],
+];
+
+const ODD_IDS = ['old-move', 'x1', '', '7', '12', 'ação 日本'];
+const ODD_TEXT = ['', ' ', 'ação', '日本語', '💪', 'a"b\\c', 'line\nbreak', '\u2028', 'x'.repeat(60), '\ud83d', '0', 'null'];
+const NOT_JSON = ['{{', '', 'undefined', '[1,2', 'NaN', "{'a':1}"];
+const DEVICE_NAMES = ['iPhone', 'iPhone', 'iPad', 'Mac', 'Android phone', 'Windows PC', 'Linux', 'This device', 'Gabriel’s 💪 phone'];
+
+// Steps that are about time themselves. Every other step of the whole-app family may have a moment pass before it.
+const PASSES_TIME = new Set(['advance', 'sleep', 'type', 'load']);
+
+const short = text => (text.length <= 160 ? text : `#${hash(text)}`);
+const list = x => (Array.isArray(x) ? x : []);
+
+// ————— stored states —————
+
+function environment(r, classic, index) {
+  const [zone, offset] = r.weighted([[5, ZONES[0]], [5, r.pick(ZONES)]]);
+  // Mostly an ordinary moment; sometimes seconds before local midnight, where the day turns.
+  let now = Date.UTC(2024, 0, 1) + r.int(7 * 365 * DAY);
+  if (r.chance(0.2)) now = Math.floor((now + offset * 60000) / DAY) * DAY - offset * 60000 + DAY - r.between(1, 90000);
+  const data = classic.data;
+  const ids = data.EXERCISES.map(e => e.id);
+  const gym = data.EXERCISES.filter(e => e.weight !== undefined).map(e => e.id);
+  const series = data.ROUTINE.series.map(s => ({ id: s.id, last: data.seriesSlots(s).length - 1 }));
+  return {
+    index, zone, offset, now, data, ids, gym, series,
+    byId: data.byId,
+    agent: r.pick(AGENTS),
+    // A handful of exercises turn up again and again, as in a real log.
+    favorites: Array.from({ length: 6 }, () => r.pick(ids)),
+  };
+}
+
+/** The calendar day of a moment, in the case's time zone unless another offset is given. */
+function dayOf(env, ms, off = env.offset) {
+  return new Date(ms + off * 60000).toISOString().slice(0, 10);
+}
+
+function someId(r, env) {
+  return r.weighted([[60, r.pick(env.favorites)], [34, r.pick(env.ids)], [6, r.pick(ODD_IDS)]]);
+}
+
+function someWeight(r, info) {
+  return r.weighted([[4, info?.weight ?? 20], [3, 0.5 * r.between(0, 240)], [1, r.pick([0, 999, 72.5, 0.1 + 0.2])]]);
+}
+
+/** What one tap records, before the time and day are put in front. */
+function someSet(r, env, ex = someId(r, env)) {
+  const info = env.byId[ex];
+  const mode = r.chance(0.85) ? (info?.mode ?? 'reps') : r.pick(['reps', 'time']);
+  const e = { ex, mode, v: mode === 'reps' ? r.between(1, 40) : r.pick([15, 30, 45, 60, 90, 120, 600]) };
+  if (info?.weight !== undefined ? r.chance(0.85) : r.chance(0.02)) e.w = someWeight(r, info);
+  // A side is "L" or "R". Anything empty counts as no side in a set's identity, and any other text is a side.
+  if (r.chance(0.12)) e.side = r.weighted([[12, r.pick(['L', 'R'])], [1, r.pick(['', null, 0, 'both'])]]);
+  if (r.chance(0.12)) e.routine = true;
+  if (r.chance(0.03)) e.note = r.pick(ODD_TEXT);
+  if (r.chance(0.02)) e.extra = { a: [1, 2.5, { b: null }], big: 1e21, small: 1e-7, list: [] };
+  return e;
+}
+
+function someDay(r, env, t) {
+  // Now and then a day written in another time zone: a trip, or another device.
+  return r.chance(0.05) ? dayOf(env, t, r.pick(ZONES)[1]) : dayOf(env, t);
+}
+
+function someLog(r, env, n, newest = env.now) {
+  const log = [];
+  let t = newest - r.between(0, 3 * DAY);
+  while (log.length < n) {
+    const sets = Math.min(n - log.length, r.weighted([[5, 1], [3, r.between(2, 4)]]));
+    const e = someSet(r, env);
+    const d = someDay(r, env, t);
+    for (let i = 0; i < sets; i++) log.push({ t: t + i, d, ...e });
+    t -= r.weighted([[5, r.between(1000, 600000)], [3, r.between(1, 3) * DAY + r.int(DAY)], [1, r.between(0, 5)]]);
+  }
+  log.sort((a, b) => a.t - b.t);
+  if (log.length > 2 && r.chance(0.05)) {
+    const i = r.int(log.length), j = r.int(log.length);
+    [log[i], log[j]] = [log[j], log[i]];   // a clock that went backwards
+  }
+  return log;
+}
+
+const logKey = e => `${e.t}|${e.ex}|${e.side || ''}`;
+
+function someDeleted(r, env, log) {
+  const out = [];
+  const n = r.weighted([[5, 0], [4, r.between(1, 4)], [1, r.between(5, 30)]]);
+  for (let i = 0; i < n; i++) {
+    out.push(log.length && r.chance(0.25)
+      ? logKey(r.pick(log))
+      : `${env.now - r.int(30 * DAY)}|${someId(r, env)}|${r.pick(['', '', 'L', 'R'])}`);
+  }
+  if (out.length && r.chance(0.1)) out.push(out[0]);
+  return out;
+}
+
+function someWeightLog(r, env, n) {
+  const out = [];
+  const seen = new Set();
+  for (let i = 0; i < n; i++) {
+    const t = env.now - r.int(20 * DAY);
+    const d = someDay(r, env, t);
+    const ex = r.chance(0.9) ? r.pick(r.chance(0.6) ? env.favorites : env.gym) : someId(r, env);
+    // One record per exercise and day, apart from the odd damaged store.
+    if (seen.has(`${ex}|${d}`) && r.chance(0.95)) continue;
+    seen.add(`${ex}|${d}`);
+    const from = someWeight(r, env.byId[ex]);
+    out.push(r.chance(0.25) ? { t, d, ex, deleted: true } : { t, d, ex, from, to: from + r.pick([-5, -1, 1, 2.5, 10]) });
+  }
+  out.sort((a, b) => a.t - b.t);
+  return out;
+}
+
+function somePref(r, env) {
+  const p = {};
+  if (r.chance(0.3)) p.mode = r.weighted([[8, r.pick(['reps', 'time'])], [1, r.pick(['weird', ''])]]);
+  if (r.chance(0.4)) p.weight = r.weighted([[10, 0.5 * r.between(0, 300)], [1, r.pick(['42.5', null, 0])]]);
+  if (r.chance(0.3)) p.time = r.weighted([[10, 15 * r.between(1, 40)], [1, r.pick([0, '90', 7, 601, null])]]);
+  if (r.chance(0.4)) p.reps = r.weighted([[10, r.between(1, 99)], [1, r.pick([0, '12', 150, null, 2.5])]]);
+  if (r.chance(0.3)) p.sets = r.weighted([[10, r.between(1, 10)], [1, r.pick([0, '3', 2.5, null, 12, -1])]]);
+  if (r.chance(0.9)) p._ts = env.now - r.int(30 * DAY);
+  return p;
+}
+
+function somePrefs(r, env, n) {
+  const prefs = {};
+  for (let i = 0; i < n; i++) prefs[someId(r, env)] = somePref(r, env);
+  return prefs;
+}
+
+/** Where a série in flight stands, never a rest on its last slot (the classic app cannot leave one). */
+function someProgress(r, last) {
+  const p = {};
+  const i = r.weighted([[10, r.between(0, last)], [1, r.pick([last + 3, -2, String(r.between(0, last)), null, undefined])]]);
+  if (i !== undefined) p.i = i;
+  const phase = r.weighted([[12, r.pick(['hold', 'rest'])], [1, r.pick([null, 'weird', undefined])]]);
+  if (phase !== undefined) p.phase = phase;
+  const remaining = r.weighted([[12, r.between(0, 60)], [1, r.pick([null, undefined, '12', -5, 0.4, 1e6])]]);
+  if (remaining !== undefined) p.remaining = remaining;
+  const at = Math.min(Math.max(i === undefined ? 0 : i, 0), last);
+  if (at === last && p.phase !== 'hold' && p.phase !== undefined) p.phase = 'hold';
+  return p;
+}
+
+function someRoutine(r, env) {
+  if (r.chance(0.1)) {
+    // The format before séries: one position over the old flat order of 80 slots.
+    const i = r.between(0, 79);
+    const [id, local] =
+      i < 21 ? ['feet', i] : i < 41 ? ['psoas', i - 21] : i < 53 ? ['split', i - 41] :
+      i < 67 ? ['pancake', i - 53] : i < 75 ? ['split', 12 + (i - 67)] : ['pancake', 14 + (i - 75)];
+    const last = env.series.find(s => s.id === id).last;
+    const flat = { i, phase: local >= last ? 'hold' : r.pick(['hold', 'rest']), remaining: r.between(0, 60), started: env.now - r.int(DAY) };
+    // The classic app tells the old format by a number under "i" and anything at all under "started".
+    const how = r.weighted([[7, 'old'], [1, 'unmarked'], [1, 'empty mark'], [1, 'text']]);
+    if (how === 'unmarked') delete flat.started;
+    if (how === 'empty mark') flat.started = null;
+    if (how === 'text') flat.i = String(i);
+    return flat;
+  }
+  const p = {};
+  // Now and then an empty entry, which reads as a série that was not begun.
+  for (const s of env.series) if (r.chance(0.35)) p[s.id] = r.chance(0.96) ? someProgress(r, s.last) : r.pick([null, 0, '']);
+  return p;
+}
+
+function someDevices(r, env, me, shared = false) {
+  const out = {};
+  // The two limits of the device list are met to the millisecond, and one to either side:
+  // 30 minutes before this device's own record is refreshed, 90 days before a silent device is dropped.
+  const HALF_HOUR = 30 * 60000;
+  if (me?.id && r.chance(0.7)) {
+    out[me.id] = { id: me.id, name: r.chance(0.8) ? me.name : 'Old name', seen: env.now - r.pick([0, 60000, 29 * 60000, HALF_HOUR - 1, HALF_HOUR, HALF_HOUR + 1, 31 * 60000, 5 * DAY]) };
+  }
+  const n = r.between(0, 3);
+  for (let i = 0; i < n; i++) {
+    const id = `d${r.int(1e6).toString(36)}`;
+    const d = { id, name: r.pick(DEVICE_NAMES) };
+    if (r.chance(0.92)) d.seen = env.now - r.weighted([[6, r.int(10 * DAY)], [2, 89 * DAY + r.int(2 * DAY)], [2, 90 * DAY + r.pick([-1, 0, 1])], [2, 120 * DAY]]);
+    out[r.chance(0.95) ? id : `other-${id}`] = d;
+  }
+  if (r.chance(0.04)) out.nameless = { name: 'No id' };
+  // An empty entry in the shared file is dropped by the merge. In this device's own list the classic app's settings screen breaks on it.
+  if (shared && r.chance(0.04)) out.empty = null;
+  return out;
+}
+
+function someSync(r, env) {
+  return { token: 'ghp_notARealToken', gistId: `g${r.int(1e9).toString(16)}`, lastSync: env.now - r.int(DAY), auto: r.chance(0.8) };
+}
+
+export function initialState(r, env) {
+  const s = {};
+  const put = (k, v) => { s[`exercises.${k}`] = JSON.stringify(v); };
+  if (!r.chance(0.12)) {
+    if (r.chance(0.92)) put('v', r.chance(0.95) ? 1 : r.pick([2, '1', null]));
+    const log = someLog(r, env, r.weighted([[15, 0], [35, r.between(1, 5)], [40, r.between(6, 40)], [10, r.between(41, env.bigLogs ? 300 : 60)]]));
+    if (log.length || r.chance(0.5)) put('log', log);
+    const deleted = someDeleted(r, env, log);
+    if (deleted.length || r.chance(0.3)) put('deleted', deleted);
+    const wlog = someWeightLog(r, env, r.weighted([[4, 0], [4, r.between(1, 5)], [2, r.between(6, 30)]]));
+    if (wlog.length || r.chance(0.3)) put('wlog', wlog);
+    const prefs = somePrefs(r, env, r.weighted([[3, 0], [5, r.between(1, 6)], [2, r.between(7, 30)]]));
+    if (Object.keys(prefs).length || r.chance(0.3)) put('prefs', prefs);
+    if (r.chance(0.45)) put('routine', someRoutine(r, env));
+    if (r.chance(0.4)) {
+      const done = {};
+      const all = r.chance(0.2);
+      for (const x of env.series) if (all || r.chance(0.3)) done[x.id] = env.now - r.int(20 * DAY);
+      put('routineDone', done);
+    }
+    if (r.chance(0.3)) put('settings', { theme: r.pick(['dark', 'light', 'auto']) });
+    let me = null;
+    if (r.chance(0.6)) { me = { id: `me${r.int(1e6).toString(36)}`, name: r.pick(DEVICE_NAMES) }; put('device', me); }
+    else if (r.chance(0.08)) put('device', r.pick([{ name: 'No id yet' }, null, {}]));
+    if (r.chance(0.5)) put('devices', someDevices(r, env, me));
+    if (r.chance(0.55)) put('sync', someSync(r, env));
+    if (r.chance(0.05)) put('wdeleted', ['pec-deck|2026-01-01']);
+    if (r.chance(0.05)) {
+      // A key whose text is not JSON reads as empty, in both apps.
+      const keys = Object.keys(s).filter(k => k !== 'exercises.sync');
+      if (keys.length) s[r.pick(keys)] = r.pick(NOT_JSON);
+    }
+  }
+  // Other apps on the same origin, and keys of this app that are not its data.
+  if (r.chance(0.6)) s['espanol.progress'] = '{"unit":3}';
+  if (r.chance(0.3)) s['exv2.launch'] = '1';
+  if (r.chance(0.3)) s['exercises-other'] = 'not ours';
+  if (r.chance(0.2)) s['exdiag.classic'] = '{"build":"v100","ms":180}';
+  if (r.chance(0.1)) s['exercises.reloadedFor'] = 'v101';
+  return s;
+}
+
+/** The shared file as another device might have left it. */
+function remoteText(r, env, stored) {
+  const kind = r.weighted([[68, 'sibling'], [8, 'none'], [5, 'empty'], [6, 'unreadable'], [4, 'foreign'], [9, 'same']]);
+  if (kind === 'none') return null;
+  if (kind === 'unreadable') return r.pick(['', 'not json', '{"app":"exercises","log":[', 'null', '5', '[]', '"exercises"', 'true']);
+  if (kind === 'foreign') return JSON.stringify({ app: r.pick(['other', 'Exercises', 1, null]), log: someLog(r, env, 2) });
+  if (kind === 'empty') return JSON.stringify(r.pick([{ app: 'exercises', v: 1, log: [], prefs: {} }, { app: 'exercises' }]));
+  const local = k => { try { return JSON.parse(stored.get(`exercises.${k}`) ?? 'null'); } catch { return null; } };
+  const mine = { log: list(local('log')), prefs: local('prefs') ?? {}, deleted: list(local('deleted')), wlog: list(local('wlog')), devices: local('devices') ?? {} };
+  if (kind === 'same') {
+    // Half the time one part alone differs, so that each reason to write the file back is met by itself.
+    const part = r.chance(0.5) ? r.pick(['log', 'prefs', 'deleted', 'wlog', 'devices']) : null;
+    const theirs = { ...mine };
+    if (part === 'log') theirs.log = r.chance(0.5) ? mine.log.slice(1) : [...mine.log, ...someLog(r, env, 1)].sort((a, b) => a.t - b.t);
+    if (part === 'deleted') theirs.deleted = r.chance(0.5) ? mine.deleted.slice(1) : [...mine.deleted, `${env.now - r.int(DAY)}|never-logged|`];
+    if (part === 'wlog') theirs.wlog = r.chance(0.5) ? mine.wlog.slice(1) : [...mine.wlog, ...someWeightLog(r, env, 1)].sort((a, b) => a.t - b.t);
+    if (part === 'prefs') theirs.prefs = { ...mine.prefs, [someId(r, env)]: somePref(r, env) };
+    if (part === 'devices') theirs.devices = { ...mine.devices, ...someDevices(r, env, null, true) };
+    return JSON.stringify({ app: 'exercises', v: 1, ...theirs });
+  }
+
+  const out = { app: 'exercises', v: 1 };
+  const log = [];
+  for (const e of mine.log) if (r.chance(0.6)) log.push(r.chance(0.05) ? { ...e, v: 99 } : e);
+  log.push(...someLog(r, env, r.weighted([[3, 0], [5, r.between(1, 4)], [2, r.between(5, 25)]])));
+  log.sort((a, b) => a.t - b.t);
+  if (!r.chance(0.04)) out.log = log;
+
+  const prefs = {};
+  for (const [id, p] of Object.entries(mine.prefs)) {
+    if (!r.chance(0.5) || !p || typeof p !== 'object') continue;
+    const theirs = { ...p, ...somePref(r, env) };
+    const ts = r.pick([p._ts, (p._ts || 0) + 1000, (p._ts || 0) - 1000, undefined]);
+    if (ts === undefined) delete theirs._ts; else theirs._ts = ts;
+    prefs[id] = theirs;
+  }
+  Object.assign(prefs, somePrefs(r, env, r.between(0, 3)));
+  if (!r.chance(0.04)) out.prefs = prefs;
+
+  const deleted = [];
+  for (const e of mine.log) if (r.chance(0.12)) deleted.push(logKey(e));
+  for (const k of mine.deleted) if (r.chance(0.5)) deleted.push(k);
+  deleted.push(...someDeleted(r, env, log));
+  if (r.chance(0.85)) out.deleted = deleted;
+
+  const wlog = [];
+  for (const e of mine.wlog) {
+    if (!r.chance(0.6) || !e || typeof e !== 'object') continue;
+    const t = r.pick([e.t, e.t + 5000, e.t - 5000]);
+    wlog.push(r.chance(0.3) ? { t, d: e.d, ex: e.ex, deleted: true } : r.chance(0.5) ? { ...e, t } : { ...e, t, to: 77 });
+  }
+  wlog.push(...someWeightLog(r, env, r.between(0, 4)));
+  wlog.sort((a, b) => a.t - b.t);
+  if (r.chance(0.85)) out.wlog = wlog;
+
+  const me = local('device');
+  const devices = someDevices(r, env, me, true);
+  for (const [id, d] of Object.entries(mine.devices)) {
+    if (!d || typeof d !== 'object' || !r.chance(0.5)) continue;
+    // The same record, an older one, a newer one, or one seen at the same moment that says something else.
+    devices[id] = r.pick([d, d, { ...d, seen: (d.seen || 0) - 60000 }, { ...d, seen: (d.seen || 0) + 60000 }, { ...d, name: 'Renamed elsewhere' }]);
+  }
+  if (r.chance(0.85)) out.devices = devices;
+  return JSON.stringify(out);
+}
+
+// ————— one case being recorded —————
+
+class Recording {
+  constructor(classic, r, env, id, { app, verbose, exact = false }) {
+    this.classic = classic;
+    this.r = r;
+    this.env = env;
+    this.app = app;
+    this.verbose = verbose;
+    this.exact = exact;      // time passes only where a step says so
+    this.initial = initialState(r, env);
+    this.w = new classic.World({
+      storage: this.initial, now: env.now, zone: env.zone, random: () => r.float(),
+      userAgent: env.agent[0], maxTouchPoints: env.agent[1],
+    });
+    this.ops = [];
+    this.cut = null;
+    this.results = new Map();    // step number -> what a delete returned, for a later undo
+    this.undo = null;
+    this.case = { id, seed: env.seed, zone: env.zone, offset: env.offset, initial: this.initial };
+    // With `verbose` a case holds whole texts where it otherwise holds fingerprints, and what a
+    // browser needs to go through the same steps: the device it is, the random number behind a
+    // new device's id, and where a tap on the routine landed (tests/classic-harness.test.cjs).
+    if (verbose) this.case.agent = env.agent;
+  }
+
+  get store() { return this.f.store.exports; }
+  get sync() { return this.f.sync.exports; }
+  get inside() { return this.f.app.inside; }
+  get routine() { return this.f.routine.inside; }
+
+  stored(k) {
+    try { return JSON.parse(this.w.storage.map.get(`exercises.${k}`) ?? 'null'); } catch { return null; }
+  }
+
+  text(t) { return this.verbose ? t : short(t); }
+
+  /**
+   * Does one step to the classic app and writes down what came of it.
+   * `run` returns what the step gives back, as text, or nothing.
+   */
+  async step(op, run) {
+    if (this.cut) return null;
+    const w = this.w;
+    const before = new Map(w.storage.map);
+    const from = w.now;
+    let ret;
+    let err = null;
+    try {
+      // In the app a moment passes between two taps, and the timers go on ticking through it.
+      if (this.app && this.f && !this.exact && !PASSES_TIME.has(op.op) && this.r.chance(0.5)) {
+        await w.advance(this.r.weighted([[4, this.r.between(1, 40)], [5, this.r.between(40, 1500)], [1, this.r.between(1500, 6000)]]));
+      }
+      ret = await run();
+    } catch (e) {
+      err = e;
+    }
+    if (this.app) await this.classic.flush();
+    const took = w.take();
+    const expected = op.op === 'import' && err && (err.name === 'SyntaxError' || err.message === 'Not an Exercises backup file');
+    if ((err && !expected) || took.errors.length) {
+      // The classic app itself broke. Nothing to compare from here on.
+      const e = err || took.errors[0];
+      this.cut = `${op.op}: ${e?.stack?.split('\n').slice(0, 3).join(' | ') ?? e}`;
+      return null;
+    }
+    const x = { ...op, at: w.now };
+    if (took.ticks.length) {
+      // The clock's ticks, each as its kind and the milliseconds since `t0`.
+      x.t0 = from;
+      x.ticks = took.ticks.map(([at, kind]) => `${kind}${at - from}`).join(',');
+    }
+    const k = {};
+    for (const [key, text] of w.storage.map) if (before.get(key) !== text) k[key] = this.verbose ? text : hash(text);
+    for (const key of before.keys()) if (!w.storage.map.has(key)) k[key] = null;
+    if (Object.keys(k).length) x.k = k;
+    if (took.randoms.length) {
+      // The classic app builds a new device's id from the clock and Math.random, and
+      // nothing else in it draws a random number. The replay is handed the same id.
+      if (took.randoms.length > 1) throw new Error(`${op.op} drew ${took.randoms.length} random numbers`);
+      x.newId = `${w.now.toString(36)}${took.randoms[0].toString(36).slice(2, 8)}`;
+      if (this.verbose) x.rnd = took.randoms[0];
+    }
+    if (took.events) x.ev = took.events;
+    if (took.effects.length) x.fx = took.effects;
+    if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
+    if (ret !== undefined && ret !== null) x.ret = ret;
+    if (this.app) {
+      x.ps = this.playerSummary();
+      x.rs = this.routineSummary();
+    }
+    this.ops.push(x);
+    return { ret, err, index: this.ops.length - 1 };
+  }
+
+  async load() {
+    // The toast of the page before is gone, and its Undo with it.
+    this.undo = null;
+    await this.step({ op: 'load' }, async () => { this.f = await this.w.load({ app: this.app }); });
+    if (!this.case.deviceName && this.f) this.case.deviceName = this.f.store.inside.guessDeviceName();
+  }
+
+  finish() {
+    return { ...this.case, ...(this.cut ? { cut: this.cut } : {}), ops: this.ops };
+  }
+
+  // — what the app shows —
+
+  playerEl() { return this.w.page.document.getElementById('player'); }
+  viewEl() { return this.w.page.document.getElementById('view'); }
+
+  /** The buttons the player is showing, read from the HTML the classic app drew. */
+  playerButtons() {
+    const el = this.playerEl();
+    if (el.hidden !== false) return [];
+    const out = [];
+    for (const m of String(el.innerHTML).matchAll(/<button\b[^>]*\bdata-p="(\w+)"[^>]*>/g)) {
+      if (m[0].includes('visibility:hidden')) continue;
+      const mode = m[0].match(/data-mode="(\w+)"/)?.[1];
+      out.push(mode ? { act: m[1], mode } : { act: m[1] });
+    }
+    return out;
+  }
+
+  /** The routine's buttons: on its own screen, and in the tab bar while a série is live. */
+  routineButtons() {
+    const read = html => [...String(html).matchAll(/<button\b[^>]*\bdata-r="(\w+)"(?:[^>]*\bdata-s="(\w+)")?[^>]*>/g)]
+      .map(m => (m[2] ? { act: m[1], s: m[2] } : { act: m[1] }));
+    const onScreen = this.inside.state.tab === 'routine' ? read(this.viewEl().innerHTML).map(b => ({ ...b, where: 'view' })) : [];
+    const inBar = read(this.w.page.tabBar.innerHTML).map(b => ({ ...b, where: 'bar' }));
+    return [...onScreen, ...inBar];
+  }
+
+  tabsShowing() {
+    return /data-tab="/.test(String(this.w.page.tabBar.innerHTML));
+  }
+
+  playerSummary() {
+    const p = this.inside.player;
+    if (!p.open) return '-';
+    const html = String(this.playerEl().innerHTML);
+    const finished = html.includes('p-done-screen');
+    const done = finished ? html.match(/(\d+)\/\d+ exercises logged today/)[1] : '';
+    const timer = p.timer ? `${String(p.timer.remaining)}:${p.timer.running ? 1 : 0}` : '';
+    return [p.idx, String(p.reps), p.editing ? 1 : 0, finished ? `fin${done}` : '', timer].join('|');
+  }
+
+  routineSummary() {
+    const R = this.routine;
+    const st = R.st;
+    const live = st ? [R.active.id, st.i, st.phase === 'hold' ? 'hold' : 'rest', String(Number(st.remaining)), st.running ? 1 : 0].join('|') : '-';
+    // What the overview is drawn from: saved position, finished at, holds done.
+    const rows = R.SERIES.map(s => {
+      const done = R.doneMap[s.id];
+      const p = R.progress[s.id];
+      return [p || null, done || null, Number(done ? s.slots.length : p ? p.i : 0)];
+    });
+    return `${live}|${this.text(JSON.stringify(rows))}`;
+  }
+}
+
+// ————— steps on the data functions (both families) —————
+
+function existing(rec, k) {
+  return list(rec.stored(k)).filter(e => e && typeof e === 'object');
+}
+
+const DATA_STEPS = [
+  [18, async (rec, r, env) => {
+    const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
+    const n = r.weighted([[10, 1], [8, r.between(2, 5)], [1, r.pick([0, 2.5, 12, -1])]]);
+    await rec.step({ op: 'logSets', entry, n }, () => { rec.store.logSets(rec.w.value(JSON.stringify(entry)), n); });
+  }],
+  [8, async (rec, r, env) => {
+    const log = existing(rec, 'log');
+    const e = log.length && r.chance(0.85) ? r.pick(log) : { d: dayOf(env, rec.w.now), ex: someId(r, env) };
+    const pred = r.chance(0.4) ? { d: e.d } : { d: e.d, ex: e.ex };
+    const done = await rec.step({ op: 'deleteEntries', ...pred }, () => {
+      const removed = rec.store.deleteEntries('ex' in pred ? x => x.d === pred.d && x.ex === pred.ex : x => x.d === pred.d);
+      rec.last = removed;
+      return rec.text(JSON.stringify(removed));
+    });
+    if (done) rec.results.set(done.index, { kind: 'entries', value: rec.last });
+  }],
+  [4, async (rec, r, env) => {
+    const kept = [...rec.results].filter(([, v]) => v.kind === 'entries');
+    if (kept.length && r.chance(0.7)) {
+      const [from, v] = r.pick(kept);
+      await rec.step({ op: 'restoreEntries', from }, () => { rec.store.restoreEntries(v.value); });
+    } else if (r.chance(0.5)) {
+      const entries = someLog(r, env, r.between(1, 3), rec.w.now);
+      await rec.step({ op: 'restoreEntries', list: entries }, () => { rec.store.restoreEntries(rec.w.value(JSON.stringify(entries))); });
+    } else {
+      const none = r.pick(['null', 'empty']);
+      await rec.step({ op: 'restoreEntries', none }, () => { rec.store.restoreEntries(none === 'null' ? null : []); });
+    }
+  }],
+  [3, async (rec, r, env) => {
+    const ex = someId(r, env);
+    await rec.step({ op: 'todayFor', ex }, () => rec.text(JSON.stringify(rec.store.todayFor(ex))));
+  }],
+  [3, async (rec, r) => {
+    const what = r.pick(['log', 'wlog', 'liveWlog']);
+    await rec.step({ op: 'read', what }, () => {
+      const v = what === 'log' ? rec.store.getLog() : what === 'wlog' ? rec.store.getWeightLog() : rec.store.liveWeightLog();
+      return rec.text(JSON.stringify(v));
+    });
+  }],
+  [8, async (rec, r, env) => {
+    const ex = r.chance(0.8) ? r.pick(env.favorites) : someId(r, env);
+    const from = r.weighted([[12, 0.5 * r.between(0, 200)], [1, null], [1, undefined], [1, '40']]);
+    const to = r.weighted([[10, 0.5 * r.between(0, 200)], [3, from], [1, null], [1, undefined]]);
+    const op = { op: 'logWeightChange', ex };
+    if (from !== undefined) op.a = from;
+    if (to !== undefined) op.b = to;
+    await rec.step(op, () => { rec.store.logWeightChange(ex, from, to); });
+  }],
+  [4, async (rec, r, env) => {
+    const wlog = existing(rec, 'wlog');
+    const e = wlog.length && r.chance(0.85) ? r.pick(wlog) : { d: dayOf(env, rec.w.now), ex: someId(r, env) };
+    const done = await rec.step({ op: 'deleteWeightChanges', d: e.d, ex: e.ex }, () => {
+      const removed = rec.store.deleteWeightChanges(x => x.d === e.d && x.ex === e.ex);
+      rec.last = removed;
+      return rec.text(JSON.stringify(removed));
+    });
+    if (done) rec.results.set(done.index, { kind: 'weights', value: rec.last });
+  }],
+  [1, async rec => {
+    await rec.step({ op: 'clearWeightChanges' }, () => String(rec.store.clearWeightChanges()));
+  }],
+  [2, async (rec, r, env) => {
+    const kept = [...rec.results].filter(([, v]) => v.kind === 'weights');
+    if (kept.length && r.chance(0.75)) {
+      const [from, v] = r.pick(kept);
+      await rec.step({ op: 'restoreWeightChanges', from }, () => { rec.store.restoreWeightChanges(v.value); });
+    } else if (r.chance(0.6)) {
+      const entries = someWeightLog(r, env, r.between(1, 3));
+      await rec.step({ op: 'restoreWeightChanges', list: entries }, () => { rec.store.restoreWeightChanges(rec.w.value(JSON.stringify(entries))); });
+    } else {
+      await rec.step({ op: 'restoreWeightChanges', none: 'null' }, () => { rec.store.restoreWeightChanges(null); });
+    }
+  }],
+  [3, async (rec, r, env) => {
+    const ex = someId(r, env);
+    await rec.step({ op: 'getPref', ex }, () => rec.text(JSON.stringify(rec.store.getPref(ex))));
+  }],
+  [10, async (rec, r, env) => {
+    const ex = someId(r, env);
+    const patch = r.chance(0.9) ? somePref(r, env) : { note: r.pick(ODD_TEXT), _ts: 1 };
+    delete patch._ts;
+    await rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+  }],
+  [2, async rec => {
+    await rec.step({ op: 'device' }, () => JSON.stringify(rec.store.device()));
+  }],
+  [3, async rec => {
+    await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
+  }],
+  [3, async (rec, r, env) => {
+    const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
+    let text;
+    if (kind === 'own') text = rec.store.exportData();
+    else if (kind === 'syntax') text = r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
+    else if (kind === 'foreign') text = r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
+    else {
+      const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
+      const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
+      for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
+        let v = null;
+        try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
+        if (kind === 'partial' && r.chance(0.4)) continue;
+        data[k] = v;
+      }
+      if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
+      text = r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+    }
+    await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
+  }],
+  [0.7, async rec => {
+    await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
+  }],
+  [10, async (rec, r, env) => {
+    // A sync needs the connection's settings. Without them the classic app does nothing.
+    const connected = () => { const cfg = rec.stored('sync'); return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg); };
+    if (!connected()) {
+      const v = someSync(r, env);
+      await rec.step({ op: 'set', key: 'sync', v }, () => { rec.store.set('sync', v); });
+      if (!connected()) return;      // storage is full: the settings could not be kept, so there is no sync
+    }
+    const fail = r.chance(0.08);
+    const op = { op: 'sync', remote: null, fail };
+    await rec.step(op, async () => {
+      // The shared file is made up at the moment the sync runs, so that what it says about time is exact.
+      const remote = remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map);
+      op.remote = remote;
+      rec.w.gist = remote;
+      rec.w.pushFails = fail;
+      rec.w.pushed = [];
+      let result;
+      try {
+        result = await rec.sync.syncNow();
+        result = result ? String(result.pulled) : 'none';
+      } catch (e) {
+        // GitHub refused the write. What the app tried to send is still checked.
+        if (!/^GitHub error/.test(e.message)) throw e;
+        result = 'fail';
+      } finally {
+        rec.w.pushFails = false;
+      }
+      const pushed = rec.w.pushed.length ? rec.w.pushed[0] : null;
+      return `${result}|${pushed === null ? '' : rec.verbose ? pushed : hash(pushed)}`;
+    });
+  }],
+  [2, async rec => {
+    await rec.step({ op: 'devices' }, () => rec.text(JSON.stringify(rec.sync.devices())));
+  }],
+  [1.5, async (rec, r) => {
+    const key = r.pick(['settings', 'custom', 'v', 'missing', 'log', 'device']);
+    await rec.step({ op: 'get', key }, () => rec.text(JSON.stringify(rec.store.get(key))));
+  }],
+  [1.5, async (rec, r) => {
+    const [key, v] = r.chance(0.5) ? ['settings', { theme: r.pick(['dark', 'light', 'auto']) }] : ['custom', anyJson(r)];
+    await rec.step({ op: 'set', key, v }, () => { rec.store.set(key, rec.w.value(JSON.stringify(v))); });
+  }],
+  [0.6, async (rec, r) => {
+    const key = r.pick(['custom', 'settings', 'wdeleted', 'missing']);
+    await rec.step({ op: 'remove', key }, () => { rec.store.remove(key); });
+  }],
+  [1.5, async (rec, r) => {
+    // Storage fills up, or frees again.
+    let size = 0;
+    for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
+    const quota = r.weighted([[5, size + r.between(0, 200)], [2, size + r.between(200, 5000)], [2, Math.max(0, size - r.between(1, 50))], [3, null]]);
+    await rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
+  }],
+  [2.5, async (rec, r, env) => {
+    // Another tab, or the classic app beside v2, writes while this page is open.
+    const k = r.pick(['log', 'log', 'prefs', 'wlog', 'deleted', 'v', 'routine']);
+    let text = rec.w.storage.map.get(`exercises.${k}`) ?? null;
+    const choice = r.int(4);
+    if (choice === 0) text = null;
+    else if (choice === 1) text = r.pick(NOT_JSON);
+    else if (k === 'log') text = JSON.stringify([...existing(rec, 'log'), ...someLog(r, env, r.between(1, 3), rec.w.now)]);
+    else if (k === 'prefs') text = JSON.stringify({ ...(rec.stored('prefs') ?? {}), ...somePrefs(r, env, 2) });
+    else if (k === 'wlog') text = JSON.stringify(someWeightLog(r, env, r.between(0, 4)));
+    else if (k === 'deleted') text = JSON.stringify(someDeleted(r, env, existing(rec, 'log')));
+    else if (k === 'routine') text = JSON.stringify(someRoutine(r, env));
+    else text = '1';
+    await rec.step({ op: 'outside', key: `exercises.${k}`, text }, () => {
+      if (text === null) rec.w.storage.map.delete(`exercises.${k}`);
+      else rec.w.storage.map.set(`exercises.${k}`, text);
+    });
+  }],
+  [0.5, async (rec, r) => {
+    const [zone, offset] = r.pick(ZONES);
+    await rec.step({ op: 'zone', zone, offset }, () => { rec.w.setZone(zone); rec.env.offset = offset; });
+  }],
+  [0.6, async (rec, r) => {
+    const [ua, touch] = r.pick(AGENTS);
+    await rec.step({ op: 'guessName', ua, touch }, () => {
+      const nav = rec.w.navigator;
+      const [oldUa, oldTouch] = [nav.userAgent, nav.maxTouchPoints];
+      nav.userAgent = ua; nav.maxTouchPoints = touch;
+      try { return rec.f.store.inside.guessDeviceName(); } finally { nav.userAgent = oldUa; nav.maxTouchPoints = oldTouch; }
+    });
+  }],
+];
+
+// ————— family S: the data functions alone —————
+
+async function storeCase(classic, r, env, id, options) {
+  env.bigLogs = true;
+  const rec = new Recording(classic, r, env, id, { app: false, ...options });
+  await rec.load();
+  await storeSteps(rec, r, env, r.between(4, 40));
+  return rec.finish();
+}
+
+async function storeSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    // Time goes by between steps: nothing, a moment, a minute, hours, days.
+    rec.w.now += r.weighted([[4, 0], [3, r.between(1, 5)], [3, r.between(250, 90000)], [2, r.between(1, 6) * 3600000], [1, r.between(1, 9) * DAY]]);
+    if (r.chance(0.03)) await rec.load();
+    else await r.weighted(DATA_STEPS)(rec, r, env);
+  }
+}
+
+// ————— family A: the whole app —————
+
+const PLAYER_ACTS = ['close', 'prev', 'plus', 'minus', 'pausetime', 'edit', 'wminus', 'wplus', 'sminus', 'splus', 'tminus', 'tplus', 'done'];
+const PLAYER_WEIGHTS = { done: 22, plus: 6, minus: 5, edit: 10, mode: 8, pausetime: 8, wplus: 6, wminus: 5, splus: 4, sminus: 3, tplus: 4, tminus: 3, prev: 5, close: 5 };
+
+async function press(rec, b) {
+  const el = rec.playerEl();
+  const op = { op: 'p', act: b.act };
+  if (b.mode) op.mode = b.mode;
+  await rec.step(op, () => {
+    // A moment may have passed since the button was picked, and a countdown that ran out in it
+    // has put another screen up. A tap lands only on a button that is there.
+    if (!rec.playerButtons().some(x => x.act === b.act && x.mode === b.mode)) { op.absent = true; return; }
+    rec.w.page.fire(el, 'click', click(el, { '[data-p]': { dataset: { p: b.act, mode: b.mode } } }));
+  });
+}
+
+async function playerStep(rec, r, env) {
+  if (r.chance(0.04)) {
+    // Another device's choice arrives by sync, or another tab makes one: what is stored for the
+    // exercise on screen changes, and the screen stays as it was drawn.
+    const ex = rec.inside.player.list[rec.inside.player.idx];
+    const patch = r.chance(0.7) ? { mode: r.pick(['reps', 'time']) } : somePref(r, env);
+    delete patch._ts;
+    return rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+  }
+  const buttons = rec.playerButtons().filter(b => b.act !== 'zoom');
+  const roll = r.float();
+  if (roll < 0.06) {
+    // A button that is not there. Nothing may happen.
+    const absent = PLAYER_ACTS.filter(a => !buttons.some(b => b.act === a));
+    if (absent.length) return rec.step({ op: 'p', act: r.pick(absent), absent: true }, () => {});
+  }
+  if (roll < 0.22) return passTime(rec, r);
+  const typing = buttons.find(b => b.act === 'wtype');
+  if (typing && r.chance(0.12)) {
+    const input = r.weighted([[8, String(0.5 * r.between(0, 300))], [3, `${r.between(1, 150)},${r.pick([0, 5, 25, 75])}`],
+      [2, r.pick(['', 'abc', ' 72.5kg', '1e3', '-4', '.5', '0x10', '1,5,7', 'Infinity', '1000'])], [2, null]]);
+    return rec.step({ op: 'type', input }, async () => {
+      const el = rec.playerEl();
+      rec.w.promptAnswer = input;
+      rec.w.page.fire(el, 'pointerdown', { type: 'pointerdown', target: { closest: sel => (sel === '[data-p="wtype"]' ? {} : null) } });
+      await rec.w.advance(500);
+    });
+  }
+  const usable = buttons.filter(b => b.act !== 'wtype');
+  if (!usable.length) return passTime(rec, r);
+  return press(rec, r.weighted(usable.map(b => [PLAYER_WEIGHTS[b.act] ?? 1, b])));
+}
+
+async function passTime(rec, r) {
+  const R = rec.routine;
+  const live = R.st?.running || rec.inside.player.timer?.running;
+  const kind = r.weighted([[10, 'short'], [live ? 6 : 1, 'sleep'], [live ? 1 : 0.2, 'long']]);
+  if (kind === 'sleep') {
+    const ms = r.weighted([[4, r.between(5000, 40000)], [4, r.between(40000, 130000)], [1, r.between(1, 30) * 3600000]]);
+    return rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+  }
+  const ms = kind === 'long' ? r.between(15000, 62000) : r.weighted([[5, r.between(1, 900)], [5, r.between(900, 5000)]]);
+  return rec.step({ op: 'advance', ms }, () => rec.w.advance(ms));
+}
+
+async function routineStep(rec, r, env) {
+  const R = rec.routine;
+  const buttons = rec.routineButtons();
+  const roll = r.float();
+  if (R.st && roll < 0.45) return passTime(rec, r);
+  if (R.st && roll < 0.53) {
+    const state = rec.w.page.visibility === 'visible' ? 'hidden' : 'visible';
+    return rec.step({ op: 'vis', state }, () => rec.w.visibility(state));
+  }
+  // Mostly a button that is showing. Otherwise the same function the buttons call, called directly.
+  if (buttons.length && r.chance(0.85)) {
+    const weights = { start: 5, resume: 9, overview: 1, playpause: 8, skip: 6, back: 3, exit: 2 };
+    const b = r.weighted(buttons.map(x => [weights[x.act] ?? 1, x]));
+    const op = { op: 'r', act: b.act };
+    if (b.s) op.s = b.s;
+    if (rec.verbose) op.via = b.where;
+    return rec.step(op, () => {
+      const hit = { 'button[data-r]': { dataset: { r: b.act, s: b.s } } };
+      if (b.where === 'view') rec.viewEl().onclick(click(rec.viewEl(), hit));
+      else rec.w.page.fire(rec.w.page.tabBar, 'click', click(rec.w.page.tabBar, hit));
+    });
+  }
+  const act = r.weighted([[4, 'start'], [6, 'resume'], [3, 'playpause'], [3, 'skip'], [2, 'back'], [2, 'exit']]);
+  const op = { op: 'r', act };
+  if (act === 'start' || act === 'resume') op.s = r.chance(0.95) ? r.pick(env.series).id : 'nope';
+  return rec.step(op, () => { rec.f.routine.exports.routineControl(act, op.s); });
+}
+
+async function appCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  await rec.load();
+  await appSteps(rec, r, env, r.between(6, 45));
+  return rec.finish();
+}
+
+async function appSteps(rec, r, env, steps) {
+  // What this visit is mostly about.
+  const bent = r.weighted([[4, 'player'], [4, 'routine'], [2, 'mixed']]);
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    const playerOpen = rec.inside.player.open;
+    const live = !!rec.routine.st;
+    const roll = r.float();
+
+    if (roll < 0.03) {
+      // The page goes away and comes back: a reload, or the app reopened.
+      if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+      if (r.chance(0.3)) {
+        const ms = 3600000 * r.between(1, 30);
+        await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+      }
+      await rec.load();
+      continue;
+    }
+    if (playerOpen && roll < (live ? 0.6 : 0.9)) { await playerStep(rec, r, env); continue; }
+    if (live && roll < 0.9) { await routineStep(rec, r, env); continue; }
+
+    const next = r.weighted([
+      [bent === 'routine' ? 1 : 6, 'open'], [bent === 'routine' ? 1 : 4, 'quick'], [2, 'rules'], [1.5, 'setWeight'], [1, 'setTime'],
+      [bent === 'player' ? 1 : 7, 'routine'], [1.5, 'tab'], [2, 'del'], [1.5, 'undo'], [2, 'time'], [3, 'data'],
+    ]);
+    if (next === 'open') {
+      const length = r.weighted([[3, 1], [5, r.between(2, 4)], [2, r.between(5, 12)]]);
+      const ids = r.chance(0.5) ? r.shuffle(env.favorites).slice(0, Math.min(length, 6)) : Array.from({ length }, () => r.pick(env.ids));
+      const idx = r.chance(0.7) ? 0 : r.int(ids.length);
+      await rec.step({ op: 'open', list: ids, idx }, () => { rec.inside.openPlayer(ids, idx); });
+    } else if (next === 'quick') {
+      const ex = r.chance(0.7) ? r.pick(env.favorites) : r.pick(env.ids);
+      await rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
+    } else if (next === 'rules') {
+      await look(rec, env, r.chance(0.6) ? r.pick(env.favorites) : r.pick(env.ids));
+    } else if (next === 'setWeight') {
+      const ex = r.chance(0.85) ? r.pick(env.gym) : r.pick(env.ids);
+      const w = r.weighted([[8, 0.5 * r.between(0, 300)], [3, r.between(0, 2000) / 7], [1, r.pick([-3, 1200, 0.25, 0.75, 72.25])], [1, r.pick(['abc', '12', null])]]);
+      await rec.step({ op: 'setWeight', ex, w }, () => { rec.inside.setWeight(env.byId[ex], w); });
+      // Often the next thing is the same exercise again: what it now prescribes, or a tick on it.
+      if (r.chance(0.4)) await look(rec, env, ex);
+      else if (r.chance(0.2)) await rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
+    } else if (next === 'setTime') {
+      const ex = r.pick(env.ids);
+      const t = r.weighted([[8, 15 * r.between(0, 45)], [3, r.between(0, 700)], [1, r.pick([7.5, 22.5, -10, 1e4])], [1, r.pick(['abc', '45', null])]]);
+      await rec.step({ op: 'setTime', ex, t }, () => { rec.inside.setTime(env.byId[ex], t); });
+      if (r.chance(0.4)) await look(rec, env, ex);
+    } else if (next === 'routine') {
+      // Mostly go to the routine's own screen first, as a person would.
+      if (rec.inside.state.tab !== 'routine' && rec.tabsShowing() && r.chance(0.75)) await tab(rec, 'routine');
+      await routineStep(rec, r, env);
+    } else if (next === 'tab') {
+      if (rec.tabsShowing()) await tab(rec, r.pick(['exercises', 'routine', 'history']));
+    } else if (next === 'del') {
+      const kind = r.pick(['day', 'ex', 'ex', 'wc']);
+      const from = kind === 'wc' ? existing(rec, 'wlog') : existing(rec, 'log');
+      const e = from.length && r.chance(0.9) ? r.pick(from) : { d: dayOf(env, rec.w.now), ex: r.pick(env.favorites) };
+      // The target is "kind:day:exercise", so an id with a colon cannot be named. Neither can a day that is not text.
+      if (typeof e.d !== 'string' || typeof e.ex !== 'string' || e.d.includes(':') || e.ex.includes(':')) continue;
+      const target = kind === 'day' ? `day:${e.d}` : `${kind}:${e.d}:${e.ex}`;
+      rec.w.page.lastUndo = null;
+      const done = await rec.step({ op: 'del', target }, () => { rec.inside.deleteTarget(target); });
+      // A delete that removed something shows a toast with Undo. Only the newest toast can be pressed.
+      if (done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+    } else if (next === 'undo') {
+      if (!rec.undo) continue;
+      const { from, run } = rec.undo;
+      rec.undo = null;
+      await rec.step({ op: 'undo', from }, () => { run(); });
+    } else if (next === 'time') {
+      await passTime(rec, r);
+    } else {
+      await r.weighted(DATA_STEPS)(rec, r, env);
+    }
+  }
+}
+
+/** What an exercise prescribes right now. */
+async function look(rec, env, ex) {
+  await rec.step({ op: 'rules', ex }, () => {
+    const e = env.byId[ex];
+    const i = rec.inside;
+    return rec.text(JSON.stringify({ mode: i.modeFor(e), sets: i.setsFor(e), weight: i.weightFor(e), time: i.timeFor(e), has: i.hasWeight(e), done: i.doneToday(ex) }));
+  });
+}
+
+async function tab(rec, name) {
+  const bar = rec.w.page.tabBar;
+  await rec.step({ op: 'tab', name }, () => { rec.w.page.fire(bar, 'click', click(bar, { 'button[data-tab]': { dataset: { tab: name } } })); });
+}
+
+// ————— the whole Corpo routine —————
+
+/**
+ * Every hold and rest of all four séries with the clock ticking as it does in
+ * the app, four times a second. With `reloads`, the page also goes away and
+ * comes back once in every slot, in the middle of a hold or of a rest, and
+ * the série is resumed from what was saved.
+ */
+async function corpoCase(classic, r, env, id, { reloads, verbose }) {
+  const rec = new Recording(classic, r, env, id, { app: true, verbose, exact: true });
+  // A clean start, so that the log at the end is the routine and nothing else.
+  for (const k of Object.keys(rec.initial)) delete rec.initial[k];
+  rec.w.storage.map.clear();
+  await rec.load();
+  await tab(rec, 'routine');
+  const pressView = (act, s) => rec.step({ op: 'r', act, s, ...(verbose ? { via: 'view' } : {}) }, () => {
+    rec.viewEl().onclick(click(rec.viewEl(), { 'button[data-r]': { dataset: { r: act, s } } }));
+  });
+  for (const s of env.series) {
+    await pressView('start', s.id);
+    for (let slot = 0; slot <= s.last && !rec.cut; slot++) {
+      if (reloads) {
+        // Somewhere in this slot's hold, or in the rest after it.
+        const inRest = slot < s.last && r.chance(0.4);
+        const before = inRest ? 60000 + r.between(1, 29000) : r.between(1, 59000);
+        await rec.step({ op: 'advance', ms: before }, () => rec.w.advance(before));
+        await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+        await rec.step({ op: 'sleep', ms: 400 }, () => rec.w.sleep(400));
+        await rec.load();
+        await tab(rec, 'routine');
+        await pressView('resume', s.id);
+        // On to the end of the slot: the rest of the hold and its rest, or the rest alone.
+        const left = rec.routine.st;
+        const ms = (left.phase === 'hold' ? left.remaining * 1000 + (slot < s.last ? 30000 : 0) : left.remaining * 1000);
+        await rec.step({ op: 'advance', ms }, () => rec.w.advance(ms));
+      } else {
+        await rec.step({ op: 'advance', ms: 60000 }, () => rec.w.advance(60000));
+        if (slot < s.last) await rec.step({ op: 'advance', ms: 30000 }, () => rec.w.advance(30000));
+      }
+    }
+    if (rec.routine.st) throw new Error(`the série ${s.id} did not finish: ${JSON.stringify(rec.routine.st)}`);
+  }
+  const done = rec.finish();
+  done.log = rec.w.storage.map.get('exercises.log');
+  return done;
+}
+
+// ————— from a real backup file —————
+
+/**
+ * Starts with nothing stored, takes in a backup file that somebody really
+ * exported, and goes on from there like any other case. The moment is a
+ * little after the export, and the exercises that the file's log uses most
+ * are the ones the steps reach for.
+ */
+async function backupCase(classic, r, env, id, options) {
+  const text = options.backup;
+  const data = JSON.parse(text);
+  const exported = Date.parse(data.exported);
+  if (Number.isFinite(exported)) env.now = exported + r.int(3 * DAY);
+  const counts = new Map();
+  for (const e of list(data.log)) if (e && env.byId[e.ex]) counts.set(e.ex, (counts.get(e.ex) || 0) + 1);
+  const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
+  if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
+
+  const app = env.index % 2 === 1;
+  const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose });
+  for (const k of Object.keys(rec.initial)) delete rec.initial[k];
+  rec.w.storage.map.clear();
+  rec.w.now = env.now;
+  await rec.load();
+  await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
+  await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
+  for (const what of ['log', 'wlog', 'liveWlog']) {
+    await rec.step({ op: 'read', what }, () => {
+      const v = what === 'log' ? rec.store.getLog() : what === 'wlog' ? rec.store.getWeightLog() : rec.store.liveWeightLog();
+      return rec.text(JSON.stringify(v));
+    });
+  }
+  if (app) {
+    // The page is opened again, so that the routine reads where the backup left it.
+    await rec.load();
+    await appSteps(rec, r, env, r.between(20, 60));
+  } else {
+    await storeSteps(rec, r, env, r.between(20, 60));
+  }
+  return rec.finish();
+}
+
+// ————— all of them —————
+
+const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1 };
+const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
+
+export async function makeCase(classic, seed, family, n, options = {}) {
+  const r = rng(caseSeed(seed, family, n));
+  const env = environment(r, classic, n);
+  env.seed = seed;
+  const id = `${family}${String(n).padStart(5, '0')}`;
+  if (family === 'S') return storeCase(classic, r, env, id, options);
+  if (family === 'A') return appCase(classic, r, env, id, options);
+  if (family === 'C') return corpoCase(classic, r, env, id, { ...options, reloads: n % 2 === 1 });
+  if (family === 'E') {
+    if (!options.backup) throw new Error('a case of family E starts from a backup file: give --export <file>');
+    return backupCase(classic, r, env, id, options);
+  }
+  throw new Error(`no family ${family}`);
+}

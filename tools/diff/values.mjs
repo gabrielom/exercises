@@ -1,0 +1,231 @@
+// Test vectors for the lowest layer of the Kotlin core: numbers as text, JSON
+// in and out, and the handful of JavaScript rules the classic app's data code
+// relies on. Every expected value here is computed by this JavaScript engine.
+//
+// One vector per line, fields separated by tabs. Text is written as the hex of
+// its UTF-16 code units, so that reading a vector needs no parser that is
+// itself under test.
+
+const hex = text => {
+  let out = '';
+  for (let i = 0; i < text.length; i++) out += text.charCodeAt(i).toString(16).padStart(4, '0');
+  return out || '-';
+};
+
+const f64 = new Float64Array(1);
+const u64 = new BigUint64Array(f64.buffer);
+const bitsOf = x => { f64[0] = x; return u64[0].toString(16).padStart(16, '0'); };
+const fromBits = b => { u64[0] = b; return f64[0]; };
+
+function numbers(r, count) {
+  const out = new Set();
+  const add = x => { if (typeof x === 'number') out.add(bitsOf(x)); };
+
+  for (const x of [0, -0, 1, -1, NaN, Infinity, -Infinity, 5e-324, 2.2250738585072014e-308, 2.225073858507201e-308,
+    1.7976931348623157e308, 0.1, 0.2, 0.1 + 0.2, 0.5, 1.5, 72.5, 1e21, 1e21 - 65536, 1e21 + 131072, 1e-6, 1e-7, 1.5e-7,
+    123456789012345680000, 0.000001234, 1 / 3, 2 / 3, 4.35, 0.000035, 9007199254740991, 9007199254740992, 9007199254740993,
+    9007199254740994, 4503599627370496.5, 4503599627370495.5, 1e23, 8.41e21, 5e-7, 1.7976931348623157e308 / 3,
+    2 ** 60, 2 ** 70, 2 ** -60, 123456.789, 100, 1e15, 1e16, 1e17, 299792458, 6.02214076e23, 6.62607015e-34]) add(x);
+
+  // Around every power of two and of ten: the places where the rules change.
+  for (let e = -1074; e <= 1023; e++) {
+    const p = 2 ** e;
+    add(p);
+    if (r.chance(0.3)) { add(fromBits(BigInt('0x' + bitsOf(p)) + 1n)); add(fromBits(BigInt('0x' + bitsOf(p)) - 1n)); }
+  }
+  for (let e = -323; e <= 308; e++) {
+    const p = Number(`1e${e}`);
+    add(p);
+    const b = BigInt('0x' + bitsOf(p));
+    add(fromBits(b + 1n)); add(fromBits(b - 1n));
+    add(Number(`${r.between(1, 9)}.${r.between(0, 999)}e${e}`));
+  }
+  // Whole numbers of every size, halves, and short decimals: what the app stores.
+  for (let i = 0; i < count / 8; i++) {
+    add(r.between(0, 1000));
+    add(r.between(0, 1000) / 2);
+    add(1.7e12 + r.int(1e11));
+    add(r.int(2 ** 31) * r.pick([1, 1000, 1e6, 2 ** 22, 2 ** 30]));
+    add(Number((r.float() * 10 ** r.between(-8, 22)).toPrecision(r.between(1, 17))));
+    add(r.between(1, 99999) / 10 ** r.between(1, 9));
+    add(-r.between(1, 99999) / 10 ** r.between(1, 9));
+  }
+  // And any double at all.
+  while (out.size < count) add(fromBits((BigInt(r.u32()) << 32n) | BigInt(r.u32())));
+
+  return [...out].map(bits => `N\t${bits}\t${hex(String(fromBits(BigInt('0x' + bits))))}`);
+}
+
+function numberTexts(r, count) {
+  const texts = new Set(['0', '-0', '0.0', '1.0', '1e3', '1E3', '1e+3', '1e-3', '0.1e1', '10e-1', '1.50', '0.5', '-0.0e5',
+    '1e400', '-1e400', '1e-400', '4.9e-324', '2.4703282292062327e-324', '2.4703282292062328e-324', '2.47e-324', '2.48e-324',
+    '1.7976931348623157e308', '1.7976931348623158e308', '1.7976931348623159e308', '17976931348623158079372897140530341507993413271003782693617377898044496829276475094664901797758720709633028641669288791094655554785194040263065748867150582068190890200070838367627385484581771153176447573027006985557136695962284291481986083893647529271907416844436551070434271155969950809304288017790417449779.0',
+    '9007199254740993', '9007199254740992.5', '9007199254740993.0000000000000001', '0.30000000000000004', '0.3000000000000000444089209850062616169452667236328125',
+    '2.2250738585072012e-308', '2.2250738585072011e-308', '2.225073858507201136057409796709131975934819546351645648023426109724822222021076945516529523908135087914149158913039621106870086438694594645527657207407820621743379988141063267329253552286881372149012981122451451889849057222307285255133155755015914397476397983411801999323962548289017107081850690630666655994938275772572015763062690663332647565300009245888316433037779791869612049497390377829704905051080609940730262937128958950003583799967207254304360284078895771796150945516748243471030702609144621572289880258182545180325707018860872113128079512233426288368622321503775666622503982534335974568884423900265498198385487948292206894721689831099698365846814022854243330660339850886445804001034933970427567186443383770486037861622771738545623065874679014086723327636718751234567890123456789012345678901e-308',
+    '6.9e-324', '7.4109846876186981626485318930233205854758970392148714663837852375101326090531312779794975454245398856969484704316857659638998506553390969459816219401617281718945106978546710679176872575177347315553307795408549809608457500958111373034747658096871009590975442271004757307809711118935784838675653998783503015228055934046593739791790738723868299395818481660169122019456499931289798411362062484498678713572180352209017023903285791732520220528974020802906854021606612375549983402671300035812486479041385743401875520901590172592547146296175134159774938718574737870961645638908718119841271673056017045493004705269590165763776884908267986972573366521765567941072508764337560846003984904972149117463085539556354188641513168478436313080237596295773983001708984375e-324',
+    '1.00000000000000011102230246251565404236316680908203125', '1.00000000000000011102230246251565404236316680908203124', '1.00000000000000011102230246251565404236316680908203126',
+    '123456789012345678901234567890', '0.000000000000000000000000000000000000000000001', '1' + '0'.repeat(400), '0.' + '0'.repeat(400) + '1', '1' + '0'.repeat(30) + 'e-30',
+  ]);
+  const digits = n => { let s = ''; for (let i = 0; i < n; i++) s += r.between(0, 9); return s; };
+  while (texts.size < count) {
+    const whole = r.chance(0.2) ? '0' : String(r.between(1, 9)) + digits(r.weighted([[6, r.between(0, 6)], [3, r.between(7, 20)], [1, r.between(20, 60)]]));
+    const frac = r.chance(0.5) ? '' : '.' + digits(r.weighted([[6, r.between(1, 6)], [3, r.between(7, 20)], [1, r.between(20, 60)]]));
+    const exp = r.chance(0.6) ? '' : r.pick(['e', 'E']) + r.pick(['', '+', '-']) + r.weighted([[8, r.between(0, 30)], [2, r.between(280, 340)]]);
+    texts.add((r.chance(0.2) ? '-' : '') + whole + frac + exp);
+    // Texts that sit exactly on, or a hair off, the point halfway between two doubles.
+    if (r.chance(0.15)) {
+      const x = fromBits((BigInt(r.u32()) << 32n) | BigInt(r.u32()));
+      if (Number.isFinite(x) && x !== 0) {
+        const t = Math.abs(x).toPrecision(r.between(15, 21));
+        texts.add(t);
+      }
+    }
+  }
+  return [...texts].map(t => `P\t${hex(t)}\t${bitsOf(JSON.parse(t))}`);
+}
+
+function toNumberTexts() {
+  const texts = ['', ' ', '  12  ', '\t\n 7 \r', '12px', '1e', '1e+', '.5', '5.', '.', '+.5e2', '-.5E-2', '0x10', '0X1f', '0b101', '0o17', '0x', '0b2', '0o8',
+    '-0x10', '+0x10', 'Infinity', '-Infinity', '+Infinity', 'infinity', 'Infinityx', 'NaN', 'abc', '1,5', '1 2', '1_000', '00012', '-00012.50', '１２',
+    '0x1fffffffffffff', '0x20000000000001', '0x20000000000003', '0x3fffffffffffff', '0x40000000000002', '0x40000000000006', '0xfffffffffffff800',
+    '0xfffffffffffffc00', '0xfffffffffffffbff', '0x' + 'f'.repeat(300), '0b' + '1'.repeat(60), '0b1' + '0'.repeat(52) + '1', '0b1' + '0'.repeat(52) + '11',
+    '0o777777777777777777777', '\u00a012\u2003', '\ufeff3', '1e1000', '-1e1000', '1.7976931348623159e308', 'true', 'null', '[]', '1e-7', '-', '+', '--1', '1-',
+    '72,5', '72.5kg', ' 72.5 kg', '.5.5', '5e3x', 'e3', '-.e3', '0.0000001', '-0', '+0', '0e0', '9007199254740993'];
+  const lines = [];
+  for (const t of texts) {
+    lines.push(`T\t${hex(t)}\t${bitsOf(Number(t))}`);
+    lines.push(`F\t${hex(t)}\t${bitsOf(parseFloat(t))}`);
+  }
+  return lines;
+}
+
+// Any JSON value: mostly small, sometimes strange.
+export function anyJson(r, depth = 0) {
+  const kind = r.weighted([[3, 'number'], [3, 'string'], [1, 'bool'], [1, 'null'], [depth < 3 ? 2 : 0, 'array'], [depth < 3 ? 3 : 0, 'object']]);
+  switch (kind) {
+    case 'number': return r.weighted([[5, r.between(-5, 2000)], [2, r.between(0, 400) / 2], [2, 1.7e12 + r.int(1e11)],
+      [1, r.pick([0, -0, 1e21, 1e-7, 0.1 + 0.2, 5e-324, 1.7976931348623157e308, 2 ** 53, -(2 ** 53) - 2, 1e300, 123.456e-20])]]);
+    case 'string': return anyString(r);
+    case 'bool': return r.chance(0.5);
+    case 'null': return null;
+    case 'array': { const a = []; const n = r.between(0, 4); for (let i = 0; i < n; i++) a.push(anyJson(r, depth + 1)); return a; }
+    default: { const o = {}; const n = r.between(0, 5); for (let i = 0; i < n; i++) o[anyKey(r)] = anyJson(r, depth + 1); return o; }
+  }
+}
+
+export function anyString(r) {
+  return r.weighted([
+    [6, r.pick(['', 'L', 'R', 'reps', 'time', 'pec-deck', 'ankle-cars', '2026-12-17', 'a|b', 'é', 'Série A', '0', '12', ' 5 ', 'null', 'undefined', 'true'])],
+    [2, String.fromCharCode(...Array.from({ length: r.between(1, 6) }, () => r.between(32, 126)))],
+    [1, r.pick(['\u0000', '\u001f', '\n\t\r\b\f', '"', '\\', '/', '\u007f', '\u2028\u2029', '💪', '\ud83d', '\udcaa', '\udcaa\ud83d', 'a\ud83dz', '\u00e9\u0301', '\uffff'])],
+  ]);
+}
+
+function anyKey(r) {
+  return r.weighted([
+    [8, r.pick(['t', 'd', 'ex', 'mode', 'v', 'w', 'side', 'routine', 'from', 'to', 'deleted', '_ts', 'id', 'name', 'seen', 'x', 'note'])],
+    [2, r.pick(['0', '1', '2', '10', '007', '4294967294', '4294967295', '-1', '1.5', '1e3', ' 1', '', 'ünï', '💪'])],
+    [1, anyString(r)],
+  ]);
+}
+
+function jsonTexts(r, count) {
+  const lines = [];
+  const emit = text => {
+    let compact = null, pretty = null;
+    try { const v = JSON.parse(text); compact = JSON.stringify(v); pretty = JSON.stringify(v, null, 2); } catch { /* not JSON */ }
+    lines.push(compact === null ? `J\t${hex(text)}\t!` : `J\t${hex(text)}\t${hex(compact)}\t${hex(pretty)}`);
+  };
+  for (const text of ['', ' ', 'nul', 'null ', ' true', 'falsE', '01', '-', '-01', '1.', '.5', '+1', '1e', '0x10', 'NaN', 'Infinity', "'a'", '"a', '"\\x41"',
+    '"\\u12"', '"\\u00zz"', '"\t"', '"\n"', '"\u007f"', '"\u2028"', '[1,]', '[,1]', '[1 2]', '{"a":1,}', '{a:1}', '{"a" 1}', '{"a":}', '{,}', '[', ']', '{', '}',
+    '[]', '{}', ' [ ] ', '\t{\n}\r', '{"a":1,"b":2,"a":3}', '{"b":1,"a":2,"1":3,"0":4,"01":5,"-1":6,"4294967294":7,"4294967295":8,"10":9,"9":10}',
+    '{"__proto__":1,"constructor":2,"toString":3}', '"\\ud83d\\udcaa"', '"\\ud83d"', '"\\udcaa\\ud83d"', '"\\/\\b\\f\\n\\r\\t\\"\\\\"', '1e999', '-1e999',
+    '-0', '-0.0', '0.0', '1.0', '1E2', '100e-2', '0.1e-6', '1e21', '1e-7', '123456789012345678901234567890', '[[[[[[]]]]]]', '[1]x', '1 1', 'true false',
+    '\ufeff1', '\u00a01', '1\u00a0', '"\\u0000"', '"\\U0041"', '[-]', '[1e]', '[1e+]', '{"a":"b"}{', 'tru', 'nulll', '-Infinity', '[0,-0,0.0]']) emit(text);
+  for (let i = 0; i < count; i++) {
+    const v = anyJson(r);
+    let text = r.chance(0.5) ? JSON.stringify(v) : JSON.stringify(v, null, r.pick([1, 2, '\t']));
+    // Sometimes the text is damaged, and has to be refused the same way.
+    if (r.chance(0.1) && text.length > 1) {
+      const at = r.int(text.length);
+      text = r.weighted([[1, text.slice(0, at)], [1, text.slice(0, at) + r.pick([',', '"', '}', ']', 'x', '\\', '\u0001']) + text.slice(at)], [1, text.slice(0, at) + text.slice(at + 1)]]);
+    }
+    emit(text);
+  }
+  return lines;
+}
+
+function semantics(r, count) {
+  const lines = [];
+  const text = v => JSON.stringify(v);
+  const values = [];
+  for (let i = 0; i < count; i++) values.push(anyJson(r, r.pick([0, 0, 2])));
+  for (const v of [[], [[]], [null], [1, [2, [3]]], [null, 5], {}, { toString: 1 }, { valueOf: 1 }, { a: { toString: null } }, [{ toString: 0 }], '0', '', ' ', '0x1F', '1e3', [5], ['7'], [1, 2], true, false, null, 0, -0, 'abc', 'ABC', 'b', 'a', '10', '9', [10], [9], ['a'], 12, '12', 12.5]) values.push(v);
+  for (const v of values) {
+    const t = text(v);
+    const a = JSON.parse(t);
+    let str, num;
+    try { str = hex(String(a)); } catch { str = '!'; }
+    try { num = bitsOf(Number(a)); } catch { num = '!'; }
+    lines.push(`S\t${hex(t)}\t${str}\t${num}\t${a ? 1 : 0}`);
+  }
+  // Pairs: equality and order.
+  for (let i = 0; i < count; i++) {
+    const ta = text(r.pick(values));
+    const tb = r.chance(0.3) ? ta : text(r.pick(values));
+    const a = JSON.parse(ta), b = JSON.parse(tb);
+    let order;
+    try { order = `${a < b ? 1 : 0}${a > b ? 1 : 0}${a <= b ? 1 : 0}${a >= b ? 1 : 0}`; } catch { order = '!'; }
+    const same = new Set([a, b]).size === 1 ? 1 : 0;
+    let sum;
+    try { const n = r.pick([1, -1, 15, 0.5]); sum = `${bitsOf(n)}\t${hex(JSON.stringify([a + n]))}`; } catch { sum = '!\t!'; }
+    lines.push(`C\t${hex(ta)}\t${hex(tb)}\t${a === b ? 1 : 0}${same}\t${order}\t${sum}`);
+  }
+  // Sorting by t, the way the log and the weight log are sorted.
+  for (let i = 0; i < count / 4; i++) {
+    const n = r.weighted([[1, r.between(0, 3)], [3, r.between(4, 40)], [1, r.between(100, 300)]]);
+    const few = r.between(1, Math.max(1, n));
+    const list = [];
+    for (let k = 0; k < n; k++) {
+      const t = r.weighted([[10, 1000 + r.int(few)], [1, String(1000 + r.int(few))], [1, null], [1, true], [1, -0], [1, 1000.5], [1, [1001]], [1, ' 1002 ']]);
+      list.push({ t, k });
+    }
+    const before = text(list);
+    const sorted = JSON.parse(before).sort((a, b) => a.t - b.t);
+    lines.push(`O\t${hex(before)}\t${hex(text(sorted))}`);
+  }
+  // Property order: set and delete on an object, then write it out.
+  for (let i = 0; i < count / 2; i++) {
+    const o = {};
+    const steps = [];
+    const n = r.between(0, 8);
+    for (let k = 0; k < n; k++) {
+      const key = anyKey(r);
+      if (key === '__proto__') continue;
+      if (r.chance(0.2)) { delete o[key]; steps.push(`-${hex(key)}`); }
+      else { o[key] = k; steps.push(`+${hex(key)}`); }
+    }
+    lines.push(`K\t${steps.join(',') || '-'}\t${hex(text(o))}\t${hex(text(Object.keys(o)))}`);
+  }
+  for (let i = 0; i < count; i++) {
+    const x = r.weighted([[3, (r.float() - 0.5) * 2000], [3, r.between(-50, 50) + 0.5], [1, r.between(-50, 50)], [1, r.pick([0.49999999999999994, -0.5, -0.4, -0, 0, 2 ** 52 + 0.5, 2 ** 53, -(2 ** 52) - 0.5, NaN, Infinity, -Infinity, 1e300])]]);
+    lines.push(`R\t${bitsOf(x)}\t${bitsOf(Math.round(x))}`);
+  }
+  // Dates as the export file writes them.
+  for (let i = 0; i < count / 4; i++) {
+    const ms = r.weighted([[6, 1.7e12 + r.int(2e11)], [2, r.int(4e12)], [1, -r.int(1e13)], [1, r.pick([0, -1, 951782400000, 951868799999, 4102444800000, 253402300799999, 253402300800000, -62167219200000, -62167219200001, 8.64e15, -8.64e15])]]);
+    lines.push(`D\t${ms}\t${hex(new Date(ms).toISOString())}`);
+  }
+  return lines;
+}
+
+/** Every vector, in a fixed order for a given seed. */
+export function valueVectors(r, scale) {
+  return [
+    ...numbers(r, 40 * scale),
+    ...numberTexts(r, 20 * scale),
+    ...toNumberTexts(),
+    ...jsonTexts(r, 10 * scale),
+    ...semantics(r, 4 * scale),
+  ];
+}

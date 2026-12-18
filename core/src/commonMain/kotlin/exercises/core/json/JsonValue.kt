@@ -55,6 +55,13 @@ class JsonArray(val items: List<JsonValue>) : JsonValue {
  * first set. Setting a key that exists keeps its place.
  */
 class JsonObject private constructor(private val map: Map<String, JsonValue>) : JsonValue {
+    /**
+     * This object as JSON.stringify writes it, if it is short: set when [Json]
+     * first writes the object, or when it read the object from a text that
+     * was written that way.
+     */
+    internal var compactText: String? = null
+
     val size: Int get() = map.size
     val keys: Collection<String> get() = map.keys
     val values: Collection<JsonValue> get() = map.values
@@ -80,6 +87,8 @@ class JsonObject private constructor(private val map: Map<String, JsonValue>) : 
         private val map = LinkedHashMap<String, JsonValue>()
         private var indices = false
         private var built = false
+
+        operator fun contains(key: String): Boolean = map.containsKey(key)
 
         fun put(key: String, value: JsonValue): Builder {
             check(!built) { "this builder has already made its object" }

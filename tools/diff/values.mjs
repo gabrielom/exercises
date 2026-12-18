@@ -49,6 +49,14 @@ function numbers(r, count) {
     add(Number((r.float() * 10 ** r.between(-8, 22)).toPrecision(r.between(1, 17))));
     add(r.between(1, 99999) / 10 ** r.between(1, 9));
     add(-r.between(1, 99999) / 10 ** r.between(1, 9));
+    // A short decimal of any length up to the 15 digits a double keeps, and
+    // the doubles next to it, which need 16 or 17 digits to tell apart.
+    const short = r.int(10 ** r.between(1, 15)) / 10 ** r.between(1, 7);
+    add(short);
+    if (short > 0 && r.chance(0.5)) {
+      const b = BigInt('0x' + bitsOf(short));
+      add(fromBits(b + 1n)); add(fromBits(b - 1n));
+    }
   }
   // And any double at all.
   while (out.size < count) add(fromBits((BigInt(r.u32()) << 32n) | BigInt(r.u32())));
@@ -129,6 +137,48 @@ function anyKey(r) {
   ]);
 }
 
+/**
+ * A value written in ways JSON.stringify never writes it: a number with a
+ * needless zero or exponent, a string with needless escapes, spaces between
+ * the parts, a property twice. Reading such a text and writing it back has to
+ * give what JavaScript gives, and not the text that came in.
+ */
+function respelled(r, v) {
+  const gap = () => (r.chance(0.12) ? r.pick([' ', '\n', '\t', ' \r\n ']) : '');
+  const string = t => {
+    const plain = JSON.stringify(t);
+    return r.weighted([
+      [6, plain],
+      [1, `"${Array.from({ length: t.length }, (_, i) => `\\u${t.charCodeAt(i).toString(16).padStart(4, '0')}`).join('')}"`],
+      [1, `"${Array.from({ length: t.length }, (_, i) => `\\u${t.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0')}`).join('')}"`],
+      [1, plain.replace(/\//g, '\\/')],
+    ]);
+  };
+  if (v === null || typeof v === 'boolean') return JSON.stringify(v);
+  if (typeof v === 'number') {
+    const plain = JSON.stringify(v);
+    const whole = /^-?\d+$/.test(plain);
+    const exponent = /e/.test(plain);
+    return r.weighted([
+      [6, plain],
+      [1, exponent ? plain : whole ? `${plain}.0` : `${plain}0`],
+      [1, exponent ? plain.toUpperCase() : `${plain}e0`],
+      [1, exponent ? plain : `${plain}E+0`],
+      [1, exponent ? plain : `${plain}${whole ? '.' : ''}00e-2`.replace(/^(-?\d+)\.(\d+)00e-2$/, '$1.$200e0')],
+      [1, Object.is(v, 0) ? r.pick(['-0', '0.0', '-0.0', '0e5', '0.00']) : plain],
+    ]);
+  }
+  if (typeof v === 'string') return string(v);
+  if (Array.isArray(v)) return `[${gap()}${v.map(x => respelled(r, x)).join(`${gap()},${gap()}`)}${gap()}]`;
+  const keys = Object.keys(v);
+  // The properties in another order now and then. JavaScript keeps the order of the text, except for names that are whole numbers.
+  if (r.chance(0.2)) keys.reverse();
+  const parts = keys.map(k => `${string(k)}${gap()}:${gap()}${respelled(r, v[k])}`);
+  // And one of them twice: the later one counts.
+  if (keys.length && r.chance(0.15)) parts.splice(r.int(parts.length + 1), 0, `${JSON.stringify(r.pick(keys))}:${respelled(r, anyJson(r, 3))}`);
+  return `{${gap()}${parts.join(`${gap()},${gap()}`)}${gap()}}`;
+}
+
 function jsonTexts(r, count) {
   const lines = [];
   const emit = text => {
@@ -141,7 +191,16 @@ function jsonTexts(r, count) {
     '[]', '{}', ' [ ] ', '\t{\n}\r', '{"a":1,"b":2,"a":3}', '{"b":1,"a":2,"1":3,"0":4,"01":5,"-1":6,"4294967294":7,"4294967295":8,"10":9,"9":10}',
     '{"__proto__":1,"constructor":2,"toString":3}', '"\\ud83d\\udcaa"', '"\\ud83d"', '"\\udcaa\\ud83d"', '"\\/\\b\\f\\n\\r\\t\\"\\\\"', '1e999', '-1e999',
     '-0', '-0.0', '0.0', '1.0', '1E2', '100e-2', '0.1e-6', '1e21', '1e-7', '123456789012345678901234567890', '[[[[[[]]]]]]', '[1]x', '1 1', 'true false',
-    '\ufeff1', '\u00a01', '1\u00a0', '"\\u0000"', '"\\U0041"', '[-]', '[1e]', '[1e+]', '{"a":"b"}{', 'tru', 'nulll', '-Infinity', '[0,-0,0.0]']) emit(text);
+    '\ufeff1', '\u00a01', '1\u00a0', '"\\u0000"', '"\\U0041"', '[-]', '[1e]', '[1e+]', '{"a":"b"}{', 'tru', 'nulll', '-Infinity', '[0,-0,0.0]',
+    // Inside an object, where a text that is written the usual way is kept as it is.
+    '{"a":1.0}', '{"a":1.50}', '{"a":-0}', '{"a":0.0}', '{"a":-0.0}', '{"a":0}', '{"a":1e2}', '{"a":1E2}', '{"a":0.5}', '{"a":-0.5}', '{"a":4.35}',
+    '{"a":0.001}', '{"a":0.0001}', '{"a":0.00001}', '{"a":0.000001}', '{"a":0.0000001}', '{"a":0.00000015}', '{"a":123456789012345}', '{"a":1234567890123456}',
+    '{"a":12345678901234567890}', '{"a":123456789012345678901234}', '{"a":0.12345678901234}', '{"a":0.1234567890123456}', '{"a":9007199254740993}',
+    '{"a":100000000000000.5}', '{"a":99999999999999.9}', '{ "a":1}', '{"a" :1}', '{"a": 1}', '{"a":1 }', '{"a":1}', '{"a":[1, 2]}', '{"a":[ ]}', '{"a":{ }}',
+    '{"a":{}}', '{"a":[]}', '{"a":"\\u0041"}', '{"a":"\\/"}', '{"a":"x\\"y"}', '{"a":"\\ud83d"}', '{"a":"\ud83d"}', '{"a":"\ud83d\udcaa"}', '{"\\u0061":1}',
+    '{"1":1,"0":2}', '{"b":1,"1":2}', '{"a":1,"a":2}', '{"a":1,"b":2,"a":1}', '{"a":{"b":1 }}', '{"a":{"b":1.0}}', '{"a":{"b":1},"c":[{"d":2.0}],"e":{"f":3}}',
+    '[{"a":1}, {"b":2}]', '[{"a":1.0},{"b":2}]', '[{"a":1},{"b":2.0},{"c":3}]', '{"a":{"b":{"c":{"d":1}}}}', '{"a":{"b":{"c":{"d":1.0}}},"e":{"f":2}}',
+    '{"a":"\u2028","b":"\u007f"}', '{"a":true,"b":null,"c":false}', '{"__proto__":{"a":1}}', '{"a":1,"__proto__":2}']) emit(text);
   for (let i = 0; i < count; i++) {
     const v = anyJson(r);
     let text = r.chance(0.5) ? JSON.stringify(v) : JSON.stringify(v, null, r.pick([1, 2, '\t']));
@@ -151,6 +210,8 @@ function jsonTexts(r, count) {
       text = r.weighted([[1, text.slice(0, at)], [1, text.slice(0, at) + r.pick([',', '"', '}', ']', 'x', '\\', '\u0001']) + text.slice(at)], [1, text.slice(0, at) + text.slice(at + 1)]]);
     }
     emit(text);
+    // The same kind of value, spelled in ways JSON.stringify never spells it.
+    if (i % 2 === 0) emit(respelled(r, anyJson(r)));
   }
   return lines;
 }

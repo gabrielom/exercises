@@ -33,6 +33,7 @@ internal object JsNumber {
         if (value.isInfinite()) return "Infinity"
         // A whole number below 2^53 is written with all of its digits.
         if (value < TWO_53 && value == floor(value)) return value.toLong().toString()
+        shortDecimal(value)?.let { return it }
 
         val digits = StringBuilder()
         val n = shortestDigits(value, digits) // value = 0.DIGITS × 10^n
@@ -57,6 +58,45 @@ internal object JsNumber {
             }
         }
         return text.toString()
+    }
+
+    /**
+     * A number like 42.5 or 0.125, without the long arithmetic below: a value
+     * of at least one thousandth that is a whole number of at most 15 digits
+     * divided by a power of ten up to a million. Null for every other value.
+     *
+     * Why this is the shortest text: both the whole number and the power of
+     * ten are exact doubles, so their quotient is the double nearest to the
+     * decimal, and the check below says that this double is `value`. So the
+     * decimal reads back as `value`. Two different decimals of up to 15
+     * digits never read back as the same double, so no other decimal that
+     * short does, and none shorter.
+     */
+    private fun shortDecimal(value: Double): String? {
+        if (value < 1e-3) return null
+        for (places in 1..6) {
+            val scaled = value * POWERS_OF_TEN[places]
+            if (scaled >= 1e15) return null
+            if (scaled != floor(scaled)) continue
+            if (scaled / POWERS_OF_TEN[places] != value) return null
+            // The product can be whole here and not one step earlier, because
+            // each is rounded: 4.35 gives 43.5, then 434.99999999999994, then
+            // 4350. The zeros at the end are not part of the number.
+            var whole = scaled.toLong()
+            var after = places
+            while (whole % 10 == 0L) { whole /= 10; after-- }
+            val digits = whole.toString()
+            val text = StringBuilder(digits.length + after + 2)
+            if (digits.length > after) {
+                text.appendRange(digits, 0, digits.length - after).append('.').appendRange(digits, digits.length - after, digits.length)
+            } else {
+                text.append("0.")
+                repeat(after - digits.length) { text.append('0') }
+                text.append(digits)
+            }
+            return text.toString()
+        }
+        return null
     }
 
     /**
@@ -147,6 +187,9 @@ internal object JsNumber {
         1e0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
         1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22,
     )
+
+    /** 10 to the power `n`, for n from 0 to 22: the powers of ten that are exact doubles. */
+    fun powerOfTen(n: Int): Double = POWERS_OF_TEN[n]
 
     /**
      * The double nearest to a decimal number, ties to even: what JSON.parse

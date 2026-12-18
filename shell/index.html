@@ -105,7 +105,16 @@
     .btn.primary { background: var(--accent); color: #fff; }
     .splash.failed .status { color: var(--danger); }
 
-    /* ————— measurements panel (filled in by measure.js) ————— */
+    /* Shown by the page alone if the start script has not run after ten
+       seconds: it did not load, or this browser cannot read it. The script's
+       first act is to mark the page ("booted"), which takes this away for good. */
+    .late { position: absolute; left: 0; right: 0; bottom: calc(28px + var(--safe-bottom)); padding: 0 28px;
+      visibility: hidden; animation: late 0s 10s forwards; }
+    .late .actions { margin-top: 12px; }
+    @keyframes late { to { visibility: visible; } }
+    .booted .late { display: none; }
+
+    /* ————— the Diagnostics screen (filled in by diagnostics.js) ————— */
     .panel {
       position: fixed; inset: 0; z-index: 30; background: var(--bg); overflow: auto;
       -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
@@ -133,6 +142,17 @@
     .panel .actions { justify-content: flex-start; margin-top: 12px; }
     .panel input[type=text] { width: 100%; height: 40px; border-radius: 12px; border: 1px solid var(--line); background: var(--card);
       color: var(--ink); padding: 0 12px; font: inherit; }
+    .btn.small { height: 30px; padding: 0 12px; border-radius: 15px; font-size: 13px; }
+    /* A check of the gate: what it asks, what was found, and how it stands. */
+    .row.check > b small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
+    .row.check > span { white-space: nowrap; }
+    .row.check .marks { display: flex; gap: 8px; margin-top: 8px; }
+    /* How many frames took how long: one bar per span of time. */
+    .row.bar-row { align-items: center; }
+    .row.bar-row > b { flex: 0 0 7.5em; }
+    .row.bar-row > span { min-width: 3em; }
+    .bar-track { flex: 1; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+    .bar-track > i { display: block; height: 100%; border-radius: 4px; background: var(--accent); }
     .note { position: fixed; left: 50%; bottom: calc(var(--safe-bottom) + 18px); transform: translateX(-50%); z-index: 40;
       background: #26271f; color: #f3f3ec; padding: 9px 16px; border-radius: 18px; font-size: 14px; font-weight: 600;
       opacity: 0; pointer-events: none; transition: opacity .15s; white-space: nowrap; }
@@ -144,7 +164,7 @@
   <header class="bar" id="bar">
     <a href="../?classic=1" id="toClassic" aria-label="Back to the classic version">‹ Classic</a>
     <span class="title" id="barTitle">v2 preview</span>
-    <button id="openPanel" type="button">Measure<i class="dot" id="updateDot" hidden></i></button>
+    <button id="openPanel" type="button">Diagnostics<i class="dot" id="updateDot" hidden></i></button>
   </header>
 
   <!-- Compose empties this element and draws the app into it. -->
@@ -168,6 +188,14 @@
       <button class="btn" id="failDetails" type="button">Details</button>
     </div>
     <noscript><p class="detail">This app needs JavaScript.</p></noscript>
+    <!-- Plain links, for the case that the script above never runs. -->
+    <div class="late">
+      <p class="sub">This is taking longer than it should.</p>
+      <div class="actions">
+        <a class="btn primary" href="./?retry">Try again</a>
+        <a class="btn" href="../?classic=1">Open the classic version</a>
+      </div>
+    </div>
   </div>
 
   <div class="panel" id="panel" hidden></div>

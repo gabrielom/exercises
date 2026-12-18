@@ -8,13 +8,21 @@
 //                                         files of an earlier build (for working
 //                                         on shell/ where Compose cannot be built)
 //
+// Other arguments, used by the tests: --app and --logic name a build folder
+// (--logic none leaves that module out), --standin accepts an app without the
+// Skia runtime, --shell names another copy of shell/, --seq, --version and
+// --commit set what would otherwise be read from git and gradle.properties,
+// and --quick skips the slow Brotli pass. With --prebuilt, --app and --logic
+// still win for the build they name.
+//
 // What it does, in order:
-//   1. copies shell/ (without its probe sources);
-//   2. copies the app's files, following the imports from its entry module, so
-//      that only files the browser will ask for are shipped;
-//   3. applies the Safari workaround to the Skia runtime's loader (see below);
-//   4. copies the logic-only build beside it, as optional files;
-//   5. hashes every file and every figure, measures them compressed, and
+//   1. gathers shell/ (without its probe sources), the app's files (following
+//      the imports from its entry module, so that only files the browser will
+//      ask for are shipped) and the logic-only build;
+//   2. applies the Safari workaround to the Skia runtime's loader (see below);
+//   3. names every file after its content, and rewrites the references between
+//      them to match (see "names" below);
+//   4. hashes every file, figure and thumbnail, measures them compressed, and
 //      writes release.json. Its id is derived from those hashes and its
 //      sequence number from the commit, so the same commit gives the same file.
 //
@@ -39,12 +47,10 @@ for (let i = 2; i < process.argv.length; i++) {
   args[k] = v !== undefined ? v : (process.argv[i + 1] && !process.argv[i + 1].startsWith("--") ? process.argv[++i] : true);
 }
 const inRoot = p => path.resolve(ROOT, p);
-// --prebuilt <folder>: take app/ and logic/ from an assembled v2 folder. Its
-// Skia loader has been rewritten already, which is checked instead of redone.
+// --prebuilt <folder>: take the app and the logic-only build from an assembled
+// v2 folder. Its Skia loader has been rewritten already, which is checked
+// instead of redone.
 const PREBUILT = args.prebuilt ? inRoot(args.prebuilt) : null;
-const APP = PREBUILT ? path.join(PREBUILT, "app") : inRoot(args.app || "spike/compose/build/dist/wasmJs/productionExecutable");
-const LOGIC = args.logic === "none" ? null
-  : PREBUILT ? path.join(PREBUILT, "logic") : inRoot(args.logic || "spike/logic/build/dist/wasmJs/productionExecutable");
 const OUT = inRoot(args.out || "v2");
 if (PREBUILT && OUT === PREBUILT) throw new Error("--prebuilt and --out are the same folder");
 const QUICK = !!args.quick;                       // local test runs: skip the slow Brotli pass
@@ -66,12 +72,6 @@ const exists = file => fs.existsSync(file);
 const sha256 = bytes => createHash("sha256").update(bytes).digest("hex");
 const posix = p => p.split(path.sep).join("/");
 
-function put(rel, bytes) {
-  const to = path.join(OUT, rel);
-  fs.mkdirSync(path.dirname(to), { recursive: true });
-  fs.writeFileSync(to, bytes);
-}
-
 function listFiles(dir, base = dir) {
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -82,26 +82,41 @@ function listFiles(dir, base = dir) {
   return out.sort();
 }
 
-// Every file a module asks for by a relative address: static and dynamic
-// imports, new URL(…, import.meta.url), import.meta.resolve(…), and a bare
-// "name.wasm" where a file of that name sits beside it (Emscripten's loader
-// names its binary that way).
-function referencesOf(file, text) {
-  const found = new Set();
-  const dir = path.dirname(file);
-  const patterns = [
-    /\bimport\s*(?:[\w*{}\s,$]+?\bfrom\s*)?["'](\.{1,2}\/[^"']+)["']/g,
-    /\bexport\s*[\w*{}\s,$]+?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/g,
-    /\bimport\s*\(\s*(?:\/\*[^*]*\*\/\s*)?["'](\.{1,2}\/[^"']+)["']\s*\)/g,
-    /\bnew URL\(\s*["']((?:\.{1,2}\/)?[^"':]+)["']\s*,\s*import\.meta\.url\s*\)/g,
-    /\bimport\.meta\.resolve\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g,
-  ];
-  for (const re of patterns) for (const m of text.matchAll(re)) found.add(path.resolve(dir, m[1]));
-  for (const m of text.matchAll(/["']([\w.-]+\.wasm)["']/g)) {
-    const beside = path.resolve(dir, m[1]);
-    if (exists(beside)) found.add(beside);
-  }
-  return [...found];
+// ————— references between files —————
+// Every place where a script or a page names another file by a relative
+// address: static and dynamic imports, new URL(…, import.meta.url),
+// import.meta.resolve(…), a bare "name.wasm" (Emscripten's loader names its
+// binary that way), and in a page the src of a script and the href of a link.
+// Each is { start, end, spec }: where the address stands in the text.
+const IN_SCRIPT = [
+  /\bimport\s*(?:[\w*{}\s,$]+?\bfrom\s*)?["'](\.{1,2}\/[^"']+)["']/dg,
+  /\bexport\s*[\w*{}\s,$]+?\bfrom\s*["'](\.{1,2}\/[^"']+)["']/dg,
+  /\bimport\s*\(\s*(?:\/\*[^*]*\*\/\s*)?["'](\.{1,2}\/[^"']+)["']\s*\)/dg,
+  /\bnew URL\(\s*["']((?:\.{1,2}\/)?[^"':]+)["']\s*,\s*import\.meta\.url\s*\)/dg,
+  /\bimport\.meta\.resolve\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/dg,
+];
+const BARE_WASM = /["']([\w.-]+\.wasm)["']/dg;
+const IN_PAGE = [
+  /<script\b[^>]*?\bsrc\s*=\s*["']([^"'?#:]+)["']/dg,
+  /<link\b[^>]*?\bhref\s*=\s*["']([^"'?#:]+)["']/dg,
+];
+const isScript = file => /\.m?js$/.test(file);
+const isPage = file => /\.html$/.test(file);
+
+function addressesIn(file, text) {
+  const found = new Map();                          // start → { start, end, spec, bare }
+  const collect = (patterns, bare = false) => {
+    for (const re of patterns) {
+      re.lastIndex = 0;
+      for (const m of text.matchAll(re)) {
+        const [start, end] = m.indices[1];
+        if (!found.has(start)) found.set(start, { start, end, spec: m[1], bare });
+      }
+    }
+  };
+  if (isScript(file)) { collect(IN_SCRIPT); collect([BARE_WASM], true); }
+  else if (isPage(file)) collect(IN_PAGE);
+  return [...found.values()].sort((a, b) => a.start - b.start);
 }
 
 // The files reachable from an entry module, as paths relative to its folder.
@@ -114,7 +129,11 @@ function reachable(dir, entry) {
     if (!exists(file)) throw new Error(`${posix(path.relative(ROOT, file))} is imported but was not built`);
     if (path.relative(dir, file).startsWith("..")) throw new Error(`${file} is outside ${dir}`);
     seen.add(file);
-    if (/\.m?js$/.test(file)) queue.push(...referencesOf(file, read(file).toString("utf8")));
+    if (!isScript(file)) continue;
+    for (const a of addressesIn(file, read(file).toString("utf8"))) {
+      const target = path.resolve(path.dirname(file), a.spec);
+      if (!a.bare || exists(target)) queue.push(target);
+    }
   }
   return [...seen].map(f => posix(path.relative(dir, f))).sort();
 }
@@ -171,62 +190,159 @@ if (exists(OUT)) {
   const marker = path.join(OUT, "release.json");
   const ours = exists(marker) && JSON.parse(read(marker)).name === NAME;
   if (!ours && fs.readdirSync(OUT).length) throw new Error(`${OUT} exists and is not a v2 build: not touching it`);
-  fs.rmSync(OUT, { recursive: true, force: true });
 }
-fs.mkdirSync(OUT, { recursive: true });
 
-// ————— 1. the shell —————
+// ————— 1. gather —————
+// Every file under the name its source has ("boot.js", "app/app.mjs"), before
+// any of them is named after its content. `as` is set for a file whose name is
+// already settled.
+const gathered = new Map();                         // source name → { bytes, as }
+const gather = (name, bytes, as) => gathered.set(name, { bytes, as });
+
+// The page keeps its name because it is the address people open. The worker
+// keeps its name because the browser fetches it by that name, by itself.
+const KEEPS_ITS_NAME = new Set(["index.html", "sw.js"]);
 const SHELL = inRoot(args.shell || "shell");       // --shell: another copy of it, for experiments
 const NOT_SHIPPED = /^probes\//;                  // sources of the tiny test modules embedded in the scripts
 for (const rel of listFiles(SHELL)) {
-  if (!NOT_SHIPPED.test(rel)) put(rel, read(path.join(SHELL, rel)));
+  if (!NOT_SHIPPED.test(rel)) gather(rel, read(path.join(SHELL, rel)), KEEPS_ITS_NAME.has(rel) ? rel : undefined);
 }
 
-// ————— 2 and 3. the app —————
-if (!exists(path.join(APP, "app.mjs"))) throw new Error(`no app.mjs in ${APP}: build it first, or pass --app`);
-const appFiles = reachable(APP, "app.mjs");
-// --standin: a test double for the app, which has no Skia runtime.
-if (!appFiles.includes("skiko.mjs") && !args.standin) throw new Error("the app does not import skiko.mjs: is this the Compose build?");
+// A prebuilt folder is either one this script assembled (its release.json says
+// which file is which) or one from milestone 0, whose files have plain names.
+const earlier = PREBUILT && exists(path.join(PREBUILT, "release.json")) ? JSON.parse(read(path.join(PREBUILT, "release.json"))) : null;
+if (PREBUILT && (!earlier || earlier.name !== NAME)) throw new Error(`${PREBUILT} is not an assembled v2 folder`);
+const settled = !!(earlier && earlier.names);      // its files are named after their content already
 let patchedWrappers = 0;
-for (const rel of appFiles) {
-  let bytes = read(path.join(APP, rel));
-  if (rel === "skiko.mjs") {
-    const fixed = (PREBUILT ? alreadyWithoutTailCalls : withoutTailCalls)(bytes.toString("utf8"));
-    patchedWrappers = fixed.patched;
-    bytes = Buffer.from(fixed.text, "utf8");
+
+function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } = {}) {
+  if (prebuilt && settled) {
+    // Taken as they are: a set of files that only refer to each other, under
+    // names that already say what is in them.
+    const mine = Object.entries(earlier.names).filter(([name]) => name.startsWith(folder + "/"));
+    if (!mine.some(([name]) => name === folder + "/" + entry)) return false;
+    for (const [name, as] of mine) {
+      const bytes = read(path.join(PREBUILT, as));
+      if (skia && name === folder + "/skiko.mjs") patchedWrappers = alreadyWithoutTailCalls(bytes.toString("utf8")).patched;
+      gather(name, bytes, as);
+    }
+    return true;
   }
-  put("app/" + rel, bytes);
-}
-// What the build produced and is deliberately left out. Anything else that is
-// new stops the build, so that it gets looked at once.
-const KNOWN_UNUSED = [
-  /\.map$/,                                       // source maps
-  /^META-INF\//,
-  /^skikod8\.mjs$/,                               // Skia's loader for the d8 command-line shell
-  /^js-skiko-reexport-symbols\.mjs$/,             // puts every Skia function on window, for non-module pages
-  /^importmap-loader\.js$/,                       // an import map; checked below to be empty
-];
-for (const rel of listFiles(APP)) {
-  if (appFiles.includes(rel) || KNOWN_UNUSED.some(re => re.test(rel))) continue;
-  throw new Error(`the app build has a file nothing imports and this script does not know: ${rel}`);
-}
-for (const dir of [APP, LOGIC].filter(Boolean)) {
-  const loader = path.join(dir, "importmap-loader.js");
+  if (!exists(path.join(source, entry))) return false;
+  const files = reachable(source, entry);
+  // --standin: a test double for the app, which has no Skia runtime.
+  if (skia && !files.includes("skiko.mjs") && !args.standin) throw new Error("the app does not import skiko.mjs: is this the Compose build?");
+  for (const rel of files) {
+    let bytes = read(path.join(source, rel));
+    if (skia && rel === "skiko.mjs") {
+      const fixed = (prebuilt ? alreadyWithoutTailCalls : withoutTailCalls)(bytes.toString("utf8"));
+      patchedWrappers = fixed.patched;
+      bytes = Buffer.from(fixed.text, "utf8");
+    }
+    gather(folder + "/" + rel, bytes);
+  }
+  // What the build produced and is deliberately left out. Anything else that is
+  // new stops the build, so that it gets looked at once.
+  const KNOWN_UNUSED = [
+    /\.map$/,                                       // source maps
+    /^META-INF\//,
+    /^skikod8\.mjs$/,                               // Skia's loader for the d8 command-line shell
+    /^js-skiko-reexport-symbols\.mjs$/,             // puts every Skia function on window, for non-module pages
+    /^importmap-loader\.js$/,                       // an import map; checked below to be empty
+  ];
+  for (const rel of listFiles(source)) {
+    if (files.includes(rel) || KNOWN_UNUSED.some(re => re.test(rel))) continue;
+    throw new Error(`the ${folder} build has a file nothing imports and this script does not know: ${rel}`);
+  }
+  const loader = path.join(source, "importmap-loader.js");
   if (exists(loader) && !/"imports"\s*:\s*\{\s*\}/.test(read(loader).toString("utf8"))) {
     throw new Error(`${posix(path.relative(ROOT, loader))} maps bare imports: the page would need that import map`);
   }
+  return true;
 }
 
-// ————— 4. the logic-only build (option B in miniature) —————
-let logicFiles = [];
-if (LOGIC && exists(path.join(LOGIC, "logic.mjs"))) {
-  logicFiles = reachable(LOGIC, "logic.mjs");
-  for (const rel of logicFiles) put("logic/" + rel, read(path.join(LOGIC, rel)));
-} else if (LOGIC) {
-  throw new Error(`no logic.mjs in ${LOGIC}: build it first, or pass --logic none`);
+// Each build comes from the folder named for it, else from the prebuilt folder,
+// else from where Gradle puts it.
+const from = (given, folder, built) => (given ? { source: inRoot(given), prebuilt: false }
+  : PREBUILT ? { source: path.join(PREBUILT, folder), prebuilt: true } : { source: inRoot(built), prebuilt: false });
+const APP = from(args.app, "app", "spike/compose/build/dist/wasmJs/productionExecutable");
+if (!gatherBuild("app", "app.mjs", APP.source, { skia: true, prebuilt: APP.prebuilt })) throw new Error(`no app.mjs in ${APP.source}: build it first, or pass --app`);
+
+// The logic-only build (option B in miniature), as optional files.
+if (args.logic !== "none") {
+  const LOGIC = from(args.logic, "logic", "spike/logic/build/dist/wasmJs/productionExecutable");
+  if (!gatherBuild("logic", "logic.mjs", LOGIC.source, { prebuilt: LOGIC.prebuilt })) throw new Error(`no logic.mjs in ${LOGIC.source}: build it first, or pass --logic none`);
 }
 
-// ————— 5. release.json —————
+// ————— 3. names —————
+// Every file except the page and the worker gets a name that carries the
+// start of its SHA-256: "boot.js" is served as "boot.3f9a1c0d2e4b5a67.js". A
+// name then means one content for ever, on the server, in every cache between
+// the server and the device, and in the device's store. A page can only be
+// handed files of its own build, because no other build has files of that
+// name, whatever a worker or a cache remembers.
+//
+// A file that refers to another has to say its new name, so the content of the
+// one depends on the name of the other: files are named leaves first. Two
+// files that import each other cannot be named this way, and stop the build.
+const named = new Map();                            // source name → { path, bytes }
+const withHash = (name, hash) => name.replace(/(\.[^./]+)$/, "." + hash + "$1");
+
+function referencesIn(name, text) {
+  const dir = path.posix.dirname(name);
+  const refs = [];
+  for (const a of addressesIn(name, text)) {
+    const target = path.posix.normalize(path.posix.join(dir, a.spec));
+    if (gathered.has(target)) refs.push({ ...a, target });
+    else if (isScript(name) && !a.bare) throw new Error(`${name} refers to ${a.spec}, which is not part of the build`);
+  }
+  return refs;
+}
+
+function settle(name, trail = []) {
+  if (named.has(name)) return named.get(name);
+  if (trail.includes(name)) throw new Error("these files refer to each other in a circle, so none of them can be named after its content: " + [...trail, name].join(" → "));
+  const { bytes, as } = gathered.get(name);
+  let out = bytes;
+  const taken = as !== undefined && as !== name;    // from a prebuilt folder, as it is
+  if (!taken && (isScript(name) || isPage(name))) {
+    const text = bytes.toString("utf8");
+    const refs = referencesIn(name, text);
+    if (refs.length) {
+      let rewritten = "", at = 0;
+      for (const r of refs) {
+        const target = settle(r.target, [...trail, name]);
+        const old = path.posix.basename(r.target);
+        rewritten += text.slice(at, r.start) + r.spec.slice(0, r.spec.length - old.length) + path.posix.basename(target.path);
+        at = r.end;
+      }
+      rewritten += text.slice(at);
+      // Nothing may still point at a name that no longer exists.
+      const dir = path.posix.dirname(name);
+      const left = addressesIn(name, rewritten).filter(a => {
+        const target = named.get(path.posix.normalize(path.posix.join(dir, a.spec)));
+        return target && target.path !== path.posix.normalize(path.posix.join(dir, a.spec));
+      });
+      if (left.length) throw new Error(`${name} still refers to ${left.map(a => a.spec).join(", ")} after renaming`);
+      out = Buffer.from(rewritten, "utf8");
+    }
+  }
+  const result = { path: as !== undefined ? as : withHash(name, sha256(out).slice(0, 16)), bytes: out };
+  named.set(name, result);
+  return result;
+}
+for (const name of gathered.keys()) settle(name);
+
+// ————— write —————
+if (exists(OUT)) fs.rmSync(OUT, { recursive: true, force: true });
+fs.mkdirSync(OUT, { recursive: true });
+for (const { path: rel, bytes } of named.values()) {
+  const to = path.join(OUT, rel);
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.writeFileSync(to, bytes);
+}
+
+// ————— 4. release.json —————
 function describe(bytes) {
   const d = { size: bytes.length, sha256: sha256(bytes), gzip: gzipSync(bytes, { level: 9 }).length };
   if (!QUICK) {
@@ -237,24 +353,44 @@ function describe(bytes) {
   return d;
 }
 
-const NOT_LISTED = new Set(["sw.js", "release.json"]);   // the worker and the list are always fetched from the server
-const files = {}, optional = {};
-for (const rel of listFiles(OUT)) {
-  if (NOT_LISTED.has(rel)) continue;
-  (rel.startsWith("logic/") ? optional : files)[rel] = describe(read(path.join(OUT, rel)));
+const NOT_LISTED = new Set(["sw.js"]);            // the worker is always fetched from the server, by the browser
+const files = {}, optional = {}, names = {};
+for (const name of [...gathered.keys()].sort()) {
+  if (NOT_LISTED.has(name)) continue;
+  const { path: rel, bytes } = named.get(name);
+  (name.startsWith("logic/") ? optional : files)[rel] = describe(bytes);
+  names[name] = rel;
 }
 
-const FIGURES = inRoot("img/gen");
-const figures = {};
-for (const name of fs.readdirSync(FIGURES).filter(n => n.endsWith(".webp")).sort()) {
-  const bytes = read(path.join(FIGURES, name));
-  figures[name] = { size: bytes.length, sha256: sha256(bytes) };
+// Pictures live beside the classic app's and keep their plain names: the
+// classic app uses the figures too. A thumbnail is a small copy of a figure,
+// for the grid (tools/thumbnails.mjs).
+function pictures(folder) {
+  const dir = inRoot(folder), out = {};
+  if (!exists(dir)) return out;
+  for (const name of fs.readdirSync(dir).filter(n => n.endsWith(".webp")).sort()) {
+    const bytes = read(path.join(dir, name));
+    out[name] = { size: bytes.length, sha256: sha256(bytes) };
+  }
+  return out;
+}
+const figures = pictures("img/gen");
+const thumbs = pictures("img/thumb");
+if (Object.keys(thumbs).length) {
+  // Each thumbnail was made from one figure. If that figure has changed since,
+  // or has none, the grid would show something else than the player.
+  const made = JSON.parse(read(inRoot("img/thumb/sources.json")));
+  const stale = Object.keys(figures).filter(n => !thumbs[n] || made[n] !== figures[n].sha256);
+  const extra = Object.keys(thumbs).filter(n => !figures[n]);
+  if (stale.length || extra.length) {
+    throw new Error("img/thumb/ does not match img/gen/ (" + [...stale, ...extra].slice(0, 5).join(", ") + "). Run: node tools/thumbnails.mjs");
+  }
 }
 
 const fonts = {};
 for (const [weight, file] of [["400", "fonts/Inter-Regular.otf"], ["600", "fonts/Inter-SemiBold.otf"]]) {
-  if (!files[file]) throw new Error(`shell/${file} is missing`);
-  fonts[weight] = file;
+  if (!names[file]) throw new Error(`shell/${file} is missing`);
+  fonts[weight] = names[file];
 }
 
 const sum = (group, key) => Object.values(group).reduce((n, f) => n + (f[key] || 0), 0);
@@ -262,17 +398,14 @@ const total = group => ({
   files: Object.keys(group).length, size: sum(group, "size"), gzip: sum(group, "gzip"),
   ...(QUICK ? {} : { br: sum(group, "br") }),
 });
+const count = group => ({ files: Object.keys(group).length, size: sum(group, "size") });
 
-const entry = "app/app.mjs";
+const entry = names["app/app.mjs"];
 if (!files[entry]) throw new Error("the entry module was not copied");
 
 // The id names the content: the same files give the same id on any machine.
-const id = sha256(JSON.stringify([
-  entry, fonts,
-  Object.entries(files).map(([p, f]) => [p, f.sha256]),
-  Object.entries(optional).map(([p, f]) => [p, f.sha256]),
-  Object.entries(figures).map(([p, f]) => [p, f.sha256]),
-])).slice(0, 12);
+const hashes = group => Object.entries(group).map(([p, f]) => [p, f.sha256]);
+const id = sha256(JSON.stringify([entry, fonts, hashes(files), hashes(optional), hashes(figures), hashes(thumbs)])).slice(0, 12);
 
 const release = {
   format: 1,
@@ -287,21 +420,26 @@ const release = {
   totals: {
     start: total(files),
     optional: total(optional),
-    figures: { files: Object.keys(figures).length, size: sum(figures, "size") },
+    figures: count(figures),
+    ...(Object.keys(thumbs).length ? { thumbs: count(thumbs) } : {}),
   },
+  // Which served file is which source file: "boot.js" → "boot.<hash>.js".
+  names,
   files,
   optional,
   figures: { base: "../img/gen/", files: figures },
+  ...(Object.keys(thumbs).length ? { thumbs: { base: "../img/thumb/", files: thumbs } } : {}),
 };
-put("release.json", JSON.stringify(release, null, 1) + "\n");
+fs.writeFileSync(path.join(OUT, "release.json"), JSON.stringify(release, null, 1) + "\n");
 
 // ————— report —————
 const kb = n => (n / 1000).toFixed(1).padStart(9) + " kB";   // 1 kB = 1000 bytes
-const line = (p, f) => `  ${p.padEnd(34)}${kb(f.size)}${kb(f.gzip)}${f.br ? kb(f.br) : ""}`;
+const line = (p, f) => `  ${p.padEnd(42)}${kb(f.size)}${kb(f.gzip)}${f.br ? kb(f.br) : ""}`;
 console.log(`v2 ${VERSION} · ${id} · seq ${SEQ} · commit ${COMMIT.slice(0, 7)}`);
-console.log(`  ${"file".padEnd(34)}${"size".padStart(12)}${"gzip".padStart(12)}${QUICK ? "" : "Brotli".padStart(12)}`);
+console.log(`  ${"file".padEnd(42)}${"size".padStart(12)}${"gzip".padStart(12)}${QUICK ? "" : "Brotli".padStart(12)}`);
 for (const [p, f] of Object.entries(files)) console.log(line(p, f));
 console.log(line("to start, in all", { ...release.totals.start }));
 for (const [p, f] of Object.entries(optional)) console.log(line(p, f));
 console.log(`  figures: ${release.totals.figures.files} files, ${kb(release.totals.figures.size).trim()}`);
+if (release.totals.thumbs) console.log(`  thumbnails: ${release.totals.thumbs.files} files, ${kb(release.totals.thumbs.size).trim()}`);
 console.log(`  Safari workaround applied to ${patchedWrappers} Skia wrappers`);

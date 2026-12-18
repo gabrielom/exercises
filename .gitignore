@@ -9,3 +9,7 @@ src-tauri/gen/
 .gradle/
 .kotlin/
 build/
+
+# What the browser tests leave behind (tests/playwright.config.cjs).
+tests/test-results/
+tests/playwright-report/

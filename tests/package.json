@@ -1,0 +1,13 @@
+{
+  "name": "exercises-tests",
+  "private": true,
+  "description": "The browser tests' one dependency. Nothing here is shipped: the apps have no dependencies at run time.",
+  "license": "UNLICENSED",
+  "scripts": {
+    "test": "playwright test",
+    "test:chromium": "playwright test --project chromium"
+  },
+  "devDependencies": {
+    "playwright": "1.63.0"
+  }
+}

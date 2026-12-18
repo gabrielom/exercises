@@ -101,31 +101,44 @@ The cases are generated before the tests by Node 20 or newer, and nothing
 generated is checked in except `CatalogData.kt`. `core/` holds no code outside
 `commonMain`, and `checkCorePurity` says which rule a change broke.
 
-The shell and the classic, in a browser:
+The shell, in Chromium and WebKit (`tests/v2/`, Playwright's test runner):
+
+```
+cd tests
+npm ci && npx playwright install chromium webkit          # once
+npx playwright test                                       # every test in both browsers
+npx playwright test --project chromium update             # one browser, one file
+```
+
+Where Playwright is installed for the whole machine instead (the cloud
+sandbox, which has Chromium only), `playwright test -c tests --project chromium`
+from the repository's root does the same.
+
+Each worker starts a server of its own (`tests/server.mjs`), and each test
+builds real releases of a stand-in app (`tests/standin`) with
+`tools/assemble-v2.mjs`, so a test of the shell needs no Kotlin build.
+`tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
+only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
+install it and then update to today's. Do not change it.
+
+The classic app, as plain scripts against a server started by hand:
 
 ```
 node tests/server.mjs &                                   # this folder, served like GitHub Pages
-node tests/v2-shell.test.cjs                              # the shell, with a stand-in for the app
-node tests/v2-real.test.cjs                               # the shell around the built app in v2/
 OLD_BUILD=<checkout of the previous classic build> node tests/classic-update.test.cjs
 ```
-
-The browser tests need Playwright with Chromium, installed outside this
-repository. They are plain Node scripts on purpose: the test runner arrives
-with milestone 2.
 
 These measure and judge nothing. Their numbers are quoted in
 `docs/rewrite/`, so run them again before changing a number there:
 
 ```
-node tests/measure-chromium.cjs                           # starts, memory, compile times
-node tests/experiments/code-cache.cjs                     # when Chromium reuses compiled WebAssembly
+node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tools/diff-speed.mjs                                 # the classic's data functions on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```
 
 Numbers from a build machine say how the pieces behave. How fast a device is
-comes from the Measure panel in v2, on the device.
+comes from the Diagnostics screen in v2, on the device.
 
 To deploy a change to the classic app, bump `VERSION` in `sw.js` and `BUILD`
 in `js/app.js` together.

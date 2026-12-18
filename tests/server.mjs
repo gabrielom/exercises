@@ -7,9 +7,10 @@
 // Tests steer it through a few addresses outside /exercises/:
 //   /__root?to=<folder>    serve another folder (an older checkout, say)
 //   /__v2?to=<folder>      serve /exercises/v2/ from this folder instead ("" to stop)
-//   /__dead?on=1           drop every connection, as if the network were gone
+//   /__dead?on=1           drop every connection, as if the network were gone (logged with status 0)
 //   /__slow?ms=<n>         spread each response body over n milliseconds
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
+//   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
 //   /__log                 the requests since the last call, as JSON
 //
 // No dependencies.
@@ -24,7 +25,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '';
+let dead = false, slow = 0, tamper = '', drop = '';
 const log = [];
 
 const TYPES = {
@@ -59,8 +60,9 @@ http.createServer((req, res) => {
   if (u.pathname === '/__dead') { dead = q('on') === '1'; res.end(String(dead)); return; }
   if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; res.end(String(slow)); return; }
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
+  if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
-  if (dead) { req.socket.destroy(); return; }
+  if (dead) { log.push({ path: u.pathname + u.search, method: req.method, status: 0 }); req.socket.destroy(); return; }
   if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }
 
   const rel = decodeURIComponent(u.pathname.slice('/exercises/'.length));
@@ -86,6 +88,11 @@ http.createServer((req, res) => {
     }
     res.setHeader('content-length', body.length);
     if (req.method === 'HEAD') { res.end(); return; }
+    if (drop && u.pathname.endsWith(drop)) {
+      // A connection that is lost half way through a file.
+      res.write(body.subarray(0, body.length >> 1), () => req.socket.destroy());
+      return;
+    }
     send(res, body);
   });
 }).listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + port + '/exercises/'));

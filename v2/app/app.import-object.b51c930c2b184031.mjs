@@ -1,6 +1,6 @@
 
-import * as Li9za2lrby5tanM from './skiko.mjs';
-import * as d2FzbTpqcy1zdHJpbmc from './app.js-builtins.mjs';
+import * as Li9za2lrby5tanM from './skiko.891d104b7307a6f7.mjs';
+import * as d2FzbTpqcy1zdHJpbmc from './app.js-builtins.a370c66f8031ae3a.mjs';
 
 const wasmJsTag = WebAssembly.JSTag;
 const wasmTag = wasmJsTag ?? new WebAssembly.Tag({ parameters: ['externref'] });
@@ -347,8 +347,10 @@ const js_code = {
          },
     'spike.platform.shellReport' : (key, json) => globalThis.__exv2 && globalThis.__exv2.report && globalThis.__exv2.report(key, json),
     'spike.platform.nowMs' : () => performance.now(),
+    'spike.platform.shellQuiet' : (isQuiet) => void (globalThis.__exv2 && (globalThis.__exv2.quiet = isQuiet)),
     'spike.platform.pixelRatio' : () => globalThis.devicePixelRatio || 1,
     'spike.platform.shellReady' : () => globalThis.__exv2 && globalThis.__exv2.ready && globalThis.__exv2.ready(),
+    'spike.platform.shellPersist' : () => void (globalThis.__exv2 && globalThis.__exv2.persist && globalThis.__exv2.persist()),
     'spike.platform.primeAudio' : () => (() => {
             try {
                 const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -386,6 +388,8 @@ const js_code = {
     'spike.platform.jsFontUrl' : (weight) => ((globalThis.__exv2 && globalThis.__exv2.fonts) || {})[weight] || '',
     'spike.platform.jsFigureNames' : () => ((globalThis.__exv2 && globalThis.__exv2.figures) || []).join('|'),
     'spike.platform.jsFigureBase' : () => (globalThis.__exv2 && globalThis.__exv2.figureBase) || '../img/gen/',
+    'spike.platform.jsThumbBase' : () => (globalThis.__exv2 && globalThis.__exv2.thumbBase) || '../img/thumb/',
+    'spike.platform.jsThumbNames' : () => ((globalThis.__exv2 && globalThis.__exv2.thumbs) || []).join('|'),
     'spike.platform.jsRequestWakeLock' : () => (async () => {
             try {
                 if (!('wakeLock' in navigator)) return 'unsupported';

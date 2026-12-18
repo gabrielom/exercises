@@ -157,14 +157,14 @@ tasks.named<Test>("jvmTest") {
     inputs.dir(diffDir)
     systemProperty("exercises.diff.dir", diffDir.get().asFile.path)
     systemProperty("exercises.diff.cases", diffCases.get())
-    // The replay's own summary lines ("6000 cases agree") belong in the build's output.
-    testLogging { showStandardStreams = true }
 }
 
-// A case that disagrees says which step and what differed. That belongs in
-// the build's output too, where a log is all there is to read.
+// What the tests say belongs in the build's output, where a log is all there
+// is to read: their own summary lines ("6000 cases agree"), the measured
+// times, and for a case that disagrees which step it was and what differed.
 tasks.withType<AbstractTestTask>().configureEach {
     testLogging {
+        showStandardStreams = true
         events(org.gradle.api.tasks.testing.logging.TestLogEvent.FAILED)
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
     }

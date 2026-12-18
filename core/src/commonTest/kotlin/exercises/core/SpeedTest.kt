@@ -1,0 +1,134 @@
+package exercises.core
+
+import exercises.core.fakes.FakeClock
+import exercises.core.fakes.FakeDevice
+import exercises.core.fakes.MemoryStorage
+import exercises.core.json.Js
+import exercises.core.json.Json
+import exercises.core.json.JsonArray
+import exercises.core.json.JsonObject
+import exercises.core.json.JsonValue
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlin.time.TimeSource
+
+/**
+ * Measures, and judges nothing about time: how long the data functions take
+ * on a log of 20,000 sets, which is about two years of heavy use. The numbers
+ * are printed. docs/rewrite/M1.md quotes them beside the classic app's, which
+ * tools/diff-speed.mjs measures on the same data in the same way.
+ *
+ * It runs with the other tests so that it runs where the code will run: as
+ * WebAssembly. What it checks is only that the functions did their work.
+ */
+class SpeedTest {
+    private val sets = 20_000
+    private val start = 1_735_689_600_000L       // 1 January 2025
+    private val apart = 3_000_000L               // 50 minutes between sets
+
+    private fun entry(i: Int): JsonObject {
+        val ex = Catalog.exercises[i % Catalog.exercises.size]
+        val t = start + i * apart + i % 7
+        return JsonObject.build {
+            put("t", t)
+            put("d", Calendar.dayString((t - 180 * 60_000L).floorDiv(Calendar.DAY_MS)))
+            put("ex", ex.id)
+            put("mode", if (i % 3 == 0) "time" else "reps")
+            put("v", if (i % 3 == 0) 45 else 12)
+            if (i % 2 == 0) put("w", 42.5)
+            if (i % 5 == 0) put("side", if (i % 10 == 0) "L" else "R")
+            if (i % 4 == 0) put("routine", true)
+        }
+    }
+
+    /** The middle one of several runs, in milliseconds, after two runs that do not count. */
+    private inline fun measure(runs: Int = 7, block: () -> Unit): Double = measure(runs, {}) { block() }
+
+    /** The same, with something made ready before each run that is not part of the time. */
+    private inline fun <T> measure(runs: Int = 7, ready: () -> T, block: (T) -> Unit): Double {
+        repeat(2) { block(ready()) }
+        val took = DoubleArray(runs) {
+            val with = ready()
+            val mark = TimeSource.Monotonic.markNow()
+            block(with)
+            mark.elapsedNow().inWholeMicroseconds / 1000.0
+        }
+        took.sort()
+        return took[runs / 2]
+    }
+
+    private fun ms(n: Double): String = (Js.round(n * 10) / 10).toString()
+
+    @Test fun howLongTheDataFunctionsTakeOnALargeLog() {
+        val storage = MemoryStorage()
+        val clock = FakeClock(start + sets * apart + 60_000, offsetMinutes = -180)
+        val device = FakeDevice("Mac")
+        val logText = Json.stringify(JsonArray(List(sets) { entry(it) }))
+        storage.map["exercises.log"] = logText
+        storage.map["exercises.v"] = "1"
+
+        val store = Store(storage, clock, device)
+        store.init()
+        val sync = Sync(store, clock)
+        val ex = Catalog.exercises[3]
+        val today = store.today()
+
+        val threeSets = JsonObject.build { put("ex", ex.id); put("mode", "reps"); put("v", 12); put("w", 42.5) }
+
+        var read: List<JsonValue> = emptyList()
+        val firstRead = measure { read = Store(storage, clock, device).log() }
+        assertEquals(sets, read.size)
+        val readAgain = measure { read = store.log() }
+
+        // The first change after a start: on a store that has read the log and written nothing yet.
+        val elsewhere = MemoryStorage().also { it.map.putAll(storage.map) }
+        val firstChange = measure(ready = { elsewhere.map["exercises.log"] = logText; Store(elsewhere, clock, device).also { it.log() } }) {
+            it.logSets(threeSets, 3.0)
+        }
+        assertEquals(sets + 3, (Json.parse(elsewhere.map.getValue("exercises.log")) as JsonArray).size)
+
+        val logged = measure {
+            clock.advance(60_000)
+            store.logSets(threeSets, 3.0)
+        }
+        val before = store.log().size
+        assertEquals(sets + 9 * 3, before)
+
+        var todays = 0
+        val todayFor = measure { todays = store.todayFor(ex.id).size }
+        assertTrue(todays > 0, "nothing was logged today")
+
+        var removed: List<JsonValue> = emptyList()
+        val deleted = measure {
+            store.restoreEntries(removed)
+            removed = store.deleteEntries { Js.strictEquals(Js.prop(it, "d"), today) && Js.strictEquals(Js.prop(it, "ex"), ex.id) }
+        }
+        assertEquals(todays, removed.size)
+        store.restoreEntries(removed)
+
+        // The shared file as another device left it: everything here, and fifty sets more.
+        val theirs = store.log() + List(50) { entry(sets + 100 + it) }
+        val remote = Json.stringify(JsonObject.build {
+            Js.spread(this, sync.payload())
+            put("log", JsonArray(Js.sortedByNumber(theirs, Store::time)))
+        })
+        val first = sync.merge(remote)
+        assertEquals(50, first.pulled)
+        // The file after that sync is what this device sent. Every later sync finds nothing new in it.
+        val file = first.push ?: error("the first sync had nothing to send")
+        var sent = true
+        val synced = measure { sent = sync.merge(file).push != null }
+        assertTrue(!sent, "a second sync against the same file had something to send")
+
+        var exported = ""
+        val export = measure { exported = store.exportData() }
+        assertTrue(exported.length > logText.length)
+
+        println(
+            "speed on $sets sets (${logText.length / 1000} kB of log): first read ${ms(firstRead)} ms, read again ${ms(readAgain)} ms, " +
+                "first change after a read ${ms(firstChange)} ms, log 3 sets ${ms(logged)} ms, today's sets of one exercise ${ms(todayFor)} ms, " +
+                "delete them and put them back ${ms(deleted)} ms, sync with nothing new ${ms(synced)} ms, export ${ms(export)} ms",
+        )
+    }
+}

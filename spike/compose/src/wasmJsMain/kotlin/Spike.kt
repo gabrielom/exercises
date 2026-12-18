@@ -199,8 +199,14 @@ private class FigureStore(
 /** Digits only, and at most four of them: what a count of repetitions can be. */
 private object Digits : InputTransformation {
     override fun TextFieldBuffer.transformInput() {
-        val text = asCharSequence()
-        if (text.length > 4 || text.any { it !in '0'..'9' }) revertAllChanges()
+        // Anything else is taken out and the digits around it stay. Keys pressed
+        // within one frame arrive here as one change, so giving the whole change
+        // back would also lose the digits that came with a wrong key.
+        var i = length
+        while (i-- > 0) {
+            if (charAt(i) !in '0'..'9') replace(i, i + 1, "")
+        }
+        if (length > 4) replace(4, length, "")
     }
 }
 
@@ -503,7 +509,12 @@ private fun Player(
                     modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Reps" },
                     inputTransformation = Digits,
                     textStyle = body,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    // Not KeyboardType.Number: Compose 1.13 writes that into the page as
+                    // inputmode="number", which is not one of HTML's input modes (the word
+                    // is "numeric"), so a phone would bring up its letters. Decimal becomes
+                    // inputmode="decimal", the number pad with a decimal separator, and
+                    // Digits lets nothing but digits through.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     lineLimits = TextFieldLineLimits.SingleLine,
                     cursorBrush = SolidColor(c.accent),
                 )

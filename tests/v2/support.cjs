@@ -292,8 +292,8 @@ const test = base.test.extend({
   // What went wrong in any page of this test: errors, and requests to anywhere
   // else. Every test gets it, asked for or not.
   //
-  // An error is an exception nobody caught. WebKit also writes two failures of
-  // its own to the console as errors of the page's script, whether or not the
+  // An error is an exception nobody caught. WebKit also writes three failures
+  // of its own to the console as errors of the page's script, whether or not a
   // script dealt with them, and Playwright cannot tell those from exceptions:
   //   "Cache API operation failed: Context is stopped"
   //       a cache was being read when the page was reloaded or closed
@@ -301,12 +301,17 @@ const test = base.test.extend({
   //   "Connection terminated unexpectedly"
   //       a download that the worker passed on to the network broke off
   //       (WebKit, ServiceWorkerClientFetch.cpp, didFail)
+  //   "Cannot load http://…/sw.js due to access control checks."
+  //       the browser was fetching a worker's file for itself when the page
+  //       went somewhere else (WebCore, ThreadableLoader.cpp, logError; what a
+  //       script fetches reads "Fetch API cannot load" and stays an error)
   // An exception reads "TypeError: …" there, and a promise nobody caught
-  // "Unhandled Promise Rejection: …". So these two lines, to the letter, are
-  // listed apart as remarks, and everything else is an error.
+  // "Unhandled Promise Rejection: …". So these three lines, to the letter, are
+  // listed apart as remarks, and everything else is an error. (Playwright
+  // splits a console line at its first colon, hence "http: /".)
   seen: [async ({ context, server, webgl2, browserName }, use, info) => {
     const seen = { errors: [], remarks: [], foreign: [] };
-    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly)$/;
+    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.)$/;
     const watch = page => {
       page.on('pageerror', e => {
         const text = String(e);

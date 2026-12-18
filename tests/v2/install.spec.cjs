@@ -54,7 +54,8 @@ test('first install: a bar that means it, one download per file, and the app sta
   // What crossed the network. The page and its start script are loaded by the
   // browser before there is a store; they are taken from the browser's own
   // cache then, not fetched a second time.
-  const got = fetched(await server.requests(), A);       // opening the page counts as index.html
+  const log = await server.requests();
+  const got = fetched(log, A);                           // opening the page counts as index.html
   const all = Object.keys(A.release.names).sort();
   if (browserName === 'chromium') {
     expect.soft(got, 'each file of the app crossed the network exactly once').toEqual(all);
@@ -65,6 +66,12 @@ test('first install: a bar that means it, one download per file, and the app sta
     expect.soft([...new Set(got)], 'every file of the app crossed the network').toEqual(all);
     expect.soft(twice.filter(n => n !== 'boot.js' && n !== 'index.html'), 'and none but the page and its script more than once').toEqual([]);
   }
+
+  // The grid shows thumbnails, so those are fetched before the figures.
+  const order = log.map(r => r.path).filter(p => p.includes('/img/'));
+  expect.soft(Object.keys(A.release.thumbs.files), 'the build lists a thumbnail for every figure').toEqual(Object.keys(A.release.figures.files));
+  expect.soft([order[0].includes('/img/thumb/'), order[order.length - 1].includes('/img/gen/')],
+    'the pictures start with a thumbnail and end with a figure').toEqual([true, true]);
 
   // Chrome is given the WebAssembly file a second time, as the server sent
   // it, so that it can keep the compiled code. No other browser is.
@@ -171,7 +178,7 @@ test('if the start script never runs, the page itself offers a way out', async (
 // The classic app keeps the figures in a cache of its own, under the same
 // addresses. v2 takes a copy from there instead of downloading it again, but
 // only a copy that is, byte for byte, the file the build lists.
-test('a copy another app keeps under the same address is used only if it is the listed file', async ({ page, server, seen }) => {
+test('a copy another app keeps under the same address is used only if it is the listed file', async ({ context, page, server, seen }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
   const [changed, same] = Object.keys(A.release.figures.files);
@@ -179,12 +186,16 @@ test('a copy another app keeps under the same address is used only if it is the 
   const bytes = name => fs.readFileSync(path.join(REPO, 'img', 'gen', name));
   const flipped = Buffer.from(bytes(changed));
   flipped[flipped.length >> 1] ^= 1;                              // the same length, and not the same picture
-  // Some page of this origin that is not v2 (the server has nothing at this address).
-  await page.goto(server.origin + '/another-app');
-  await page.evaluate(async entries => {
-    const cache = await caches.open('another-app');
+  // Some page of this origin that is not v2 (the server has nothing at this
+  // address), in a tab of its own, and it stays open with its cache: WebKit's
+  // test browser keeps a profile in memory, and there a cache that no page and
+  // no worker has open forgets what is in it. On a device it is on disk.
+  const other = await context.newPage();
+  await other.goto(server.origin + '/another-app');
+  await other.evaluate(async entries => {
+    window.cache = await caches.open('another-app');
     for (const [url, base64] of entries) {
-      await cache.put(url, new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/webp' } }));
+      await window.cache.put(url, new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/webp' } }));
     }
   }, [[address(changed), flipped.toString('base64')], [address(same), bytes(same).toString('base64')]]);
 
@@ -193,14 +204,15 @@ test('a copy another app keeps under the same address is used only if it is the 
   await started(page);
   await settled(page);
   const s = await shellOf(page);
-  const asked = (await server.requests()).map(r => r.path).filter(p => p.includes('/img/'));
+  // The figures only: a thumbnail has its figure's name, in a folder of its own.
+  const asked = (await server.requests()).map(r => r.path).filter(p => p.includes('/img/gen/'));
   const listed = name => A.release.figures.files[name].sha256;
   expect.soft(s.figuresStored.reused, 'one picture was taken from the other cache').toBe(1);
   expect.soft(asked.filter(p => p.includes('/' + same)), 'and not asked of the server').toEqual([]);
   expect.soft(asked.filter(p => p.includes('/' + changed)).length, 'the one that is not the listed file was fetched instead').toBe(1);
   expect.soft(await storedAs(page, listed(changed)), 'so the store holds the picture the build lists').toBe(listed(changed));
   expect.soft(await storedAs(page, listed(same)), 'and the one it took over is the listed file too').toBe(listed(same));
-  expect.soft(await page.evaluate(async () => (await (await caches.open('another-app')).keys()).length), 'the other app\'s cache is as it was').toBe(2);
+  expect.soft(await other.evaluate(async () => (await window.cache.keys()).length), 'the other app\'s cache is as it was').toBe(2);
   expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

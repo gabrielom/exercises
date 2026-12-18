@@ -325,6 +325,14 @@ test('a server that is behind the device does not take the device back', async (
   const whole = await kept();
   expect(whole, 'the newer build is installed').toMatchObject({ active: B.release.id });
 
+  // WebKit's test browser keeps a profile in memory, and there a cache that no
+  // page and no worker has open forgets what is in it (seen on GitHub: the
+  // names stayed and the files were gone). On a device the files are on disk.
+  // So a tab of another app on this origin holds them open meanwhile.
+  const holder = await context.newPage();
+  await holder.goto(server.origin + '/another-app');
+  await holder.evaluate(async () => { window.held = [await caches.open('exv2-meta'), await caches.open('exv2-store')]; });
+
   // The worker is gone (the browser cleared it, say) and the files are not.
   // The server now offers an older build, so an older page arrives.
   await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });

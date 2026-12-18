@@ -291,10 +291,30 @@ const test = base.test.extend({
 
   // What went wrong in any page of this test: errors, and requests to anywhere
   // else. Every test gets it, asked for or not.
-  seen: [async ({ context, server, webgl2 }, use, info) => {
-    const seen = { errors: [], foreign: [] };
+  //
+  // An error is an exception nobody caught. WebKit also writes two failures of
+  // its own to the console as errors of the page's script, whether or not the
+  // script dealt with them, and Playwright cannot tell those from exceptions:
+  //   "Cache API operation failed: Context is stopped"
+  //       a cache was being read when the page was reloaded or closed
+  //       (WebCore, DOMCacheEngine.cpp, convertToExceptionAndLog)
+  //   "Connection terminated unexpectedly"
+  //       a download that the worker passed on to the network broke off
+  //       (WebKit, ServiceWorkerClientFetch.cpp, didFail)
+  // An exception reads "TypeError: …" there, and a promise nobody caught
+  // "Unhandled Promise Rejection: …". So these two lines, to the letter, are
+  // listed apart as remarks, and everything else is an error.
+  seen: [async ({ context, server, webgl2, browserName }, use, info) => {
+    const seen = { errors: [], remarks: [], foreign: [] };
+    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly)$/;
     const watch = page => {
-      page.on('pageerror', e => seen.errors.push(String(e)));
+      page.on('pageerror', e => {
+        const text = String(e);
+        if (browserName === 'webkit' && remark.test(text)) { seen.remarks.push(text); return; }
+        // With where it was thrown, and in which page: a failure on a build machine is read from its log alone.
+        const frames = String(e.stack || '').split('\n').filter(l => /^\s+at /.test(l)).slice(0, 3).map(l => l.trim());
+        seen.errors.push([text, ...frames, 'in ' + page.url()].join(' | '));
+      });
       page.on('request', r => { if (!r.url().startsWith(server.origin) && !/^(data|blob|about):/.test(r.url())) seen.foreign.push(r.url()); });
     };
     context.pages().forEach(watch);
@@ -307,6 +327,10 @@ const test = base.test.extend({
       });
     }
     await use(seen);
+    if (seen.remarks.length) {
+      info.annotations.push({ type: 'remarks', description: seen.remarks.join(' | ') });
+      console.log('WebKit remarked: ' + seen.remarks.join(' | '));
+    }
   }, { auto: true }],
 });
 

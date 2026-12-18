@@ -106,8 +106,11 @@ test('offline start: with no network at all the app starts from the device', asy
   expect.soft((await shellOf(again)).text, 'reloading works as well').toBe('stand-in A · release ' + A.release.id);
   // The server is dead, so every attempt is one it never answered. The only
   // ones allowed are the looks for something newer: the list of what is
-  // current, and the browser's own check of the worker file.
-  const tried = (await server.requests()).filter(r => !/\/v2\/(release\.json|sw\.js)$/.test(r.path));
+  // current, and the browser's own check of the worker file. WebKit also asks
+  // for the manifest the page links to, each time a page opens. That file is
+  // the classic app's, the Home Screen reads it when the app is added, and no
+  // start waits for it.
+  const tried = (await server.requests()).filter(r => !/\/v2\/(release\.json|sw\.js)$/.test(r.path) && r.path !== '/exercises/manifest.webmanifest');
   expect.soft(tried, 'nothing else was even asked of the network').toEqual([]);
   await server.ctl('/__dead?on=0');
   expect.soft(seen.errors, 'no page errors').toEqual([]);

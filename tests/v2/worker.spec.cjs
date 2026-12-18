@@ -306,18 +306,32 @@ test('if opening again brings the same wrong page, it stops and says so', async 
   expect.soft((await storeOf(page)).active, 'nothing was installed').toBeNull();
 });
 
-test('a server that is behind the device does not take the device back', async ({ page, context, server }) => {
+test('a server that is behind the device does not take the device back', async ({ page, context, server, seen }) => {
   const A = server.build('A', 1000), B = server.build('B', 2000);
   await server.serve(B);
   await page.goto(server.v2);
   await started(page);
   await settled(page);
 
+  // What the device keeps of v2, as any page of the site can read it.
+  const kept = () => page.evaluate(async v2 => {
+    const names = (await caches.keys()).filter(n => n.startsWith('exv2-')).sort();
+    const note = names.includes('exv2-meta') ? await (await caches.open('exv2-meta')).match(v2 + '_meta/active.json') : null;
+    return {
+      caches: names, active: note ? (await note.json()).id : null,
+      files: names.includes('exv2-store') ? (await (await caches.open('exv2-store')).keys()).length : 0,
+    };
+  }, server.v2);
+  const whole = await kept();
+  expect(whole, 'the newer build is installed').toMatchObject({ active: B.release.id });
+
   // The worker is gone (the browser cleared it, say) and the files are not.
   // The server now offers an older build, so an older page arrives.
   await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });
+  expect.soft(await kept(), 'the worker is gone and the files are still there').toEqual(whole);
   await server.serve(A);
   await page.goto(server.classic + '?classic=1');
+  expect.soft(await kept(), 'and they are still there from the classic app\'s page').toEqual(whole);
   await page.goto(server.v2);
   await started(page);
   const s = await shellOf(page), st = await storeOf(page);
@@ -327,6 +341,7 @@ test('a server that is behind the device does not take the device back', async (
   expect.soft(st, 'and its store is as it was').toMatchObject({ active: B.release.id, next: null });
   expect.soft(s.install, 'nothing was downloaded').toBeNull();
   expect.soft(A.release.seq < B.release.seq).toBe(true);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
 test('a reload that goes past the worker gets the server\'s build and does not wait for the worker', async ({ page, context, server, browserName }) => {

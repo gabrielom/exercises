@@ -124,53 +124,99 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
 // Chromium keeps compiled WebAssembly between starts only for a response that
 // is the server's own and is served again from the address it came from
 // (docs/rewrite/M0.md, "Compiled code"). The shell keeps such a response for
-// each of the two modules. This reads V8's own account of whether it got its
-// code back:
-//   v8.wasm.cachedModule      V8 handed compiled code to the browser to keep
-//   v8.wasm.moduleCacheHit    V8 got compiled code back instead of compiling
+// each of the two modules, in the cache exv2-code. Two things are read here.
+//
+// What the shell does, which is the same on every machine: at every start both
+// files reach the page out of exv2-code.
+//
+// What V8 then does with that, from its own account:
+//   v8.wasm.compiledModule    V8 handed a module's compiled code to the browser to keep
+//   v8.wasm.moduleCacheHit    V8 got a module's compiled code back instead of compiling
+// V8 hands code over two seconds after it last finished optimising a function
+// of the module, so when that happens depends on the machine and on what else
+// the machine is doing. No launch is therefore asked to do it in a fixed time:
+// a launch that came without compiled code stays open longer than the one
+// before it, and the starts go on until two in a row got everything back.
 test('Chromium gets its compiled code back at the next start', async ({ playwright, server, tmp }) => {
-  test.setTimeout(300_000);
+  test.setTimeout(480_000);
+  const MODULES = ['app', 'skiko'];
+  const STAYS = [8000, 16000, 32000, 40000];                     // for V8 to go quiet in, launch after launch
+  const moduleOf = url => (/\/app\/([a-z]+)\.[0-9a-f]{16}\.wasm$/.exec(url || '') || [])[1];
   const real = realBuild(tmp);
   await server.serve(real);
   // A profile in memory never gets compiled code back, so this one is a folder.
   const profile = fs.mkdtempSync(path.join(tmp, 'profile-'));
   const context = await playwright.chromium.launchPersistentContext(profile, { viewport: { width: 390, height: 844 } });
   const launches = [];
+  let whole = 0, short = 0;
   try {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 6 && whole < 2; i++) {
       const page = await context.newPage();
       const cdp = await context.newCDPSession(page);
-      const events = [];
-      cdp.on('Tracing.dataCollected', d => events.push(...d.value));
-      const traced = new Promise(r => cdp.once('Tracing.tracingComplete', r));
-      await cdp.send('Tracing.start', { categories: 'disabled-by-default-devtools.timeline,v8.wasm', transferMode: 'ReportEvents' });
+      const from = {}, back = {}, kept = {};
+      await cdp.send('Network.enable');
+      cdp.on('Network.responseReceived', e => {
+        const name = moduleOf(e.response.url);
+        if (name) from[name] = (e.response.serviceWorkerResponseSource || 'no worker') + (e.response.cacheStorageCacheName ? ' ' + e.response.cacheStorageCacheName : '');
+      });
+      // A trace gives its events up only when it ends. It is read twice: once
+      // the app is up, for what came back, and before the page closes, for
+      // what was handed over. Nothing is handed over in a launch's first two
+      // seconds, so nothing falls between the two.
+      const begin = () => cdp.send('Tracing.start', { categories: 'disabled-by-default-devtools.timeline', transferMode: 'ReportEvents' });
+      const read = async () => {
+        const events = [];
+        const collect = d => events.push(...d.value);
+        cdp.on('Tracing.dataCollected', collect);
+        const ended = new Promise(r => cdp.once('Tracing.tracingComplete', r));
+        await cdp.send('Tracing.end');
+        await ended;
+        cdp.off('Tracing.dataCollected', collect);
+        for (const e of events) {
+          const name = moduleOf(e.args && e.args.url);
+          if (name && e.name === 'v8.wasm.moduleCacheHit') back[name] = true;
+          if (name && e.name === 'v8.wasm.compiledModule') kept[name] = true;
+        }
+      };
+      await begin();
       await page.goto(server.v2);
       await started(page);
       const state = await shellOf(page);
       expect(state.failed, 'launch ' + (i + 1) + ' starts').toBeNull();
+      await read();
+      await begin();
+      const all = MODULES.every(m => back[m]);
+      whole = all ? whole + 1 : 0;
       if (i === 0) {
         // The scroll test gives V8 a reason to optimise the code it will then offer to keep.
         await press(page, 'Scroll test');
         await until(page, () => !!globalThis.__exv2.values.scroll, null, 90000);
       }
-      await sleep(5000);                                          // optimised code is offered to the cache a while after the start
-      await cdp.send('Tracing.end');
-      await traced;
-      const hits = events.filter(e => e.name === 'v8.wasm.moduleCacheHit');
+      const stay = all ? 1000 : STAYS[Math.min(short++, STAYS.length - 1)];
+      await sleep(stay);
+      await read();
+      await sleep(1500);                                          // what was handed over is on its way to the disk
       launches.push({
         readyMs: state.marks.ready, importMs: state.marks.imported - state.marks.import,
-        written: events.filter(e => e.name === 'v8.wasm.cachedModule').length, hits: hits.length,
+        from, back: Object.keys(back).sort(), stayMs: stay, kept: Object.keys(kept).sort(),
       });
       await page.close();
     }
   } finally {
     await context.close();
   }
-  test.info().annotations.push({ type: 'launches', description: JSON.stringify(launches) });
-  console.log('compiled code, launch by launch: ' + JSON.stringify(launches));
-  expect.soft(launches[0].hits, 'the first start has nothing to get back').toBe(0);
-  expect.soft(launches.slice(0, 2).some(l => l.written > 0), 'V8 hands compiled code to the browser to keep').toBe(true);
-  for (const [i, l] of launches.slice(2).entries()) {
-    expect.soft(l.hits, `start ${i + 3} gets compiled code back for both modules`).toBe(2);
+  const said = JSON.stringify(launches);
+  test.info().annotations.push({ type: 'launches', description: said });
+  console.log('compiled code, launch by launch: ' + said);
+  for (const [i, l] of launches.entries()) {
+    expect.soft(l.from, `at start ${i + 1} both modules reach the page out of exv2-code, as the server sent them`)
+      .toEqual({ app: 'cache-storage exv2-code', skiko: 'cache-storage exv2-code' });
   }
+  expect.soft(launches[0].back, 'the first start has nothing to get back').toEqual([]);
+  const handed = new Set();
+  for (const [i, l] of launches.entries()) {
+    if (i) expect.soft(l.back, `start ${i + 1} gets back what V8 handed over before it (${said})`).toEqual(expect.arrayContaining([...handed]));
+    for (const m of l.kept) handed.add(m);
+  }
+  expect.soft(whole, `two starts in a row get compiled code back for both modules (${said})`).toBe(2);
 });

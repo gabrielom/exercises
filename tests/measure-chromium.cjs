@@ -6,7 +6,7 @@
 //
 // Headless Chromium on a build machine draws in software and has no network
 // between it and the server, so these numbers say how the pieces behave, not
-// how fast a phone is. Device numbers come from the Measure panel in v2.
+// how fast a phone is. Device numbers come from the Diagnostics screen in v2.
 
 const { chromium } = require('playwright');
 const { execFileSync } = require('node:child_process');
@@ -105,7 +105,7 @@ async function traced(ctx, page, work) {
 }
 
 (async () => {
-  if (!fs.existsSync(path.join(REPO, 'v2', 'app', 'app.wasm'))) {
+  if (!fs.existsSync(path.join(REPO, 'v2', 'release.json'))) {
     console.error('There is no built app in v2/. Build it, or pull the commit the "v2 build" workflow made.');
     process.exit(2);
   }

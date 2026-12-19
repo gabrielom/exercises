@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -24,7 +25,11 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,15 +50,25 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.decodeToImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import spike.platform.afterPendingInput
 import spike.platform.chime
 import spike.platform.fetchBytes
 import spike.platform.figureBase
@@ -64,8 +79,12 @@ import spike.platform.pixelRatio
 import spike.platform.primeAudio
 import spike.platform.releaseWakeLock
 import spike.platform.requestWakeLock
+import spike.platform.shellPersist
+import spike.platform.shellQuiet
 import spike.platform.shellReady
 import spike.platform.shellReport
+import spike.platform.thumbBase
+import spike.platform.thumbNames
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
@@ -87,21 +106,39 @@ private val Dark = Palette(
     accentSoft = Color(0xFF2A3124), panel = Color(0xFF23261D),
 )
 
-/** Figures decoded so far, and what decoding them cost. */
-private class FigureStore(private val base: String) {
+/**
+ * Pictures decoded so far, and what decoding them cost.
+ *
+ * The grid shows thumbnails: a figure at full size is 768 pixels square and
+ * 2.3 MB once decoded, and milestone 0 measured 250 MiB for the 122 of them.
+ * Only the exercise that is open has its figure at full size.
+ */
+private class FigureStore(
+    private val figureBase: String,
+    private val thumbBase: String,
+    private val thumbs: Set<String>,
+) {
+    /** The grid's pictures, by figure name: the thumbnail where the release lists one, else the figure itself. */
     val images = mutableStateMapOf<String, ImageBitmap>()
+
+    /** The figure of the exercise that is open, at full size. One at a time. */
+    var full by mutableStateOf<Pair<String, ImageBitmap>?>(null)
+        private set
+    private var wanted: String? = null
     private val loading = HashSet<String>()
     var fetchMs = 0.0
     var decodeMs = 0.0
     var pixels = 0L
     var failed = 0
+    var thumbnails = 0
     var transparentCorners = 0
 
     suspend fun load(name: String) {
         if (name in images || !loading.add(name)) return
         try {
+            val small = name in thumbs
             val t0 = nowMs()
-            val bytes = fetchBytes(base + name)
+            val bytes = fetchBytes((if (small) thumbBase else figureBase) + name)
             val t1 = nowMs()
             val bitmap = bytes.decodeToImageBitmap()
             // Reading one pixel makes sure the picture really is decoded, and the
@@ -113,7 +150,10 @@ private class FigureStore(private val base: String) {
             decodeMs += t2 - t1
             pixels += bitmap.width.toLong() * bitmap.height
             if (corner[0] ushr 24 == 0) transparentCorners++
+            if (small) thumbnails++
             images[name] = bitmap
+        } catch (e: CancellationException) {
+            throw e                                  // the tile scrolled away: not a failure
         } catch (e: Throwable) {
             failed++
         } finally {
@@ -121,14 +161,53 @@ private class FigureStore(private val base: String) {
         }
     }
 
+    /** Loads the figure of the exercise that is being opened, and lets go of the one before. */
+    suspend fun open(name: String) {
+        wanted = name
+        if (full?.first == name) return
+        full = null
+        try {
+            val t0 = nowMs()
+            val bitmap = fetchBytes(figureBase + name).decodeToImageBitmap()
+            // Another exercise may have been opened while this one was decoding.
+            if (wanted == name) {
+                full = name to bitmap
+                shellReport("figure", "{\"ms\":${(nowMs() - t0).roundToInt()},\"width\":${bitmap.width},\"height\":${bitmap.height}}")
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            failed++
+        }
+    }
+
+    fun close() {
+        wanted = null
+        full = null
+    }
+
     fun report(listed: Int, wallMs: Double? = null) {
         shellReport(
             "figures",
-            "{\"listed\":$listed,\"decoded\":${images.size},\"failed\":$failed," +
+            "{\"listed\":$listed,\"decoded\":${images.size},\"thumbnails\":$thumbnails,\"failed\":$failed," +
                 "\"fetchMs\":${fetchMs.roundToInt()},\"decodeMs\":${decodeMs.roundToInt()}," +
                 "\"decodedBytes\":${pixels * 4},\"transparentCorners\":$transparentCorners" +
                 (if (wallMs != null) ",\"loadAllMs\":${wallMs.roundToInt()}" else "") + "}",
         )
+    }
+}
+
+/** Digits only, and at most four of them: what a count of repetitions can be. */
+private object Digits : InputTransformation {
+    override fun TextFieldBuffer.transformInput() {
+        // Anything else is taken out and the digits around it stay. Keys pressed
+        // within one frame arrive here as one change, so giving the whole change
+        // back would also lose the digits that came with a wrong key.
+        var i = length
+        while (i-- > 0) {
+            if (charAt(i) !in '0'..'9') replace(i, i + 1, "")
+        }
+        if (length > 4) replace(4, length, "")
     }
 }
 
@@ -169,7 +248,7 @@ fun Spike() {
     val strong = TextStyle(color = c.accentDark, fontSize = 14.sp, fontFamily = fontFamily, fontWeight = FontWeight.SemiBold)
 
     val names = remember { figureNames() }
-    val store = remember { FigureStore(figureBase()) }
+    val store = remember { FigureStore(figureBase(), thumbBase(), thumbNames()) }
     val grid = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
@@ -181,12 +260,36 @@ fun Spike() {
     var secondsLeft by remember { mutableStateOf<Int?>(null) }
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("${names.size} figures") }
+    var open by remember { mutableStateOf<String?>(null) }      // the exercise that is open, by its figure's name
+    var logged by remember { mutableStateOf(0) }
 
     // The first frame with real content on it: tell the shell.
     LaunchedEffect(Unit) {
+        // The shell starts a newer build under this one only when this says yes.
+        shellQuiet { secondsLeft == null && !busy && open == null }
         withFrameNanos { }
         shellReport("app.density", "{\"compose\":$density,\"devicePixelRatio\":${pixelRatio()}}")
         shellReady()
+    }
+
+    // An exercise that is open has the screen to itself. The grid is not there
+    // meanwhile, for a screen reader either, and keeps its place for the way back.
+    val current = open
+    if (current != null) {
+        Player(
+            name = current, store = store, c = c, body = body, small = small, strong = strong, logged = logged,
+            onLog = { reps ->
+                logged++
+                // From the first set on there is something to lose.
+                if (logged == 1) shellPersist()
+                shellReport("logged", "{\"sets\":$logged,\"ex\":\"${current.substringBeforeLast('.')}\",\"v\":$reps}")
+            },
+            onClose = {
+                open = null
+                store.close()
+            },
+        )
+        return
     }
 
     Column(Modifier.fillMaxSize().background(c.bg)) {
@@ -294,7 +397,8 @@ fun Spike() {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(count = names.size, key = { names[it] }) { index ->
-                Tile(names[index], store, c, small)
+                // Not while a test is driving the grid.
+                Tile(names[index], store, c, small) { if (!busy) open = names[index] }
             }
         }
     }
@@ -305,7 +409,7 @@ private fun Pill(label: String, c: Palette, style: TextStyle, onClick: () -> Uni
     Box(
         Modifier.height(40.dp)
             .clip(RoundedCornerShape(20.dp)).background(c.accentSoft)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClick = onClick)
             .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -314,13 +418,15 @@ private fun Pill(label: String, c: Palette, style: TextStyle, onClick: () -> Uni
 }
 
 @Composable
-private fun Tile(name: String, store: FigureStore, c: Palette, label: TextStyle) {
+private fun Tile(name: String, store: FigureStore, c: Palette, label: TextStyle, onOpen: () -> Unit) {
     LaunchedEffect(name) { store.load(name) }
     val bitmap = store.images[name]
+    // One button for a screen reader: the name below the picture is its label.
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp)).background(c.card)
             .border(1.dp, c.line, RoundedCornerShape(16.dp))
+            .clickable(onClickLabel = "Open", role = Role.Button, onClick = onOpen)
             .padding(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -330,7 +436,7 @@ private fun Tile(name: String, store: FigureStore, c: Palette, label: TextStyle)
             contentAlignment = Alignment.Center,
         ) {
             if (bitmap != null) {
-                Image(bitmap, contentDescription = name, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                Image(bitmap, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -338,6 +444,103 @@ private fun Tile(name: String, store: FigureStore, c: Palette, label: TextStyle)
             name.substringBeforeLast('.').replace('-', ' '),
             style = label, maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * One exercise, open: its figure at full size, a field for the repetitions and a
+ * button that logs a set. The gate asks whether the number pad comes up for the
+ * field, and whether VoiceOver can get here from the grid and log a set.
+ * Nothing is stored: the preview writes none of the app's data.
+ */
+@Composable
+private fun Player(
+    name: String, store: FigureStore, c: Palette, body: TextStyle, small: TextStyle, strong: TextStyle,
+    logged: Int, onLog: (Int) -> Unit, onClose: () -> Unit,
+) {
+    val title = name.substringBeforeLast('.').replace('-', ' ')
+    val reps = rememberTextFieldState()
+    LaunchedEffect(name) { store.open(name) }
+    // The thumbnail stands in until the figure is decoded.
+    val full = store.full
+    val bitmap = if (full != null && full.first == name) full.second else store.images[name]
+
+    Column(Modifier.fillMaxSize().background(c.bg).padding(14.dp)) {
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Pill("Back", c, strong, onClose)
+            BasicText(
+                title,
+                Modifier.weight(1f).semantics { heading() },
+                style = body.copy(fontSize = 17.sp, fontWeight = FontWeight.SemiBold),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier.fillMaxWidth().weight(1f).padding(vertical = 12.dp)
+                .clip(RoundedCornerShape(16.dp)).background(c.panel),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap, contentDescription = "Figure: $title",
+                    modifier = Modifier.fillMaxSize().padding(12.dp), contentScale = ContentScale.Fit,
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier.width(96.dp).height(40.dp)
+                    .clip(RoundedCornerShape(12.dp)).background(c.card)
+                    .border(1.dp, c.line, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                // The hint is for the eye. A screen reader gets the field's own label.
+                if (reps.text.isEmpty()) BasicText("Reps", Modifier.clearAndSetSemantics { }, style = body.copy(color = c.muted))
+                BasicTextField(
+                    state = reps,
+                    modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Reps" },
+                    inputTransformation = Digits,
+                    textStyle = body,
+                    // Not KeyboardType.Number: Compose 1.13 writes that into the page as
+                    // inputmode="number", which is not one of HTML's input modes (the word
+                    // is "numeric"), so a phone would bring up its letters. Decimal becomes
+                    // inputmode="decimal", the number pad with a decimal separator, and
+                    // Digits lets nothing but digits through.
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    cursorBrush = SolidColor(c.accent),
+                )
+            }
+            Pill("Log set", c, strong) {
+                // Not read here and now: keys typed just before this tap may
+                // not be in the field yet (see afterPendingInput).
+                afterPendingInput {
+                    val count = reps.text.toString().toIntOrNull()
+                    if (count != null && count > 0) {
+                        onLog(count)
+                        reps.clearText()
+                    }
+                }
+            }
+            BasicText(
+                when (logged) {
+                    0 -> "No set yet"
+                    1 -> "1 set logged"
+                    else -> "$logged sets logged"
+                },
+                Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+                style = small, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 

@@ -31,6 +31,12 @@ private fun jsFigureNames(): String =
 private fun jsFigureBase(): String =
     js("(globalThis.__exv2 && globalThis.__exv2.figureBase) || '../img/gen/'")
 
+private fun jsThumbNames(): String =
+    js("((globalThis.__exv2 && globalThis.__exv2.thumbs) || []).join('|')")
+
+private fun jsThumbBase(): String =
+    js("(globalThis.__exv2 && globalThis.__exv2.thumbBase) || '../img/thumb/'")
+
 private fun jsFontUrl(weight: Int): String =
     js("((globalThis.__exv2 && globalThis.__exv2.fonts) || {})[weight] || ''")
 
@@ -40,8 +46,33 @@ fun figureNames(): List<String> = jsFigureNames().split('|').filter { it.isNotEm
 /** Where the figures are, relative to the page. */
 fun figureBase(): String = jsFigureBase()
 
+/**
+ * File names of the thumbnails, as release.json lists them. A thumbnail has the
+ * name of its figure. A release made before there were thumbnails lists none.
+ */
+fun thumbNames(): Set<String> = jsThumbNames().split('|').filter { it.isNotEmpty() }.toSet()
+
+/** Where the thumbnails are, relative to the page. */
+fun thumbBase(): String = jsThumbBase()
+
 /** Address of the bundled font for a weight (400 or 600), or an empty string. */
 fun fontUrl(weight: Int): String = jsFontUrl(weight)
+
+/**
+ * Hands the shell the question it asks before it starts a newer build under
+ * this one: is nothing running? Until the app has answered here, the shell
+ * takes the answer to be no and never reloads the page by itself.
+ */
+fun shellQuiet(isQuiet: () -> Boolean): Unit =
+    js("void (globalThis.__exv2 && (globalThis.__exv2.quiet = isQuiet))")
+
+/**
+ * Asks the browser to keep this site's storage when the device runs short of
+ * space. The app calls it when the first set is logged: from then on there is
+ * something to lose.
+ */
+fun shellPersist(): Unit =
+    js("void (globalThis.__exv2 && globalThis.__exv2.persist && globalThis.__exv2.persist())")
 
 // ————— files —————
 
@@ -51,6 +82,25 @@ suspend fun fetchBytes(url: String): ByteArray {
     if (!response.ok) error("HTTP ${response.status} for $url")
     return Int8Array(response.arrayBuffer().await<ArrayBuffer>()).toByteArray()
 }
+
+// ————— input —————
+
+/**
+ * Runs [block] once the keys the browser has already delivered are in their
+ * field.
+ *
+ * Compose for the web (1.13) does not put a typed key into its field when the
+ * key arrives. It gathers the keys and puts them in at the next animation
+ * frame, in a frame callback of its own, and it handles a tap the moment the
+ * tap arrives. A tap that follows the keys before that frame reads the field
+ * as it was before them. Nobody types and taps within a sixtieth of a second,
+ * but a page that stalls for a moment hands over both at once.
+ *
+ * A browser runs its frame callbacks in the order they were asked for. This
+ * one is asked for now, so it runs after the one that holds the keys.
+ */
+fun afterPendingInput(block: () -> Unit): Unit =
+    js("void requestAnimationFrame(() => { block(); })")
 
 // ————— time —————
 

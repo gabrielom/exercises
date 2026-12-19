@@ -7,10 +7,14 @@
 // Tests steer it through a few addresses outside /exercises/:
 //   /__root?to=<folder>    serve another folder (an older checkout, say)
 //   /__v2?to=<folder>      serve /exercises/v2/ from this folder instead ("" to stop)
-//   /__dead?on=1           drop every connection, as if the network were gone
+//   /__dead?on=1           cut every open connection, and each new one once its request has
+//                          arrived, as if the network were gone (logged with status 0)
 //   /__slow?ms=<n>         spread each response body over n milliseconds
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
+//   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
+//   /__refuse?path=<end>   answer requests for such files with 503 and nothing else ("" to stop)
 //   /__log                 the requests since the last call, as JSON
+//   /__recent              the last 400 requests and steerings with their times, and the time now
 //
 // No dependencies.
 
@@ -24,8 +28,11 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '';
+let dead = false, slow = 0, tamper = '', drop = '', refuse = '';
 const log = [];
+// For a test that failed: what arrived last and when, whoever has read the log since.
+const recent = [];
+const seen = entry => { recent.push({ ...entry, at: Date.now() }); if (recent.length > 400) recent.shift(); return entry; };
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
@@ -51,16 +58,46 @@ function send(res, body) {
   next();
 }
 
-http.createServer((req, res) => {
+// The connections that are open, so that playing dead can cut them. The ones
+// a test steers the server through are left alone.
+const sockets = new Set();
+
+const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const q = name => u.searchParams.get(name) || '';
+  if (u.pathname.startsWith('/__')) req.socket.steering = true;
+  if (u.pathname === '/__recent') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ now: Date.now(), dead, recent })); return; }
+  if (u.pathname.startsWith('/__') && u.pathname !== '/__log') seen({ path: u.pathname + u.search, method: req.method, status: 'steered' });
   if (u.pathname === '/__root') { root = path.resolve(q('to')); gz.clear(); res.end(root); return; }
   if (u.pathname === '/__v2') { v2root = q('to') ? path.resolve(q('to')) : ''; gz.clear(); res.end(v2root); return; }
-  if (u.pathname === '/__dead') { dead = q('on') === '1'; res.end(String(dead)); return; }
+  if (u.pathname === '/__dead') {
+    dead = q('on') === '1';
+    // A network that goes away takes the open connections with it. Left open,
+    // a browser sends its next request down one of them, gets no answer, and
+    // asks again on the next one: a server that hangs up, which is something
+    // else. (It is also what makes the network library of the test browser
+    // for WebKit finish a request twice and lose its footing: see
+    // docs/rewrite/M2.md, "WebKit, as its test browser showed it".)
+    if (dead) for (const socket of sockets) if (!socket.steering) socket.destroy();
+    res.end(String(dead));
+    return;
+  }
   if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; res.end(String(slow)); return; }
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
+  if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
+  if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
-  if (dead) { req.socket.destroy(); return; }
+  if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
+  if (refuse && u.pathname.endsWith(refuse)) {
+    // An answer, and the connection stays as it is. To cut it for this one
+    // file would be to cut a connection that the browser has kept, which is
+    // what "dead" takes care not to do: see there.
+    log.push(seen({ path: u.pathname + u.search, method: req.method, status: 503 }));
+    res.statusCode = 503;
+    res.setHeader('cache-control', 'no-store');
+    res.end('refused');
+    return;
+  }
   if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }
 
   const rel = decodeURIComponent(u.pathname.slice('/exercises/'.length));
@@ -69,7 +106,7 @@ http.createServer((req, res) => {
   if (!file.startsWith(base)) { res.statusCode = 403; res.end(); return; }
   try { if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html'); } catch { /* 404 below */ }
   fs.readFile(file, (err, buf) => {
-    log.push({ path: u.pathname + u.search, method: req.method, status: err ? 404 : 200 });
+    log.push(seen({ path: u.pathname + u.search, method: req.method, status: err ? 404 : 200 }));
     if (err) { res.statusCode = 404; res.setHeader('content-type', 'text/html'); res.end('<h1>404</h1>'); return; }
     if (tamper && u.pathname.endsWith(tamper)) { buf = Buffer.from(buf); buf[buf.length >> 1] ^= 1; }
     const ext = path.extname(file);
@@ -86,6 +123,17 @@ http.createServer((req, res) => {
     }
     res.setHeader('content-length', body.length);
     if (req.method === 'HEAD') { res.end(); return; }
+    if (drop && u.pathname.endsWith(drop)) {
+      // A connection that is lost half way through a file.
+      res.write(body.subarray(0, body.length >> 1), () => req.socket.destroy());
+      return;
+    }
     send(res, body);
   });
-}).listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + port + '/exercises/'));
+});
+server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
+// Node hangs up on a connection that has been quiet for five seconds. A browser
+// that asks again at that very moment gets no answer either, so the quiet ones
+// are kept for as long as a test can last.
+server.keepAliveTimeout = 10 * 60 * 1000;
+server.listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + port + '/exercises/'));

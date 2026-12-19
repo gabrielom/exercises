@@ -342,9 +342,10 @@ test('a store that stops answering when the server cannot say which build it has
   await board.hold();
   const had = (await storeOf(page)).files;
 
-  // Both of v2's caches this time. The page and its script arrive from the server, and then the connection goes:
-  // the server gives no answer for the list of files. (Not by having the browser refuse the request: the test
-  // browser for WebKit does not do that for a page that a worker answers for.)
+  // Both of v2's caches this time. The page and its script arrive from the server, and then the server refuses
+  // the list of files. (The server, and not the browser on the test's word: the test browser for WebKit does not
+  // refuse a request of a page that a worker answers for. And with an answer, not with a cut connection: see
+  // tests/server.mjs.)
   await board.hush('exv2-store');
   await board.hush('exv2-meta');
   await server.ctl('/__refuse?path=' + encodeURIComponent('/v2/release.json'));

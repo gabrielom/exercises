@@ -12,8 +12,7 @@
 //   /__slow?ms=<n>         spread each response body over n milliseconds
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
-//   /__refuse?path=<end>   cut the connection of a request for such a file with no answer at all,
-//                          as "dead" does for every file ("" to stop; logged with status 0)
+//   /__refuse?path=<end>   answer requests for such files with 503 and nothing else ("" to stop)
 //   /__log                 the requests since the last call, as JSON
 //   /__recent              the last 400 requests and steerings with their times, and the time now
 //
@@ -88,9 +87,15 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
-  if (dead || (refuse && u.pathname.endsWith(refuse))) {
-    log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 }));
-    req.socket.destroy();
+  if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
+  if (refuse && u.pathname.endsWith(refuse)) {
+    // An answer, and the connection stays as it is. To cut it for this one
+    // file would be to cut a connection that the browser has kept, which is
+    // what "dead" takes care not to do: see there.
+    log.push(seen({ path: u.pathname + u.search, method: req.method, status: 503 }));
+    res.statusCode = 503;
+    res.setHeader('cache-control', 'no-store');
+    res.end('refused');
     return;
   }
   if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }

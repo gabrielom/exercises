@@ -81,8 +81,14 @@ export function open(theShell, theTools) {
   }
   whatIsKept().then(render);
   // The worker asks the caches on its own account. It may know of a silent
-  // one that this page has not asked yet, or have deleted one since the start.
-  tools.tellWorker({ type: "state" }).then(tools.noteWorker).catch(() => {});
+  // one that this page has not asked yet, say that one answers again, or have
+  // deleted one since the start. Where its word changes which caches can be
+  // asked, what is kept is counted again.
+  tools.tellWorker({ type: "state" }).then(state => {
+    const before = String(shell.silent);
+    tools.noteWorker(state);
+    if (String(shell.silent) !== before) return whatIsKept().then(render);
+  }).catch(() => {});
   render();
 }
 
@@ -457,10 +463,11 @@ function keepMeasured() {
   const now = MEASURED.filter(settled);
   if (now.length) keep(Object.fromEntries(now.map(key => [key, shell.values[key]])));
 }
-// A cache that stopped answering is deleted and filled again within the same
-// start, or answers again once the browser has been closed and opened. The
-// report is usually copied after that, so what happened is kept for it:
-// which caches, whether they were deleted, and whether none answered at all.
+// A cache that stopped answering is deleted and filled again at the next
+// start with a connection, or answers again once the browser has been closed
+// and opened. The report is usually copied after that, so what happened is
+// kept for it: which caches, whether they were deleted, and whether none
+// answered at all.
 function keepSilent() {
   const caches = [...new Set([...shell.silent, ...shell.renewed])];
   if (!caches.length && !shell.stuck) return;
@@ -729,8 +736,8 @@ function render() {
     </div>
     ${store && store.persisted === false ? '<div class="actions"><button class="btn" id="askPersist" type="button">Ask the browser to keep it</button></div>' : ""}
     ${shell.stuck ? `<p id="silentNote"><b>The browser has stopped answering for everything kept at this address.</b> Your data is not in there and is not affected. Until the browser has been closed completely and opened again, v2 runs from the network and cannot start without one.</p>`
-      : quiet.length ? `<p id="silentNote"><b>The browser has stopped answering for what is kept on this device</b> (${esc(quiet.join(", "))}). Your data is not in there and is not affected. ${unstored() ? "Until it answers again, v2 runs from the network and cannot start without one. " : ""}Closing the browser completely and opening it again puts this right.</p>` : ""}
-    ${again.length ? `<p id="renewedNote"><b>The browser had stopped answering for what v2 keeps on this device</b> (${esc(again.join(", "))}), so v2 deleted it. ${again.some(name => name !== "exv2-code") ? "The files were fetched again. " : ""}${again.includes("exv2-code") ? "The copy that lets Chrome start faster comes back with the next build. " : ""}Your data was not in there.</p>` : ""}
+      : quiet.length ? `<p id="silentNote"><b>The browser has stopped answering for what is kept on this device</b> (${esc(quiet.join(", "))}). Your data is not in there and is not affected. ${unstored() ? "Until that is put right, v2 runs from the network and cannot start without one. " : ""}Closing the browser completely and opening it again puts this right.${unstored() ? " So does the next start with a connection: v2 then deletes what does not answer and fetches the files again." : ""}</p>` : ""}
+    ${again.length ? `<p id="renewedNote"><b>The browser had stopped answering for what v2 keeps on this device</b> (${esc(again.join(", "))}), so v2 deleted it. ${!again.some(name => name !== "exv2-code") ? "" : shell.install ? "The files were fetched again. " : "The files could not be fetched again yet: open v2 once with a connection. "}${again.includes("exv2-code") ? "The copy that lets Chrome start faster comes back with the next build. " : ""}Your data was not in there.</p>` : ""}
     <p>Only the size of your data is read here. v2 does not change the classic app's data.</p>
 
     <h3>Copies of your data</h3>

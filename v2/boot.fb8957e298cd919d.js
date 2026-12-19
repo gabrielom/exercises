@@ -265,7 +265,9 @@ function missingFeatures() {
 // The three rules of sw.js, where the reason is told. No question to a cache
 // waits longer than PATIENCE. A cache is asked through its own handle and
 // never through caches.match(), which can take every cache of this address
-// down. And a cache of v2 that stays silent is deleted and made anew (renew).
+// down. And a cache of v2 that stays silent is deleted and made anew (renew):
+// the store and the note of the build only when the server has just answered,
+// so that what they held can be fetched again (sound).
 //
 // An error from here carries the cache's name in "silent". For the Diagnostics
 // screen, shell.silent lists the caches that do not answer now, shell.stuck
@@ -275,6 +277,9 @@ const PATIENCE = 4000;                                          // for one quest
 const SECOND_LOOK = 2000;                                       // for asking once more, and for the request to delete
 const ALL = "every cache of this address";
 const OURS = /^exv2-/;
+// What a start from this device cannot do without. Closing the browser brings
+// these back with everything in them, and deleting them does not.
+const vital = name => name === STORE || name === META;
 const PROBE = new URL("_probe", SCOPE).href;                    // an address that no cache holds
 const silent = new Map();                                       // cache name → the question still open
 const mending = new Map();                                      // cache name → what is being done about it, while that lasts
@@ -308,7 +313,7 @@ function within(name, question) {
   return new Promise((resolve, reject) => {
     const open = question();
     const timer = setTimeout(() => {
-      if (name === ALL) hold(open); else { silent.set(name, open); tellSilent(); renew(name); }
+      if (name === ALL) hold(open); else { silent.set(name, open); tellSilent(); if (!vital(name)) renew(name); }
       reject(unanswered(name));
     }, PATIENCE);
     // Any answer from a cache, an error too, says that it answers.
@@ -330,6 +335,9 @@ const askedIfThere = (name, question) => within(name, async () => ((await caches
 // it is deleted. If not even that is answered, somebody at this address has
 // put a question to all caches at once (rule 2 of sw.js): nothing here puts
 // that right, and closing the browser does.
+//
+// For the store and the note of the build this is called from one place only
+// (sound). Any other cache gets it as soon as it is found silent.
 function renew(name) {
   if (!mending.has(name)) {
     const attempt = (async () => {
@@ -349,15 +357,21 @@ function renew(name) {
   }
   return mending.get(name);
 }
-// What the worker found ("mine" and "state" in sw.js). A cache it has just
-// waited for is not waited for a second time here: it is put right at once.
-const WORKER_STUCK = {};
+// What the worker found ("mine", "state" and "release-changed" in sw.js). It
+// waited for the store when this page was asked for, and what it waited for
+// is not waited for a second time here: this page takes its word, until the
+// worker says otherwise.
+const WORKER_STUCK = {}, WORKER_SAID = {};
 function noteWorker(answer) {
   if (!answer) return;
-  for (const name of Array.isArray(answer.silent) ? answer.silent : []) {
-    if (typeof name !== "string" || !OURS.test(name) || silent.has(name)) continue;
-    silent.set(name, null);
-    renew(name);
+  const told = (Array.isArray(answer.silent) ? answer.silent : []).filter(name => typeof name === "string" && OURS.test(name));
+  for (const name of told) {
+    if (silent.has(name) || renewed.has(name)) continue;       // what this page has made anew, it knows better
+    silent.set(name, WORKER_SAID);
+    if (!vital(name)) renew(name);
+  }
+  for (const [name, open] of silent) {
+    if (open === WORKER_SAID && !told.includes(name) && !mending.has(name)) silent.delete(name);
   }
   if (answer.stuck === true) stuck.add(WORKER_STUCK); else stuck.delete(WORKER_STUCK);
   // What it deleted since this page was asked for belongs to this visit.
@@ -367,9 +381,14 @@ function noteWorker(answer) {
   tellSilent();
 }
 // Whether v2's caches answer, each asked once, before megabytes are fetched
-// for them. One that does not is put right first, which takes a moment, and
-// "waiting" is called so that the splash can say so. An error from here means
-// that nothing can be stored in this visit.
+// for them. One that does not is deleted and made anew first, which takes a
+// moment, and "waiting" is called so that the splash can say so. An error
+// from here means that nothing can be stored in this visit.
+//
+// This is the one place where the store and the note of the build are
+// deleted, and it is called only when the server has just said which build it
+// has: what is deleted here can be fetched again now. With no server a silent
+// cache is left alone, because closing the browser brings it back whole.
 async function sound(waiting = () => {}) {
   const names = [META, STORE];
   if (await within(ALL, () => caches.has(CODE)).catch(e => { if (e && e.silent) throw e; return false; })) names.push(CODE);
@@ -379,6 +398,7 @@ async function sound(waiting = () => {}) {
     } catch (e) {
       if (!e || !e.silent) return;                              // an answer, if not a happy one
       if (stuck.size) throw e;
+      if (!marks.renew) mark("renew");                          // when in this start the putting right began
       waiting();
       if ((await renew(name)) === "stuck") throw e;
     }
@@ -585,10 +605,10 @@ async function tellWorker(message) {
 
 // Whether the files on this device are out of reach: the store, or the note
 // of which build it holds, does not answer.
-const unstored = () => shell.stuck || shell.silent.some(name => name === STORE || name === META);
-// Whether they were out of reach when this page was asked for, and have been
-// deleted since: there is nothing on this device to start from then.
-const emptied = () => shell.renewed.some(name => name === STORE || name === META);
+const unstored = () => shell.stuck || shell.silent.some(vital);
+// Whether they were out of reach in this visit and have been deleted for it:
+// until they are filled again there is nothing on this device to start from.
+const emptied = () => shell.renewed.some(vital);
 
 // The release this page was opened from: the one that lists this very start
 // script. The worker usually knows, because it answered the page's own request
@@ -665,10 +685,9 @@ async function start() {
   // the worker, or a device whose store was left behind.
   let release = FROM_STORE ? await myRelease() : null;
   // A build whose files the store does not hand over can only come from the
-  // server, and the server has the files of one build: its newest. So when
-  // the store is silent, or had to be deleted while this page was on its way,
-  // it is the server that says which build this page runs.
-  if (release && (unstored() || emptied())) release = null;
+  // server, and the server has the files of one build: its newest. So while
+  // the store is silent it is the server that says which build this page runs.
+  if (release && unstored()) release = null;
   if (!release) {
     // Fetch what the server has and the store lacks, with a bar that means it.
     status("Getting the app", "One download, then it starts from this device.");
@@ -681,9 +700,9 @@ async function start() {
     }
     const sizes = (release.totals && release.totals.start) || {};
     try {
-      // A cache of v2 that does not answer is deleted and made anew first
-      // (sw.js tells how a cache comes to that). The files it held are then
-      // fetched like any others.
+      // The server has answered. A cache of v2 that does not is deleted and
+      // made anew now (sw.js tells how a cache comes to that), and the files
+      // it held are fetched like any others.
       await sound(() => status("Getting the app again", "The browser stopped answering for the files kept on this device. They are fetched once more."));
       const serving = await readMeta("active").catch(e => { if (e && e.silent) throw e; return null; });
       if (serving && release.seq < serving.seq) {
@@ -773,7 +792,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.2ffe9e3b32c14218.js");
+const panel = () => import("./diagnostics.d24cc7f3982f10de.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));

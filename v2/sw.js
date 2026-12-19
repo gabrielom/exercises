@@ -52,10 +52,16 @@ const asJson = value => new Response(JSON.stringify(value), { headers: { "conten
 //    or without a cache's name, that question waits for the silent cache
 //    too, and while it waits the browser opens and deletes no cache of this
 //    address any more, for any site that lives here.
-// 3. A cache of v2 that stays silent is deleted (renew). Asked by itself,
-//    the browser does that at once, and a cache made under the same name
-//    afterwards answers. Nothing in these caches is the only copy of
-//    anything: the page fetches it again.
+// 3. A cache that stays silent can be deleted: asked by itself, the browser
+//    does that at once, and a cache made under the same name afterwards
+//    answers. Closing the browser also ends the silence, and then everything
+//    the cache held is still in it. So the store and the note of the build
+//    are deleted only by a page, and only when the server has just answered
+//    it and the files can be fetched again (boot.js, sound). Without a
+//    network they are left alone: a start from this device needs them, and
+//    they are back when the browser has been closed. This worker deletes
+//    one cache by itself, Chrome's copy of the WebAssembly files (renew).
+//    The store has those files too.
 const PATIENCE = 4000;                                           // for one question
 const SECOND_LOOK = 2000;                                        // for asking once more, and for the request to delete
 const ALL = "every cache of this address";
@@ -87,7 +93,7 @@ function within(name, question) {
   return new Promise((resolve, reject) => {
     const open = question();
     const timer = setTimeout(() => {
-      if (name === ALL) hold(open); else { silent.set(name, open); renew(name); }
+      if (name === ALL) hold(open); else { silent.set(name, open); if (name === CODE) renew(name); }
       reject(unanswered(name));
     }, PATIENCE);
     // Any answer from a cache, an error too, says that it answers.
@@ -100,19 +106,21 @@ function within(name, question) {
 const asked = (name, question) => within(name, async () => question(await caches.open(name)));
 const there = name => within(ALL, () => caches.has(name));
 
-// What is done about a cache that let a question go unanswered. It is asked
+// A second look at a cache that let a question go unanswered. It is asked
 // once more, opened anew: it may only have been slow, and a page may have
 // deleted it in the meantime, so that the name means a new cache by now. If
-// that is not answered either, the cache is deleted. And if not even that is
-// answered, rule 2 has been broken at this address, by another site or by a
-// page of milestone 0, and nothing here can put it right: closing the
-// browser does.
+// that is not answered either, the store and the note of the build stay as
+// they are (rule 3), and Chrome's copy of the WebAssembly files is deleted.
+// If not even the request to delete is answered, rule 2 has been broken at
+// this address, by another site or by a page of milestone 0, and nothing
+// here can put it right: closing the browser does.
 function renew(name) {
   if (!mending.has(name)) {
     const attempt = (async () => {
       const back = () => silent.delete(name);
       const again = caches.has(name).then(is => is && caches.open(name).then(cache => cache.match(PROBE)));
       if (await inTime(again, SECOND_LOOK)) { back(); return "answers"; }
+      if (name !== CODE) return "silent";
       const asking = caches.delete(name);
       const gone = await inTime(asking, SECOND_LOOK);
       if (!gone) { hold(asking.then(back)); return "stuck"; }
@@ -226,11 +234,14 @@ self.addEventListener("message", e => {
   // install) is not on the list yet. Both messages below put it there.
   const tie = r => (r && page && !pinned.has(page) ? pin(page, r).catch(() => {}) : Promise.resolve()).then(() => r);
   if (data.type === "release-changed") {
-    // The page has just installed a release and is about to start it.
+    // The page has just installed a release and is about to start it. It may
+    // have deleted a cache that did not answer and made it anew for that, so
+    // what this worker found silent is looked at again first.
     active = null;
     previous = null;
     if (page) pinned.delete(page);
-    e.waitUntil(current().then(tie).then(r => answer({ id: r ? r.id : null, worker: 2, ...health() })).then(mended));
+    e.waitUntil(Promise.all([...silent.keys()].map(renew)).then(current).then(tie)
+      .then(r => answer({ id: r ? r.id : null, worker: 2, ...health() })).then(mended));
   } else if (data.type === "mine") {
     // "Which release am I running?" A page can say which start script it runs
     // (boot). If the release being served does not list that file and the one
@@ -247,8 +258,8 @@ self.addEventListener("message", e => {
     })());
   } else if (data.type === "state") {
     // "silent", "stuck" and "renewed" came with the time limit on the caches:
-    // the ones that do not answer, whether none does, and the ones that had
-    // to be deleted.
+    // the ones that do not answer, whether none does, and what this worker
+    // deleted for it.
     e.waitUntil(Promise.all([current(), readMeta("next").catch(() => null), before()])
       .then(([a, n, b]) => answer({ active: a ? a.id : null, next: n ? n.id : null, previous: b ? b.id : null, pages: pinned.size, worker: 2,
         ...health() })).then(mended));

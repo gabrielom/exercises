@@ -118,32 +118,64 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
   expect.soft(await page.getByRole('heading', { name: title, exact: true }).count(), 'its name is a heading').toBe(1);
   expect.soft(await page.getByRole('img', { name: 'Figure: ' + title, exact: true }).count(), 'its figure has a name').toBe(1);
   expect.soft(await tile.count(), 'and the grid is not there meanwhile').toBe(0);
-  expect.soft(await page.getByText('No set yet', { exact: true }).getAttribute('aria-live').catch(() => null), 'the count of sets is where a screen reader announces changes').toBe('polite');
+  expect.soft(await page.getByText('No set yet', { exact: true }).getAttribute('aria-live', { timeout: 2000 }).catch(() => null), 'the count of sets is where a screen reader announces changes').toBe('polite');
   await shot('4-exercise');
 
   // Which keyboard a phone brings up is decided by the "inputmode" of the
   // element that takes the typing. HTML knows "numeric" and "decimal" for a
   // number pad, and a browser that reads anything else shows its letters.
   const reps = await field.boundingBox();
-  await page.mouse.click(reps.x + reps.width / 2, reps.y + reps.height / 2);
   const typing = () => page.evaluate(() => {
     let e = document.activeElement;
     while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
-    return e && e.isContentEditable ? e.getAttribute('inputmode') : null;
+    return e && e.isContentEditable ? e.getAttribute('inputmode') || '' : null;
   });
-  await until(page, () => { let e = document.activeElement; while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement; return !!e && e.isContentEditable; }, null, 5000).catch(() => {});
+  const intoTheField = async () => {
+    await page.mouse.click(reps.x + reps.width / 2, reps.y + reps.height / 2);
+    for (let i = 0; i < 80 && (await typing()) === null; i++) await sleep(60);
+  };
+  await intoTheField();
   expect.soft(['numeric', 'decimal'], 'the field asks the phone for its number pad').toContain(await typing());
   // A count of repetitions is digits and nothing else. The keys come in one
   // breath, as they do from a number pad: a wrong one must not take the
   // digits beside it along.
   await page.keyboard.type('1x2.');
+  await expect.soft(field, 'the field holds the digits that were typed, where a screen reader reads them back').toHaveText('12', { timeout: 10000 });
   await press(page, 'Log set');
+  const logged = () => page.evaluate(() => globalThis.__exv2.values.logged || null);
   await until(page, () => !!globalThis.__exv2.values.logged, null, 10000).catch(() => {});
-  expect.soft((await shellOf(page)).values.logged, 'a set is logged with the digits that were typed').toEqual({ sets: 1, ex: first, v: 12 });
+  expect.soft(await logged(), 'a set is logged with the digits that were typed').toEqual({ sets: 1, ex: first, v: 12 });
   const said = page.getByText('1 set logged', { exact: true });
   await said.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
-  expect.soft(await said.getAttribute('aria-live').catch(() => null), 'and the app says so where a screen reader hears it').toBe('polite');
+  expect.soft(await said.getAttribute('aria-live', { timeout: 2000 }).catch(() => null), 'and the app says so where a screen reader hears it').toBe('polite');
   expect.soft(await page.evaluate(() => typeof globalThis.__exv2.persisted), 'the first set asks the browser to keep this site\'s storage').toBe('boolean');
+
+  // Compose puts typed keys into a field at the next frame, and handles a tap
+  // the moment it arrives. So a tap that followed the keys within one frame
+  // found the field as it was before them: nothing was logged, or the first
+  // digit alone. No finger is that quick, but a phone that stalls for a moment
+  // hands over keys and tap together. Here they are sent with nothing between
+  // them, and each time the whole number has to be logged.
+  const cdp = await context.newCDPSession(page);
+  const logSet = await page.getByRole('button', { name: 'Log set', exact: true }).boundingBox();
+  const at = { x: logSet.x + logSet.width / 2, y: logSet.y + logSet.height / 2 };
+  const ROUNDS = 6;
+  for (let n = 2; n <= 1 + ROUNDS; n++) {
+    await intoTheField();
+    const sent = [];
+    for (const digit of '34') {
+      const key = { key: digit, code: 'Digit' + digit, windowsVirtualKeyCode: digit.charCodeAt(0) };
+      sent.push(cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key, text: digit }), cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key }));
+    }
+    sent.push(cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 }));
+    sent.push(cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 }));
+    await Promise.all(sent);
+    await until(page, n => (globalThis.__exv2.values.logged || {}).sets >= n, n, 3000).catch(() => {});
+    await sleep(150);                                             // a digit that came too late would be in the field by now
+    expect.soft(await logged(), `typed and tapped in one breath, time ${n - 1}: the whole number is logged`).toEqual({ sets: n, ex: first, v: 34 });
+    await expect.soft(field, 'and nothing of it is left in the field').toHaveText('', { timeout: 3000 });
+    if ((await logged() || {}).sets !== n) break;                 // the rounds after a failed one would say nothing new
+  }
   await press(page, 'Back');
   await tile.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
   expect.soft(await tile.count(), 'Back leads to the grid again').toBe(1);
@@ -156,7 +188,7 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
   expect.soft(panel, 'the gate reads the app\'s scroll test').toMatch(/% of \d+ frames · 95 in 100 took/);
   expect.soft(panel, 'the page counted the frames of the scroll test itself').toMatch(/Counted by the page: \d+ frames/);
   expect.soft(panel, 'and names the compiled code it keeps').toMatch(/Compiled code kept for the next start\s*app\.wasm, skiko\.wasm/);
-  expect.soft(panel, 'the thumbnails and the set that was logged are in what the app measured').toMatch(/Thumbnails decoded\s*\d+ of \d+[\s\S]*Sets logged\s*1 · the last one 12 of ab iso hold/);
+  expect.soft(panel, 'the thumbnails and the set that was logged are in what the app measured').toMatch(/Thumbnails decoded\s*\d+ of \d+[\s\S]*Sets logged\s*7 · the last one 34 of ab iso hold/);
   await shot('5-diagnostics');
   await page.click('#closePanel');
 
@@ -210,7 +242,8 @@ test('Chromium gets its compiled code back at the next start', async ({ playwrig
     for (let i = 0; i < 4 && whole < 2; i++) {
       const page = await context.newPage();
       const cdp = await context.newCDPSession(page);
-      const from = {}, back = {}, kept = {};
+      const from = {}, back = {}, kept = {}, handed = [];
+      let zero = 0;                                               // the first moment the trace knows of
       await cdp.send('Network.enable');
       cdp.on('Network.responseReceived', e => {
         const name = moduleOf(e.response.url);
@@ -229,10 +262,17 @@ test('Chromium gets its compiled code back at the next start', async ({ playwrig
         await cdp.send('Tracing.end');
         await ended;
         cdp.off('Tracing.dataCollected', collect);
+        events.sort((a, b) => (a.ts || 0) - (b.ts || 0));
+        if (!zero) zero = (events.find(e => e.ts) || {}).ts || 0;
         for (const e of events) {
           const name = moduleOf(e.args && e.args.url);
           if (name && e.name === 'v8.wasm.moduleCacheHit') back[name] = true;
-          if (name && e.name === 'v8.wasm.compiledModule') kept[name] = true;
+          if (name && e.name === 'v8.wasm.compiledModule') {
+            kept[name] = true;
+            handed.push({ module: name, atS: Math.round((e.ts - zero) / 1e5) / 10 });
+          }
+          // What the browser made of the last module handed over, in kB.
+          if (e.name === 'v8.wasm.cachedModule' && handed.length) handed[handed.length - 1].kB = Math.round(e.args.producedCacheSize / 1000);
         }
         return events;
       };
@@ -253,16 +293,16 @@ test('Chromium gets its compiled code back at the next start', async ({ playwrig
       const stay = all ? 1000 : i === 0 ? 8000 : 12000;
       await sleep(stay);
       // How busy V8 and the page were while the launch stayed open: functions
-      // optimised, how long before the end the last one was, and animation
-      // frames the page ran.
+      // optimised, how long before the end the last one was, when each module
+      // was handed over, and animation frames the page ran.
       const events = await read();
-      const end = Math.max(0, ...events.map(e => e.ts || 0));
+      const end = events.reduce((latest, e) => Math.max(latest, e.ts || 0), 0);
       const tiered = events.filter(e => e.name === 'wasm.TopTierCompilation');
       await sleep(1500);                                          // what was handed over is on its way to the disk
       launches.push({
         readyMs: state.marks.ready, importMs: state.marks.imported - state.marks.import,
-        from, back: Object.keys(back).sort(), stayMs: stay, kept: Object.keys(kept).sort(),
-        optimised: tiered.length, quietMs: tiered.length ? Math.round((end - Math.max(...tiered.map(e => e.ts))) / 1000) : null,
+        from, back: Object.keys(back).sort(), stayMs: stay, kept: Object.keys(kept).sort(), handed,
+        optimised: tiered.length, quietMs: tiered.length ? Math.round((end - tiered[tiered.length - 1].ts) / 1000) : null,
         frames: events.filter(e => e.name === 'FireAnimationFrame').length,
       });
       await page.close();

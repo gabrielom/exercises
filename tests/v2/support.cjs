@@ -299,19 +299,23 @@ const test = base.test.extend({
   //       a cache was being read when the page was reloaded or closed
   //       (WebCore, DOMCacheEngine.cpp, convertToExceptionAndLog)
   //   "Connection terminated unexpectedly"
-  //       a download that the worker passed on to the network broke off
-  //       (WebKit, ServiceWorkerClientFetch.cpp, didFail)
+  //   "FetchEvent.respondWith received an error: Load failed"
+  //       a download that the worker passed on to the network broke off: the
+  //       first when the answer had begun to arrive, the second when it had
+  //       not, and the worker's own fetch failed (WebKit,
+  //       ServiceWorkerClientFetch.cpp, didFail; the words of the second are
+  //       from WebCore, FetchEvent.cpp, createResponseError)
   //   "Cannot load http://…/sw.js due to access control checks."
   //       the browser was fetching a worker's file for itself when the page
   //       went somewhere else (WebCore, ThreadableLoader.cpp, logError; what a
   //       script fetches reads "Fetch API cannot load" and stays an error)
   // An exception reads "TypeError: …" there, and a promise nobody caught
-  // "Unhandled Promise Rejection: …". So these three lines, to the letter, are
+  // "Unhandled Promise Rejection: …". So these lines, to the letter, are
   // listed apart as remarks, and everything else is an error. (Playwright
   // splits a console line at its first colon, hence "http: /".)
   seen: [async ({ context, server, webgl2, browserName }, use, info) => {
     const seen = { errors: [], remarks: [], foreign: [] };
-    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.)$/;
+    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|FetchEvent\.respondWith received an error: Load failed|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.)$/;
     const watch = page => {
       page.on('pageerror', e => {
         const text = String(e);

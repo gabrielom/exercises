@@ -161,6 +161,20 @@ jobs:
         working-directory: tests
         run: npx playwright test
 
+      # A failure that happens only on this machine is read from this log.
+      # Playwright writes down, for each failed test, the page as a screen
+      # reader would have found it: for an app drawn on a canvas that is the
+      # one description of the screen there is.
+      - name: Show what the failed tests left
+        if: failure()
+        working-directory: tests
+        run: |
+          find test-results -name error-context.md -print0 | while IFS= read -r -d '' file; do
+            echo "::group::$file"
+            cat "$file"
+            echo "::endgroup::"
+          done
+
   publish:
     name: Put v2/ on the branch
     needs: build

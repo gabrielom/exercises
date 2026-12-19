@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import spike.platform.afterPendingInput
 import spike.platform.chime
 import spike.platform.fetchBytes
 import spike.platform.figureBase
@@ -520,10 +521,14 @@ private fun Player(
                 )
             }
             Pill("Log set", c, strong) {
-                val count = reps.text.toString().toIntOrNull()
-                if (count != null && count > 0) {
-                    onLog(count)
-                    reps.clearText()
+                // Not read here and now: keys typed just before this tap may
+                // not be in the field yet (see afterPendingInput).
+                afterPendingInput {
+                    val count = reps.text.toString().toIntOrNull()
+                    if (count != null && count > 0) {
+                        onLog(count)
+                        reps.clearText()
+                    }
                 }
             }
             BasicText(

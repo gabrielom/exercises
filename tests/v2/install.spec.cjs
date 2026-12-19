@@ -226,3 +226,45 @@ test('a copy the classic app keeps under the same address is used only if it is 
   expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
+
+test('a cache that the list names and that is gone when it is asked is not made anew', async ({ context, page, server, seen }) => {
+  // The classic app deletes its superseded caches when a new version of it
+  // takes over. Here the list of caches names one that is no longer there.
+  await context.addInitScript(() => {
+    const real = CacheStorage.prototype.keys;
+    CacheStorage.prototype.keys = async function () { return [...await real.call(this), 'exercises-v77']; };
+  });
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const s = await shellOf(page);
+  expect.soft(s.figuresStored.files, 'the pictures were stored').toBe(Object.keys(A.release.figures.files).length + Object.keys(A.release.thumbs.files).length);
+  expect.soft(await page.evaluate(() => caches.has('exercises-v77')), 'and looking for copies of them has not made a cache under the classic app\'s name').toBe(false);
+  expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('where the browser is given no copy for compiled code, no cache is made for one', async ({ context, page, server, seen }) => {
+  // Chrome says that it is Chrome through navigator.userAgentData. Without
+  // it, every browser is one that keeps no compiled code.
+  await context.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'userAgentData', { get: () => undefined, configurable: true });
+  });
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  expect.soft((await shellOf(page)).install.whole, 'no copy was kept').toBe(0);
+
+  // A start from the device asks the worker for the WebAssembly file, and the worker looks for the copy.
+  await page.goto(server.v2);
+  await started(page);
+  const s = await shellOf(page);
+  expect.soft(s.install, 'the start is from the device').toBeNull();
+  expect.soft(s.values.standin.wasm, 'the WebAssembly file loads from the store').toBe(7);
+  expect.soft((await storeOf(page)).caches.filter(name => name.startsWith('exv2-')).sort(), 'and looking has made no third cache').toEqual(['exv2-meta', 'exv2-store']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});

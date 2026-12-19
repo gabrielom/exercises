@@ -147,7 +147,7 @@ const shellOf = page => page.evaluate(() => {
   return {
     release: s.release && s.release.id, waiting: s.waiting && s.waiting.id, controlled: s.controlled, install: s.install,
     marks: s.marks, errors: s.errors, failed: s.failed || null, values: s.values, figuresStored: s.figuresStored || null,
-    update: s.update, snapshot: s.snapshot, silent: s.silent,
+    update: s.update, snapshot: s.snapshot, silent: s.silent, stuck: s.stuck, renewed: s.renewed,
     text: document.getElementById('standin') ? document.getElementById('standin').textContent : null,
     status: document.getElementById('status').textContent, detail: document.getElementById('detail').textContent,
     worker: navigator.serviceWorker.controller ? navigator.serviceWorker.controller.scriptURL : null,

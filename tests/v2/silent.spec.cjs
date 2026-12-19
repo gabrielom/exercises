@@ -4,46 +4,97 @@
 // the process of a page ends while one of its writes is on the way, and every
 // later question to that cache waits behind the write that never finishes
 // (docs/rewrite/M2.md, "A cache that stops answering"). The shell must not
-// wait with it: the worker and the page give a cache four seconds, then go to
-// the network, and nothing of v2 asks the browser to delete such a cache.
+// wait with it. The worker and the page give a cache four seconds and go to
+// the network. A cache of v2 that stays silent is deleted and filled again.
+// And nothing of v2 asks the one question that takes every cache of the
+// address down with it: caches.match().
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, fetched, closePanel, openPanel, panelText, copiedReport,
-  workerOf } = require('./support.cjs');
+const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, fetched, closePanel, openPanel, panelText, copiedReport } = require('./support.cjs');
 
 // ————— a cache made silent on purpose —————
-// Chromium's own way there is a matter of luck (the last test below), and
-// WebKit is not known to have one. So the tests switch a cache off by hand:
-// while a cache named "test-silent-<name>" exists, the cache <name> answers
-// nothing, in every page and in the worker. How that looks is taken from
-// Chromium: the cache still opens, every question to it waits, and so does a
-// question to all caches at once. Asking to delete it is what a page must
-// never do, because in Chromium that holds up every cache of the address from
-// then on. Here the request is written down instead.
+// Chromium's own way there is a matter of luck (the last two tests below), and
+// WebKit is not known to have one. So the tests switch a cache off by hand,
+// and the switch behaves as Chromium was seen to (tests/silent-cache.cjs
+// shows it, question by question):
+//
+// - A silent cache still opens. Every question to its handle waits.
+// - The list of caches, and whether one exists, are answered all the same.
+// - Asked to delete it, the browser does, at once. A cache made under the
+//   same name afterwards answers. A handle to the deleted one never does.
+// - caches.match() waits when it reaches a silent cache: without a cache's
+//   name, or with the silent cache's name. From then on the browser opens
+//   and deletes no cache of the address, and once that has been tried, it
+//   does not even list them.
+//
+// The marks are caches of their own, so that every page and the worker see
+// the same ones:
+//   test-silent-<name>      the cache <name>, as it is now, answers nothing
+//   test-gone-<name>-<n>    the cache that was the nth of that name was deleted while silent
+//   test-poison             caches.match() has reached a silent cache
+//   test-stuck              and after that a cache was to be opened or deleted
+//
 // The switch is put on the prototype, where it stays. A function hung on the
 // "caches" object itself is gone in WebKit as soon as nothing else refers to
 // that object and memory is tidied.
 const HUSH = `(() => {
-  if (!globalThis.caches) return;
+  if (!globalThis.caches || globalThis.__hush) return;
   const all = CacheStorage.prototype;
   const real = { open: all.open, has: all.has, match: all.match, delete: all.delete, keys: all.keys };
-  const hushed = name => real.has.call(caches, "test-silent-" + name);
-  const answering = async name => { while (await hushed(name)) await new Promise(r => setTimeout(r, 50)); };
+  globalThis.__hush = { names: () => real.keys.call(caches) };
+  const never = () => new Promise(() => {});
+  const pause = ms => new Promise(done => setTimeout(done, ms));
+  const mark = name => real.open.call(caches, name);
+  const marks = name => name.startsWith("test-");                 // the marks themselves always answer
+  const nth = (list, name) => list.filter(k => k.startsWith("test-gone-" + name + "-")).length;
+  // A question to a cache's own handle.
+  async function handle(name, mine) {
+    for (;;) {
+      const list = await real.keys.call(caches);
+      if (list.includes("test-gone-" + name + "-" + mine)) return never();
+      if (!(list.includes("test-silent-" + name) && nth(list, name) === mine)) return;
+      await pause(50);
+    }
+  }
+  // A question to the browser about its caches as a whole. Opening and deleting are the ones that have to be alone.
+  async function whole(alone) {
+    const list = await real.keys.call(caches);
+    if (list.includes("test-stuck")) return never();
+    if (alone && list.includes("test-poison")) { await mark("test-stuck"); return never(); }
+    return list;
+  }
   all.open = async function (name) {
+    if (marks(name)) return real.open.call(this, name);
+    const mine = nth(await whole(true), name);
     return new Proxy(await real.open.call(this, name), {
       get(cache, key) {
         const value = cache[key];
-        return typeof value !== "function" ? value : async (...args) => { await answering(name); return value.apply(cache, args); };
+        return typeof value !== "function" ? value : async (...args) => { await handle(name, mine); return value.apply(cache, args); };
       },
     });
   };
+  all.has = async function (name) {
+    if (!marks(name)) await whole(false);
+    return real.has.call(this, name);
+  };
+  all.keys = async function () {
+    await whole(false);
+    return (await real.keys.call(this)).filter(name => !marks(name));
+  };
   all.match = async function (request, options = {}) {
-    for (const name of options.cacheName ? [options.cacheName] : await real.keys.call(this)) await answering(name);
+    const list = await whole(false);
+    const reached = options.cacheName ? [options.cacheName] : list.filter(name => !marks(name));
+    if (reached.some(name => list.includes("test-silent-" + name))) { await mark("test-poison"); return never(); }
     return real.match.call(this, request, options);
   };
   all.delete = async function (name) {
-    if (await hushed(name)) { globalThis.__askedToDelete = (globalThis.__askedToDelete || []).concat(name); return new Promise(() => {}); }
+    if (marks(name)) return real.delete.call(this, name);
+    const list = await whole(true);
+    if (list.includes("test-silent-" + name)) {
+      await mark("test-gone-" + name + "-" + nth(list, name));
+      await real.delete.call(this, "test-silent-" + name);
+    }
     return real.delete.call(this, name);
   };
 })();
@@ -60,47 +111,51 @@ function hushedShell(tmp) {
   return dir;
 }
 
-// A tab of this origin that is not v2. It holds the switch, and it holds
-// v2's caches open: WebKit's test browser keeps a profile in memory, and
-// there a cache that nothing has open forgets what is in it.
+// A tab of this origin that is not v2: another site at the same address. It
+// holds the switches, and it holds the caches open: WebKit's test browser
+// keeps a profile in memory, and there a cache that nothing has open forgets
+// what is in it.
 async function switchboard(context, server) {
   const tab = await context.newPage();
   await tab.goto(server.origin + '/switchboard');
   return {
+    tab,
     hold: () => tab.evaluate(async () => { window.held = await Promise.all((await caches.keys()).map(name => caches.open(name))); }),
     hush: name => tab.evaluate(async name => { (window.switches = window.switches || {})[name] = await caches.open('test-silent-' + name); }, name),
+    // The cache was only slow: it answers again, and nothing was deleted.
     lift: name => tab.evaluate(name => caches.delete('test-silent-' + name), name),
-    // Whether the caches of this address still answer at all.
-    answers: () => tab.evaluate(() => Promise.race([caches.keys().then(() => true), new Promise(r => setTimeout(() => r(false), 2000))])),
+    // A cache of another site, with one entry.
+    another: (name, address = '/k/entry') => tab.evaluate(async ([name, address]) => {
+      (window.others = window.others || {})[name] = await caches.open(name);
+      await window.others[name].put(address, new Response('theirs'));
+    }, [name, address]),
+    // Another site's worker, as most are written: one question to all caches at once. Nobody waits for the answer.
+    askAll: () => tab.evaluate(() => { caches.match('/exercises/anything'); }),
+    marks: () => tab.evaluate(async () => (await globalThis.__hush.names()).filter(name => name.startsWith('test-')).sort()),
+    has: name => tab.evaluate(async name => (await globalThis.__hush.names()).includes(name), name),
+    // What v2's worker says, asked from outside its pages.
+    worker: () => tab.evaluate(async scope => {
+      const reg = await navigator.serviceWorker.getRegistration(scope);
+      if (!reg || !reg.active) return null;
+      return new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = e => resolve(e.data);
+        setTimeout(() => resolve(null), 3000);
+        reg.active.postMessage({ type: 'state' }, [channel.port2]);
+      });
+    }, server.v2),
   };
 }
 
-// Until the worker has had its answer and asks the store again.
-async function workerHears(page) {
-  for (let i = 0; i < 100; i++) {
-    const state = await workerOf(page);
-    if (state && state.silent.length === 0) return;
-    await sleep(100);
-  }
-  throw new Error('the worker still finds a cache silent');
-}
-// The note of which build is served, read from its own cache (which answers).
-const servedBuild = page => page.evaluate(async () => {
-  const read = async name => {
-    const hit = await (await caches.open('exv2-meta')).match(new URL('_meta/' + name + '.json', location.href).href);
-    return hit ? (await hit.json()).id : null;
-  };
-  return { active: await read('active'), next: await read('next') };
-});
+const allFiles = build => Object.keys(build.release.files).length;
+// What "Remove v2" has left, when it removed nothing.
 const leftAlone = page => page.evaluate(async () => ({
   worker: (await navigator.serviceWorker.getRegistrations()).some(r => r.scope.endsWith('/v2/')),
   settings: Object.keys(localStorage).some(k => k.startsWith('exv2.')),
-  caches: (await caches.keys()).filter(k => k.startsWith('exv2-')).sort(),
-  askedToDelete: globalThis.__askedToDelete || null,
   gone: !!globalThis.__exv2.removed,
 }));
 
-test('a store that stops answering: the app starts from the network, says so, and goes back to the store when it answers', async ({ context, page, server, seen, tmp }) => {
+test('a store that stops answering: it is deleted and fetched again, and the next start needs no network', async ({ context, page, server, seen, tmp }) => {
   const A = server.build('A', 1000, { shell: hushedShell(tmp) });
   await context.addInitScript(HUSH);
   await server.serve(A);
@@ -109,72 +164,74 @@ test('a store that stops answering: the app starts from the network, says so, an
   await settled(page);
   const board = await switchboard(context, server);
   await board.hold();
+  const had = (await storeOf(page)).files;
 
   await board.hush('exv2-store');
   await server.requests();
   const before = Date.now();
   await page.goto(server.v2);
+  // The splash says what is going on while the store is put right.
+  await until(page, () => document.getElementById('status').textContent === 'Getting the app again');
+  expect.soft(await page.textContent('#detail'), 'the splash says why this start takes longer').toMatch(/stopped answering for the files kept on this device/);
   await started(page);
   const waited = Date.now() - before;
   const s = await shellOf(page);
   expect.soft(s.text, 'the same build starts').toBe('stand-in A · release ' + A.release.id);
-  expect.soft(waited >= 3900 && waited < 12000, `after four seconds of waiting for the store (${waited} ms)`).toBe(true);
-  // The page and its start script may come from the browser's own cache, and
-  // the WebAssembly file from Chrome's copy of it, which is another cache.
-  expect.soft(fetched(await server.requests(), A), 'the app\'s files come over the network this once')
+  expect.soft(waited >= 5900 && waited < 20000, `after four seconds for the store and two more for a second look (${waited} ms)`).toBe(true);
+  expect.soft(s.renewed, 'the store was deleted and made anew').toEqual(['exv2-store']);
+  expect.soft(s.silent, 'and no cache is silent any more').toEqual([]);
+  expect.soft(s.stuck, 'nor the address as a whole').toBe(false);
+  expect.soft(s.install, 'every file was put into the new store').toMatchObject({ first: false, files: allFiles(A) });
+  expect.soft(s.install.stored, 'and it is stored').toBeUndefined();
+  expect.soft(fetched(await server.requests(), A), 'the app\'s files came over the network once more')
     .toEqual(expect.arrayContaining(['app/app.mjs', 'app/label.mjs']));
   expect.soft(s.controlled, 'the worker still answers for the page').toBe(true);
-  expect.soft(s.silent, 'the page has it from the worker which cache is silent, and does not wait for it again').toEqual(['exv2-store']);
-  expect.soft(s.install, 'the server said which build to run, and nothing of it was stored').toMatchObject({ stored: false, first: false, files: 0 });
-  // The work after the first frame gives up on the store at once, and the look for a newer build still happens.
-  await until(page, () => !!globalThis.__exv2.update);
-  const later = await shellOf(page);
-  expect.soft(later.update.result, 'the look for a newer build needs no store to say "none"').toBe('current');
-  expect.soft(later.errors, 'a silent store is not an error of the app').toEqual([]);
+  const marks = await board.marks();
+  expect.soft(marks, 'the silent store is the one that was deleted').toEqual(['test-gone-exv2-store-0']);
+  await settled(page);
+  const now = await storeOf(page);
+  expect.soft(now, 'the device notes the build as before').toMatchObject({ active: A.release.id, next: null });
+  expect.soft(now.files, 'and holds as many files as before').toBe(had);
+  expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
 
   // The Diagnostics screen says it, and the report carries it.
   await openPanel(page);
-  await until(page, () => /does not answer for them/.test(document.getElementById('panel').textContent));
+  await until(page, () => /Files of v2\s*\d/.test(document.getElementById('panel').innerText));
   const text = await panelText(page);
-  expect.soft(text, 'the start is named for what it was').toMatch(/This launch\s+from the network: the store on this device does not answer/);
-  expect.soft(text, 'the files are not counted').toMatch(/Files of v2\s+the browser does not answer for them/);
-  expect.soft(text, 'and it says what to do').toMatch(/The browser has stopped answering for what is kept on this device \(exv2-store\)\..*Closing the browser completely and opening it again puts this right\./s);
+  expect.soft(text, 'the screen says what was done').toMatch(/Deleted, because the browser had stopped answering for it\s+exv2-store/);
+  expect.soft(await page.textContent('#renewedNote'), 'and that the data was not in there')
+    .toMatch(/\(exv2-store\), so v2 deleted it\. The files were fetched again\. Your data was not in there\./);
+  expect.soft(await page.locator('#silentNote').count(), 'it does not ask for the browser to be closed').toBe(0);
+  expect.soft(text, 'the start is named for what it was').toMatch(/This launch\s+from the server/);
   const report = await copiedReport(page);
-  expect.soft(report.silent, 'the report names the cache').toEqual(['exv2-store']);
-  expect.soft(report.thisLaunch.kind, 'and the kind of start').toBe('from the network');
-  expect.soft(report.launches[report.launches.length - 1], 'the list of starts has it as one that is not a start from the device').toMatchObject({ kind: 'from the network', release: A.release.id });
-  expect.soft(report.gate.measured.silent.caches, 'and it is kept for a report that is copied later').toEqual(['exv2-store']);
-
-  // "Remove v2" must not ask the browser to delete a cache that is silent.
-  await page.click('#removeV2');
-  await page.waitForSelector('#notRemoved');
-  expect.soft(await page.textContent('#notRemoved'), 'it says why it removed nothing')
-    .toMatch(/Nothing was removed\. The browser does not answer for v2's files right now \(exv2-store\).*remove v2 then\./);
-  const left = await leftAlone(page);
-  expect.soft(left, 'and nothing of v2 is gone, half or whole').toMatchObject({ worker: true, settings: true, askedToDelete: null, gone: false });
-  expect.soft(left.caches, 'its caches are all there').toEqual(expect.arrayContaining(['exv2-meta', 'exv2-store']));
+  expect.soft(report, 'the report names the cache').toMatchObject({ silent: [], stuck: false, renewed: ['exv2-store'] });
+  expect.soft(report.thisLaunch.kind, 'and the kind of start').toBe('from the server');
+  expect.soft(report.gate.measured.silent, 'and it is kept for a report that is copied later')
+    .toMatchObject({ caches: ['exv2-store'], renewed: ['exv2-store'], stuck: false });
   await closePanel(page);
 
-  // The store answers again.
-  await board.lift('exv2-store');
-  await until(page, () => globalThis.__exv2.silent.length === 0);
-  await workerHears(page);
+  // The next start is an ordinary one, and needs no network.
+  await board.hold();
+  await server.ctl('/__dead?on=1');
   await server.requests();
+  const again = Date.now();
   await page.goto(server.v2);
   await started(page);
-  await settled(page);
   const back = await shellOf(page);
-  expect.soft(back.text, 'the next start is the same build').toBe('stand-in A · release ' + A.release.id);
-  expect.soft(fetched(await server.requests(), A), 'from the device again').toEqual([]);
-  expect.soft(back.silent, 'and no cache is silent').toEqual([]);
+  expect.soft(Date.now() - again < 3500, 'without any waiting').toBe(true);
+  expect.soft(back.text, 'the same build, from the device').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(back.install, 'nothing was installed').toBe(null);
+  expect.soft(back.renewed, 'and nothing deleted').toEqual([]);
   await openPanel(page);
   await until(page, () => /Files of v2\s*\d/.test(document.getElementById('panel').innerText));
-  expect.soft(await panelText(page), 'the screen still says that it happened').toMatch(/The browser stopped answering once\s+.*exv2-store/);
+  expect.soft(await panelText(page), 'the screen still says that it happened')
+    .toMatch(/The browser stopped answering once\s+.*exv2-store · deleted and made anew/);
   expect.soft((await copiedReport(page)).thisLaunch.kind, 'and this start is an ordinary one').toBe('repeat');
+  expect.soft(await board.marks(), 'nothing of v2 has asked all caches at once').toEqual(['test-gone-exv2-store-0']);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-test('a newer build on the server while the store is silent: it runs from the network, and the device keeps what it had', async ({ context, page, server, seen, tmp }) => {
+test('a newer build on the server while the store is silent: the store is made anew with the newer build', async ({ context, page, server, seen, tmp }) => {
   const shell = hushedShell(tmp);
   const A = server.build('A', 1000, { shell }), B = server.build('B', 2000, { shell });
   await context.addInitScript(HUSH);
@@ -192,31 +249,79 @@ test('a newer build on the server while the store is silent: it runs from the ne
   await started(page);
   const s = await shellOf(page);
   expect.soft(s.text, 'the build on the server starts').toBe('stand-in B · release ' + B.release.id);
-  expect.soft(s.install, 'and is not stored').toMatchObject({ stored: false, first: false, files: 0 });
-  expect.soft(await servedBuild(page), 'the device still notes the build it has, and none as waiting').toEqual({ active: A.release.id, next: null });
-  await until(page, () => !!globalThis.__exv2.update);
+  expect.soft(s.renewed, 'the store was deleted and made anew').toEqual(['exv2-store']);
+  expect.soft(s.install, 'and the newer build is stored in it').toMatchObject({ first: false, files: allFiles(B) });
+  expect.soft(s.install.stored).toBeUndefined();
+  await settled(page);
+  expect.soft(await storeOf(page), 'the device notes the newer build, and the one it had before it').toMatchObject({ active: B.release.id, previous: A.release.id, next: null });
   expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
-  await openPanel(page);
-  expect.soft(await panelText(page), 'the Diagnostics screen says where this start came from').toMatch(/This launch\s+from the network: the store on this device does not answer/);
-  await closePanel(page);
 
-  // The store answers again: the device starts what it has, and fetches the newer build the ordinary way.
-  await board.lift('exv2-store');
-  await until(page, () => globalThis.__exv2.silent.length === 0);
-  await workerHears(page);
+  // And starts it from the device from then on.
+  await board.hold();
+  await server.ctl('/__dead?on=1');
   await page.goto(server.v2);
   await started(page);
-  expect.soft((await shellOf(page)).text, 'the build on the device starts').toBe('stand-in A · release ' + A.release.id);
-  await until(page, () => !!globalThis.__exv2.waiting);
-  expect.soft((await storeOf(page)), 'and the newer one is downloaded and left waiting').toMatchObject({ active: A.release.id, next: B.release.id });
+  expect.soft((await shellOf(page)).text, 'the newer build starts with no network').toBe('stand-in B · release ' + B.release.id);
+  expect.soft(await board.marks(), 'nothing of v2 has asked all caches at once').toEqual(['test-gone-exv2-store-0']);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-test('a first visit to a device whose store does not answer: the app runs from the network and notes nothing', async ({ context, page, server, seen, tmp }) => {
+test('the worker has deleted the silent store before the page arrives: the page does not start from a store that is empty', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const board = await switchboard(context, server);
+  await board.hold();
+
+  // A page so slow to come up that the worker is through with the store
+  // before it asks: before any of its scripts, the page waits for an answer
+  // that the server takes its time over.
+  await context.addInitScript(() => {
+    if (!location.pathname.endsWith('/v2/') || !localStorage.getItem('test-late')) return;
+    localStorage.removeItem('test-late');
+    const request = new XMLHttpRequest();
+    request.open('GET', 'release.json?late=' + Date.now(), false);
+    try { request.send(); } catch { /* the wait is all that matters */ }
+  });
+  await board.tab.evaluate(() => localStorage.setItem('test-late', '1'));
+  await board.hush('exv2-store');
+  await server.ctl('/__slow?ms=30000');
+  const opening = page.goto(server.v2);
+  let deleted = 0;
+  for (let i = 0; !deleted; i++) {
+    const state = await board.worker();
+    const entry = state && state.renewed.find(r => r.cache === 'exv2-store');
+    if (entry) { deleted = entry.at; expect.soft(state.silent, 'the worker is through with the store').toEqual([]); }
+    else if (i > 150) throw new Error('the worker never deleted the silent store');
+    else await sleep(100);
+  }
+  await server.ctl('/__slow?ms=0');
+  await opening;
+  await started(page);
+  const s = await shellOf(page);
+  expect.soft(await page.evaluate(() => performance.timeOrigin + globalThis.__exv2.marks.boot) > deleted, 'the page began after that').toBe(true);
+  expect.soft(s.text, 'the build starts').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(s.renewed, 'the page has it from the worker that the store was deleted for this start').toEqual(['exv2-store']);
+  expect.soft(s.install, 'and fills it again before it starts anything').toMatchObject({ first: false, files: allFiles(A) });
+  expect.soft(s.install.stored).toBeUndefined();
+  expect.soft(s.status, 'it had nothing to put right itself').not.toBe('Getting the app again');
+  await settled(page);
+  expect.soft(await storeOf(page), 'the build is noted as before').toMatchObject({ active: A.release.id, next: null });
+  expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
+  expect.soft(await board.marks(), 'the store was deleted once').toEqual(['test-gone-exv2-store-0']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('a first visit to a device with a store left silent: the store is made anew and the app is installed', async ({ context, page, server, seen, tmp }) => {
   const A = server.build('A', 1000, { shell: hushedShell(tmp) });
   await context.addInitScript(HUSH);
   await server.serve(A);
   const board = await switchboard(context, server);
+  // What an install leaves when its page is killed half way: a store, silent, and no note of a build.
+  await board.another('exv2-store', '/exercises/v2/_store/half');
   await board.hush('exv2-store');
 
   const before = Date.now();
@@ -225,34 +330,252 @@ test('a first visit to a device whose store does not answer: the app runs from t
   const waited = Date.now() - before;
   const s = await shellOf(page);
   expect.soft(s.text, 'the app starts').toBe('stand-in A · release ' + A.release.id);
-  expect.soft(waited >= 3900 && waited < 12000, `after four seconds of waiting for the store (${waited} ms)`).toBe(true);
-  expect.soft(s.install, 'nothing is stored').toMatchObject({ stored: false, first: true, files: 0 });
-  expect.soft(s.silent, 'and the page knows why').toEqual(['exv2-store']);
-  expect.soft(await servedBuild(page), 'no build is noted as being on this device').toEqual({ active: null, next: null });
-  await until(page, () => !!globalThis.__exv2.update);
+  expect.soft(waited >= 5900 && waited < 20000, `after four seconds for the store and two more for a second look (${waited} ms)`).toBe(true);
+  expect.soft(s.renewed, 'the store was deleted and made anew').toEqual(['exv2-store']);
+  expect.soft(s.install, 'and this is the first install it would have been').toMatchObject({ first: true, files: allFiles(A) });
+  expect.soft(s.install.stored).toBeUndefined();
+  await settled(page);
+  expect.soft(await storeOf(page), 'the build is noted').toMatchObject({ active: A.release.id });
   expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
 
-  // Once the store answers, the next visit is an ordinary first install.
-  await board.lift('exv2-store');
-  await until(page, () => globalThis.__exv2.silent.length === 0);
-  await page.reload();
+  await board.hold();
+  await server.ctl('/__dead?on=1');
+  await page.goto(server.v2);
   await started(page);
-  await settled(page);
-  const again = await shellOf(page);
-  expect.soft(again.install, 'the next visit installs it').toMatchObject({ first: true });
-  expect.soft(again.install.stored, 'into the store').toBeUndefined();
-  expect.soft(await storeOf(page), 'and notes it').toMatchObject({ active: A.release.id });
+  expect.soft((await shellOf(page)).install, 'the next start is from the device').toBe(null);
+  expect.soft(await board.marks(), 'nothing of v2 has asked all caches at once').toEqual(['test-gone-exv2-store-0']);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-// The real thing. A page of the app is ended, as a phone does when it runs
-// short of memory, while it writes to the store without pause. Chromium then
-// leaves the store silent about once in four tries on a build machine; if it
-// has not after fifteen, the test says so and checks nothing.
-test('Chromium: a page ended while it writes can leave the store silent, and the app still starts', async ({ context, server, seen, browserName }) => {
-  test.skip(browserName !== 'chromium', 'only Chromium is known to do this');
-  const A = server.build('A', 1000);
+test('the note of the build is what stops answering: it is made anew, and the files on the device are used', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
   await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const board = await switchboard(context, server);
+  await board.hold();
+  const had = (await storeOf(page)).files;
+
+  await board.hush('exv2-meta');
+  await server.requests();
+  await page.goto(server.v2);
+  await started(page);
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the same build starts').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(s.renewed, 'the cache with the notes was deleted and made anew').toEqual(['exv2-meta']);
+  expect.soft(s.install, 'nothing had to be fetched for the store, and it is not taken for a first install').toMatchObject({ first: false, files: 0 });
+  expect.soft(fetched(await server.requests(), A), 'the app\'s own files came from the device').not.toEqual(expect.arrayContaining(['app/app.mjs']));
+  await settled(page);
+  const now = await storeOf(page);
+  expect.soft(now, 'the build is noted again').toMatchObject({ active: A.release.id, next: null });
+  expect.soft(now.files, 'and the store is as it was').toBe(had);
+  expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
+
+  await board.hold();
+  await server.ctl('/__dead?on=1');
+  await page.goto(server.v2);
+  await started(page);
+  expect.soft((await shellOf(page)).install, 'the next start is from the device').toBe(null);
+  expect.soft(await board.marks(), 'only the notes were deleted').toEqual(['test-gone-exv2-meta-0']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the copy of the WebAssembly files that Chrome keeps is what stops answering: the worker deletes it, and the files come from the store', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const board = await switchboard(context, server);
+  // Only Chrome is given this cache. Elsewhere one is made here, so that the worker asks it.
+  await board.tab.evaluate(async () => { window.code = await caches.open('exv2-code'); });
+  await board.hold();
+  await board.hush('exv2-code');
+
+  // No network: whatever starts, starts from the device.
+  await server.ctl('/__dead?on=1');
+  const before = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  const waited = Date.now() - before;
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the build starts from the store').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(waited >= 3900 && waited < 15000, `after four seconds of waiting for the copy (${waited} ms)`).toBe(true);
+  expect.soft(s.install, 'it is a start from the device like any other').toBe(null);
+  // The worker puts it right by itself, after the answer has gone out.
+  for (let i = 0; ; i++) {
+    const state = await board.worker();
+    if (state && state.renewed.some(r => r.cache === 'exv2-code')) { expect.soft(state.silent, 'and then finds no cache silent').toEqual([]); break; }
+    if (i > 100) throw new Error('the worker never deleted the silent cache');
+    await sleep(100);
+  }
+  expect.soft(await board.marks(), 'that cache was deleted, and nothing asked for it through caches.match').toEqual(['test-gone-exv2-code-0']);
+  // The page hears of it when the Diagnostics screen asks the worker.
+  await openPanel(page);
+  await until(page, () => globalThis.__exv2.renewed.length > 0);
+  expect.soft((await shellOf(page)).renewed, 'the page has it from the worker').toEqual(['exv2-code']);
+  expect.soft(await page.textContent('#renewedNote'), 'and the screen says what it means')
+    .toMatch(/\(exv2-code\), so v2 deleted it\. The copy that lets Chrome start faster comes back with the next build\. Your data was not in there\./);
+  await closePanel(page);
+
+  const again = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  expect.soft(Date.now() - again < 3500, 'the next start waits for nothing').toBe(true);
+  expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('a store that is only slow is not deleted', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const board = await switchboard(context, server);
+  await board.hold();
+  const had = (await storeOf(page)).files;
+
+  await board.hush('exv2-store');
+  const opening = page.goto(server.v2);
+  // The worker has given up on its first question. It asks once more, and that one is answered.
+  for (let i = 0; ; i++) {
+    const state = await board.worker();
+    if (state && state.silent.includes('exv2-store')) break;
+    if (i > 150) throw new Error('the worker never found the store silent');
+    await sleep(100);
+  }
+  await board.lift('exv2-store');
+  await opening;
+  await started(page);
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the build starts').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(s.renewed, 'nothing was deleted').toEqual([]);
+  expect.soft(s.silent, 'and the store counts as answering again').toEqual([]);
+  await settled(page);
+  expect.soft((await storeOf(page)).files, 'every file is still there').toBe(had);
+  expect.soft((await board.worker()).renewed, 'the worker deleted nothing either').toEqual([]);
+  expect.soft(await board.marks(), 'no cache was deleted, and nothing asked all caches at once').toEqual([]);
+  expect.soft((await shellOf(page)).errors, 'none of it is an error of the app').toEqual([]);
+
+  await server.ctl('/__dead?on=1');
+  await page.goto(server.v2);
+  await started(page);
+  expect.soft((await shellOf(page)).install, 'the next start is from the device').toBe(null);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('silent caches that are not v2\'s, the classic app\'s and another site\'s: v2 installs all the same and deletes neither', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
+  await server.serve(A);
+  const board = await switchboard(context, server);
+  const figure = Object.keys(A.release.figures.files)[0];
+  await board.another('exercises-v100', '/exercises/img/gen/' + figure);
+  await board.another('another-app');
+  await board.hush('exercises-v100');
+  await board.hush('another-app');
+
+  const before = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  expect.soft(Date.now() - before < 3500, 'the start waits for neither').toBe(true);
+  expect.soft((await shellOf(page)).install, 'and is a first install like any other').toMatchObject({ first: true, files: allFiles(A) });
+  // The pictures come after the start. The classic app's cache is asked for its copy of them, once, and not again.
+  await settled(page);
+  // A second look takes two seconds more, and after it a cache of v2 would be deleted.
+  await sleep(3000);
+  const s = await shellOf(page);
+  expect.soft(s.silent, 'the page knows that the classic app\'s cache does not answer').toEqual(['exercises-v100']);
+  expect.soft(s.renewed, 'and has deleted nothing').toEqual([]);
+  expect.soft(s.figuresStored.files, 'every picture was stored all the same').toBe(Object.keys(A.release.figures.files).length + Object.keys(A.release.thumbs.files).length);
+  expect.soft(s.errors, 'none of it is an error of the app').toEqual([]);
+  expect.soft(await board.marks(), 'both caches are as they were, and nothing asked all caches at once').toEqual(['test-silent-another-app', 'test-silent-exercises-v100']);
+  expect.soft(await board.has('exercises-v100') && await board.has('another-app'), 'and both are still there').toBe(true);
+  await openPanel(page);
+  const note = await page.textContent('#silentNote');
+  expect.soft(note, 'the Diagnostics screen names the cache and says what puts it right').toMatch(/\(exercises-v100\)\..*Closing the browser completely and opening it again puts this right\./);
+  expect.soft(note, 'and does not say that v2 runs from the network, because it does not').not.toMatch(/runs from the network/);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('another site has asked all caches at once while one was silent: v2 runs from the network and says what puts it right', async ({ context, page, server, seen, tmp }) => {
+  const A = server.build('A', 1000, { shell: hushedShell(tmp) });
+  await context.addInitScript(HUSH);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const board = await switchboard(context, server);
+  await board.hold();
+
+  // A silent cache by itself does not hold v2 up. The other site's question does.
+  await openPanel(page);
+  await until(page, () => /Files of v2\s*\d/.test(document.getElementById('panel').innerText));
+  await board.another('another-app');
+  await board.hush('another-app');
+  await board.askAll();
+  await until(board.tab, async () => (await globalThis.__hush.names()).includes('test-poison'));
+
+  // The page that is open knows nothing of it yet. "Remove v2" finds out: the
+  // browser still lists the caches, and does not answer the request to delete one.
+  await page.click('#removeV2');
+  await page.waitForSelector('#notRemoved');
+  expect.soft(await page.textContent('#notRemoved'), 'it says why it removed nothing')
+    .toMatch(/Nothing was removed\. The browser does not answer for what is kept at this address right now.*remove v2 then\./);
+  expect.soft(await leftAlone(page), 'and nothing of v2 is gone, half or whole').toEqual({ worker: true, settings: true, gone: false });
+  expect.soft((await board.marks()).filter(name => name.startsWith('test-gone-')), 'no cache was deleted').toEqual([]);
+  await closePanel(page);
+
+  await server.requests();
+  const before = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  const waited = Date.now() - before;
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the build on the server starts').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(waited >= 3900 && waited < 25000, `after waiting for the caches (${waited} ms)`).toBe(true);
+  expect.soft(s.stuck, 'the page knows that no cache of this address answers').toBe(true);
+  expect.soft(s.renewed, 'nothing could be deleted').toEqual([]);
+  expect.soft(s.install, 'and nothing was stored').toMatchObject({ stored: false, first: false, files: 0 });
+  expect.soft(fetched(await server.requests(), A), 'the app\'s files came over the network')
+    .toEqual(expect.arrayContaining(['app/app.mjs', 'app/label.mjs']));
+  await until(page, () => !!globalThis.__exv2.update);
+  const later = await shellOf(page);
+  expect.soft(later.update.result, 'the look for a newer build needs no store to say "none"').toBe('current');
+  expect.soft(later.errors, 'none of it is an error of the app').toEqual([]);
+
+  await openPanel(page);
+  await until(page, () => /does not answer for them/.test(document.getElementById('panel').textContent));
+  const text = await panelText(page);
+  expect.soft(text, 'the start is named for what it was').toMatch(/This launch\s+from the network: the store on this device does not answer/);
+  expect.soft(text, 'the files are not counted').toMatch(/Files of v2\s+the browser does not answer for them/);
+  expect.soft(await page.textContent('#silentNote'), 'and it says what to do')
+    .toMatch(/stopped answering for everything kept at this address\..*Until the browser has been closed completely and opened again, v2 runs from the network/s);
+  const report = await copiedReport(page);
+  expect.soft(report, 'the report says it').toMatchObject({ stuck: true, renewed: [] });
+  expect.soft(report.thisLaunch.kind, 'and the kind of start').toBe('from the network');
+  expect.soft(report.launches[report.launches.length - 1], 'the list of starts has it as one that is not a start from the device').toMatchObject({ kind: 'from the network', release: A.release.id });
+  expect.soft(report.gate.measured.silent, 'and it is kept for a report that is copied later').toMatchObject({ stuck: true });
+
+  // "Remove v2" still cannot take the files away. It says so at once, and removes nothing.
+  await page.click('#removeV2');
+  await page.waitForSelector('#notRemoved');
+  expect.soft(await leftAlone(page), '"Remove v2" removes nothing, half or whole').toEqual({ worker: true, settings: true, gone: false });
+  expect.soft((await board.marks()).filter(name => name.startsWith('test-gone-')), 'no cache was deleted').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— the real thing —————
+// A page of the app is ended, as a phone does when it runs short of memory,
+// while it writes to the store without pause. Chromium then leaves the store
+// silent about once in four tries on a build machine. Fifteen tries, and if
+// it has not by then, the test says so and checks nothing.
+async function reallySilent(context, server, A) {
   let page = await context.newPage();
   await page.goto(server.v2);
   await started(page);
@@ -287,9 +610,19 @@ test('Chromium: a page ended while it writes can leave the store silent, and the
   if (!silent) {
     test.info().annotations.push({ type: 'note', description: `Chromium did not leave the store silent in ${tries} tries, so nothing was checked.` });
     console.log(`Chromium did not leave the store silent in ${tries} tries.`);
-    return;
+    return null;
   }
   console.log(`Chromium left the store silent at try ${tries}.`);
+  return { page, probe, storeAnswers };
+}
+
+test('Chromium: a page ended while it writes can leave the store silent, and the app deletes it, fetches the files again and starts', async ({ context, server, seen, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium is known to do this');
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  const left = await reallySilent(context, server, A);
+  if (!left) return;
+  const { page, storeAnswers } = left;
 
   const before = Date.now();
   await page.goto(server.v2);
@@ -297,18 +630,58 @@ test('Chromium: a page ended while it writes can leave the store silent, and the
   const waited = Date.now() - before;
   const s = await shellOf(page);
   expect.soft(s.text, 'the app starts').toBe('stand-in A · release ' + A.release.id);
-  expect.soft(waited >= 3900 && waited < 15000, `after four seconds of waiting for the store (${waited} ms)`).toBe(true);
-  expect.soft(s.silent, 'and knows which cache is silent').toEqual(['exv2-store']);
+  expect.soft(waited >= 5900 && waited < 25000, `after four seconds for the store and two more for a second look (${waited} ms)`).toBe(true);
+  expect.soft(s.renewed, 'the store was deleted and made anew').toEqual(['exv2-store']);
+  expect.soft(s.silent, 'no cache is silent any more').toEqual([]);
+  expect.soft(s.stuck, 'nor the address as a whole').toBe(false);
+  expect.soft(s.install, 'and every file was put into the new store').toMatchObject({ first: false, files: allFiles(A) });
+  expect.soft(await storeAnswers(), 'the store answers another page again').toBe(true);
+  await settled(page);
+  expect.soft(await storeOf(page), 'the build is noted as before').toMatchObject({ active: A.release.id, next: null });
+  expect.soft((await shellOf(page)).errors, 'it is not an error of the app').toEqual([]);
+
+  // What was fetched is on the device: the next start needs no network.
+  await server.ctl('/__dead?on=1');
+  const again = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  const back = await shellOf(page);
+  expect.soft(Date.now() - again < 3500, 'the next start waits for nothing').toBe(true);
+  expect.soft(back.install, 'and comes from the device').toBe(null);
+  expect.soft(back.text).toBe('stand-in A · release ' + A.release.id);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('Chromium: one question to all caches while the store is silent, and no cache of the address answers any more', async ({ context, server, seen, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium is known to do this');
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  const left = await reallySilent(context, server, A);
+  if (!left) return;
+  const { page, probe } = left;
+
+  // Another site's worker, as most are written. v2 itself never asks this.
+  await probe.evaluate(() => { caches.match('/exercises/anything'); });
+  await sleep(300);
+
+  const before = Date.now();
+  await page.goto(server.v2);
+  await started(page);
+  const waited = Date.now() - before;
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the app starts all the same, from the network').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(waited >= 3900 && waited < 30000, `after waiting for the caches (${waited} ms)`).toBe(true);
+  expect.soft(s.stuck, 'the page knows that no cache of this address answers').toBe(true);
+  expect.soft(s.renewed, 'nothing could be deleted').toEqual([]);
+  expect.soft(s.install, 'and nothing was stored').toMatchObject({ stored: false, files: 0 });
   await until(page, () => !!globalThis.__exv2.update);
   expect.soft((await shellOf(page)).errors, 'it is not an error of the app').toEqual([]);
   await openPanel(page);
   await until(page, () => /does not answer for them/.test(document.getElementById('panel').textContent));
-  expect.soft(await panelText(page), 'the Diagnostics screen says so').toMatch(/This launch\s+from the network: the store on this device does not answer/);
-
-  // The one thing that would make it worse: asking the browser to delete that cache.
+  expect.soft(await page.textContent('#silentNote'), 'the Diagnostics screen says what puts it right')
+    .toMatch(/Until the browser has been closed completely and opened again/);
   await page.click('#removeV2');
   await page.waitForSelector('#notRemoved');
-  expect.soft(await probe.evaluate(() => Promise.race([caches.keys().then(names => names.includes('exv2-store')), new Promise(r => setTimeout(() => r('no answer'), 2000))])),
-    '"Remove v2" leaves it alone, and the other caches of this address still answer').toBe(true);
+  expect.soft(await leftAlone(page), '"Remove v2" removes nothing').toEqual({ worker: true, settings: true, gone: false });
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

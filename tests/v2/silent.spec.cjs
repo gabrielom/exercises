@@ -21,25 +21,30 @@ const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, fe
 // question to all caches at once. Asking to delete it is what a page must
 // never do, because in Chromium that holds up every cache of the address from
 // then on. Here the request is written down instead.
+// The switch is put on the prototype, where it stays. A function hung on the
+// "caches" object itself is gone in WebKit as soon as nothing else refers to
+// that object and memory is tidied.
 const HUSH = `(() => {
   if (!globalThis.caches) return;
-  const real = { open: caches.open.bind(caches), has: caches.has.bind(caches), match: caches.match.bind(caches),
-    delete: caches.delete.bind(caches), keys: caches.keys.bind(caches) };
-  const hushed = name => real.has("test-silent-" + name);
+  const all = CacheStorage.prototype;
+  const real = { open: all.open, has: all.has, match: all.match, delete: all.delete, keys: all.keys };
+  const hushed = name => real.has.call(caches, "test-silent-" + name);
   const answering = async name => { while (await hushed(name)) await new Promise(r => setTimeout(r, 50)); };
-  caches.open = async name => new Proxy(await real.open(name), {
-    get(cache, key) {
-      const value = cache[key];
-      return typeof value !== "function" ? value : async (...args) => { await answering(name); return value.apply(cache, args); };
-    },
-  });
-  caches.match = async (request, options = {}) => {
-    for (const name of options.cacheName ? [options.cacheName] : await real.keys()) await answering(name);
-    return real.match(request, options);
+  all.open = async function (name) {
+    return new Proxy(await real.open.call(this, name), {
+      get(cache, key) {
+        const value = cache[key];
+        return typeof value !== "function" ? value : async (...args) => { await answering(name); return value.apply(cache, args); };
+      },
+    });
   };
-  caches.delete = async name => {
+  all.match = async function (request, options = {}) {
+    for (const name of options.cacheName ? [options.cacheName] : await real.keys.call(this)) await answering(name);
+    return real.match.call(this, request, options);
+  };
+  all.delete = async function (name) {
     if (await hushed(name)) { globalThis.__askedToDelete = (globalThis.__askedToDelete || []).concat(name); return new Promise(() => {}); }
-    return real.delete(name);
+    return real.delete.call(this, name);
   };
 })();
 `;

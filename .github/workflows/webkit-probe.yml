@@ -17,6 +17,11 @@
 # tests use for it did not hold in WebKit in the second round), and a server
 # that is behind the device (it failed two times in five there, for a fault
 # that was the start page's own).
+#
+# Fourth round: the shell now deletes a cache that stays silent and fills it
+# again, and the tests for that are rewritten. None of them has run in WebKit
+# yet: the nine that switch a cache off by hand, and the two that see that
+# asking for a cache does not make one.
 
 name: webkit probe (temporary)
 
@@ -36,7 +41,7 @@ jobs:
   new-tests:
     name: The new tests, 20 times each
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
 
@@ -53,7 +58,9 @@ jobs:
           DEBUG: pw:browser
         run: |
           status=0
-          npx playwright test --project webkit --repeat-each 20 -g "a store that stops answering|a newer build on the server while the store is silent|a first visit to a device whose store|a server that is behind the device" > probe.log 2>&1 || status=$?
+          # The file of the silent cache, whose two tests of Chromium's own fault are skipped here.
+          npx playwright test --project webkit --repeat-each 20 silent > probe.log 2>&1 || status=$?
+          npx playwright test --project webkit --repeat-each 20 -g "is not made anew|no cache is made for one" install >> probe.log 2>&1 || status=$?
           # What Playwright says about starting and stopping a browser is the same every time.
           grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
           echo "The test runner ended with $status."

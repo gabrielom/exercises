@@ -14,9 +14,9 @@ installed app, and a switch leads from one to the other.
 
 | | Milestone | State | Notes |
 | --- | --- | --- | --- |
-| M0 | Spike and measurements | Built and measured in Chromium. Waiting for the reports from the iPhone, the iPad and the Mac. | [M0.md](M0.md) |
+| M0 | Spike and measurements | Built and measured in Chromium. The iPad's report is in. Waiting for the reports from the iPhone and the Mac. | [M0.md](M0.md) |
 | M1 | Core port | Done. It agrees with the classic app's own code on 10,042 generated cases and on the real backup file. | [M1.md](M1.md) |
-| M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. Waiting for the gate on the iPhone, the iPad and the Mac. | [M2.md](M2.md) |
+| M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. The gate has begun: on the iPad two checks pass, three are not finished, none fails. Waiting for the iPhone and the Mac. | [M2.md](M2.md) |
 | M3 | Grid and player | Not started | |
 | M4 | Routine | Not started | |
 | M5 | History, settings, sync | Not started | |

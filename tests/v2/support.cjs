@@ -67,11 +67,13 @@ function withPicture(build, name, bytes) {
 // A release of the stand-in, as the build script makes it today.
 //   logic: true   with the logic-only module, taken from the committed v2/
 //   shell: dir    another copy of shell/
-function assemble(tmp, label, seq, { logic = false, shell = '' } = {}) {
-  const out = path.join(tmp, ['v2', label, seq, logic ? 'logic' : '', shell ? sha256(shell).slice(0, 6) : ''].filter(Boolean).join('-'));
+//   app: fn       another app in the stand-in's place: a function that makes its folder
+//                 from (tmp, label), with an app.mjs in it. Its name tells the builds apart.
+function assemble(tmp, label, seq, { logic = false, shell = '', app = null } = {}) {
+  const out = path.join(tmp, ['v2', app ? app.name : '', label, seq, logic ? 'logic' : '', shell ? sha256(shell).slice(0, 6) : ''].filter(Boolean).join('-'));
   if (!fs.existsSync(out)) {
     execFileSync(process.execPath, [path.join(REPO, 'tools', 'assemble-v2.mjs'), '--standin', '--quick',
-      '--app', standin(tmp, label), ...(logic ? ['--prebuilt', 'v2'] : ['--logic', 'none']), ...(shell ? ['--shell', shell] : []),
+      '--app', (app || standin)(tmp, label), ...(logic ? ['--prebuilt', 'v2'] : ['--logic', 'none']), ...(shell ? ['--shell', shell] : []),
       '--out', out, '--seq', String(seq), '--version', '2.0.0-test' + label], { stdio: 'pipe' });
   }
   return { dir: out, label, release: JSON.parse(fs.readFileSync(path.join(out, 'release.json'), 'utf8')) };

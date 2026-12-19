@@ -151,7 +151,7 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
-Twelve more, learned in milestone 3:
+Thirteen more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -167,6 +167,12 @@ Twelve more, learned in milestone 3:
 - Nothing in `platform/` throws at the core but `StorageException`. A device
   without sound, vibration or a wake lock keeps silent, and what the browser
   refused is there to be asked for (`refusal()`, `state()`, the counts).
+- The app talks to the shell through `Shell` in `platform/` and through
+  nothing else, and that is tested against the shell itself: the probe is
+  assembled as the app of a real release (`probeApp` in
+  `tests/v2/platform.spec.cjs`) and runs under `shell/boot.js`. A change to
+  what the shell puts on the page for the app (`__exv2` in `shell/boot.js`) is
+  a change to `Shell` in the same pull request.
 - Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
   The sound and the vibration in it are the page's. The say over the screen
   staying on is the engine's own, because the routine keeps running while the

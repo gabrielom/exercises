@@ -21,7 +21,11 @@
 # Fourth round: the shell now deletes a cache that stays silent and fills it
 # again, and the tests for that are rewritten. None of them has run in WebKit
 # yet: the nine that switch a cache off by hand, and the two that see that
-# asking for a cache does not make one.
+# asking for a cache does not make one. They passed 220 times out of 220.
+#
+# Fifth round: the store and the note of the build are now deleted only when
+# the server has just answered. Four tests are new for that and others have
+# changed, so the same two sets run once more.
 
 name: webkit probe (temporary)
 

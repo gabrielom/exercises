@@ -1,0 +1,73 @@
+# TEMPORARY. Not for main: this file is taken out again before pull request 3
+# is marked ready.
+#
+# Two tests of the shell failed once in WebKit on GitHub's machine and passed
+# when the same job was run again. This runs those two many times there, and
+# the whole WebKit suite a few times, with the browser's own messages in the
+# log, so that the cause can be read instead of guessed. It needs no Kotlin
+# build: the tests of the shell run a stand-in app, and take the logic-only
+# module from the v2/ that is committed.
+
+name: webkit probe (temporary)
+
+on:
+  push:
+    branches: ['claude/**']
+    paths: ['.github/workflows/webkit-probe.yml']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  two-tests:
+    name: The two tests, 30 times each
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the test runner and WebKit
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit > install.log 2>&1 || { cat install.log; exit 1; }
+          tail -n 2 install.log
+
+      - name: Run them
+        working-directory: tests
+        env:
+          DEBUG: pw:browser
+        run: |
+          status=0
+          npx playwright test --project webkit --repeat-each 30 -g "what one visit measured|a store that has lost its page" > probe.log 2>&1 || status=$?
+          # What Playwright says about starting and stopping a browser is the same every time.
+          grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
+          echo "The test runner ended with $status."
+
+  whole-suite:
+    name: The WebKit suite, 5 times
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install the test runner and WebKit
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit > install.log 2>&1 || { cat install.log; exit 1; }
+          tail -n 2 install.log
+
+      - name: Run it
+        working-directory: tests
+        env:
+          DEBUG: pw:browser
+        run: |
+          status=0
+          npx playwright test --project webkit --repeat-each 5 > probe.log 2>&1 || status=$?
+          grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
+          echo "The test runner ended with $status."

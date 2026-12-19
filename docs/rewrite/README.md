@@ -14,10 +14,10 @@ installed app, and a switch leads from one to the other.
 
 | | Milestone | State | Notes |
 | --- | --- | --- | --- |
-| M0 | Spike and measurements | Built and measured in Chromium. Waiting for the reports from the iPhone, the iPad and the Mac. | [M0.md](M0.md) |
+| M0 | Spike and measurements | Built and measured in Chromium. The iPad's report is in. The reports from the iPhone and the Mac app are still to come. | [M0.md](M0.md) |
 | M1 | Core port | Done. It agrees with the classic app's own code on 10,042 generated cases and on the real backup file. | [M1.md](M1.md) |
-| M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. Waiting for the gate on the iPhone, the iPad and the Mac. | [M2.md](M2.md) |
-| M3 | Grid and player | Not started | |
+| M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. The gate: on the iPad two checks pass and none fails, and the owner left two out of the round and settled its question on 19 December 2026: the screens stay Compose. The reports from the iPhone and the Mac app are still to come. | [M2.md](M2.md) |
+| M3 | Grid and player | Started with the two parts that the screens stand on: the browser's side of the core's ports (`platform/`), tested in Chromium, and the rules of the Exercises screen in the core, which agree with the classic app on 1,000 generated cases. The screens are next, in Compose. | [M3.md](M3.md) |
 | M4 | Routine | Not started | |
 | M5 | History, settings, sync | Not started | |
 | M6 | Cutover | Not started | |
@@ -34,7 +34,7 @@ time, as they come up.
 
 | | Decision | Answer | When |
 | --- | --- | --- | --- |
-| 1 | What draws the screen | Option C: Compose screens inside a hand-written HTML shell. One interface on iPhone, iPad, Android phones and tablets, Mac, Windows and Linux. The gate after M2 can still reverse it. | 17 Dec 2026 |
+| 1 | What draws the screen | Option C: Compose screens inside a hand-written HTML shell. One interface on iPhone, iPad, Android phones and tablets, Mac, Windows and Linux. Confirmed at the gate: HTML screens were offered after the iPad's numbers, and the owner stayed with Compose ([M2.md](M2.md#what-the-gates-question-came-to)). | 17 Dec 2026, confirmed 19 Dec 2026 |
 | 2 | Where the preview lives | Inside the app: `v2/` of this repository and this site, with its own worker and its own key prefix. Not a second repository. | 17 Dec 2026 |
 | 3 | The test bench | Open. The Diagnostics report records each device and its system. | |
 | 4 | One set of screens for every platform | Yes | 17 Dec 2026 |
@@ -67,8 +67,9 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player. No Compose and no browser. |
-| `spike/` | Milestone 0's Kotlin modules. `app/` and `platform/` replace them from M2 on. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises screen shows and does. No Compose and no browser. |
+| `platform/` | The browser's side of the core's ports: storage, the clock, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
+| `spike/` | Milestone 0's Kotlin modules, with the small app the gate is measured with. `app/` replaces them in M3. |
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |
 | `tools/budget.mjs` | Holds a build to the roadmap's size budget. |
 | `tools/thumbnails.mjs`, `img/thumb/` | The small copy of each figure that the grid shows, and what makes it. |

@@ -3,6 +3,7 @@ package exercises.core
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeDevice
 import exercises.core.fakes.MemoryStorage
+import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
 import exercises.core.json.Json
 import exercises.core.json.JsonArray
@@ -129,6 +130,49 @@ class SpeedTest {
             "speed on $sets sets (${logText.length / 1000} kB of log): first read ${ms(firstRead)} ms, read again ${ms(readAgain)} ms, " +
                 "first change after a read ${ms(firstChange)} ms, log 3 sets ${ms(logged)} ms, today's sets of one exercise ${ms(todayFor)} ms, " +
                 "delete them and put them back ${ms(deleted)} ms, sync with nothing new ${ms(synced)} ms, export ${ms(export)} ms",
+        )
+    }
+
+    /**
+     * The Exercises screen on the same log: every tile of the grid, made from
+     * one look at the log. The classic app makes its tiles as HTML and reads
+     * the log once for each of them (tools/diff-speed.mjs, the last two
+     * numbers). What a browser adds to put either on the screen is in neither.
+     */
+    @Test fun howLongTheGridTakesOnALargeLog() {
+        val storage = MemoryStorage()
+        val clock = FakeClock(start + sets * apart + 60_000, offsetMinutes = -180)
+        val device = FakeDevice("Mac")
+        storage.map["exercises.log"] = Json.stringify(JsonArray(List(sets) { entry(it) }))
+        storage.map["exercises.v"] = "1"
+
+        fun gridOn(store: Store, screens: Screens): Grid {
+            val fx = RecordingEffects()
+            val rules = Rules(store, fx)
+            return Grid(screens, store, rules, PlayerEngine(store, rules, clock, fx.effects))
+        }
+        fun tiles(grid: Grid): Int = grid.cells().count { it is Tile }
+
+        // The first drawing after a start: nothing of the log has been read yet.
+        var all = 0
+        val first = measure(ready = { gridOn(Store(storage, clock, device).also { it.init() }, Screens()) }) { all = tiles(it) }
+        assertEquals(Catalog.exercises.size, all)
+
+        val screens = Screens()
+        val grid = gridOn(Store(storage, clock, device).also { it.init() }, screens)
+        val again = measure { all = tiles(grid) }
+        assertTrue(grid.cells().any { it is Tile && it.logged }, "no tile is ticked: the log has nothing of today")
+
+        // One sub-group of Gym, as after a tap on its chip.
+        screens.chooseCategory("gym")
+        screens.chooseGroup(Catalog.gymGroups.keys.first())
+        var few = 0
+        val group = measure { few = tiles(grid) }
+        assertTrue(few in 1 until all, "a sub-group shows $few tiles of $all")
+
+        println(
+            "speed of the grid on $sets sets: all $all tiles at the first drawing after a start ${ms(first)} ms, " +
+                "at every drawing after it ${ms(again)} ms, the $few tiles of one sub-group ${ms(group)} ms",
         )
     }
 }

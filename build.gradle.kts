@@ -15,3 +15,18 @@ if (providers.gradleProperty("exercises.withoutCompose").isPresent) {
         }
     }
 }
+
+// The Kotlin plugin's optimise step also copies the JavaScript that belongs
+// to a WebAssembly file, the bodies of the js() functions among it, and yet
+// counts the .wasm file as its only input. A change to nothing but the body
+// of a js() function leaves the .wasm file as it was: in a folder that had
+// been built before, the step was skipped and the distribution kept the old
+// JavaScript. Counting the files beside the .wasm file ends that. (A build on
+// GitHub starts from an empty folder and was never affected.)
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.targets.wasm.binaryen.BinaryenExec>().configureEach {
+        inputs.files(provider { inputFiles.files.map { it.parentFile }.toSet() })
+            .withPropertyName("filesBesideTheWasmFile")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+    }
+}

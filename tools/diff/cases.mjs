@@ -16,13 +16,27 @@
 //   B  starts from a backup file made here, by the classic app's own export
 //      of generated data: imports it, exports it again and goes on like S or A.
 //   E  the same from a real backup file, given with --export.
+//   G  the Exercises screen: the whole app as in A, and mostly taps on the
+//      two filter bars, on tiles and their ticks, scrolling, the theme
+//      button, values stored for a tile that only an edited backup file
+//      could hold, and looks at everything the grid shows.
+//   H  the same from a real backup file, given with --export.
+//
+// Every step of a whole-app case also says where the app stands afterwards:
+// the player, the routine, and the screens (which tab, which category and
+// sub-group, how far the page is scrolled and what is remembered of both).
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
 // a log that is not a list, an entry that is not an object, an entry whose
 // time is not a number, an exercise id that is the name of something every
 // JavaScript object has, a routine position that is not a whole number, and
-// a saved rest on the last slot of a série.
+// a saved rest on the last slot of a série. For the Exercises screen
+// (docs/rewrite/M3.md): settings that are not an object, a theme that is the
+// name of something every JavaScript object has, a scroll in the 140 ms
+// after the classic app has put a view back where it was, and a tap on a
+// chip or a tile while the grid stands under another tab, where only a
+// step that calls the app's functions directly can have put it.
 
 import { rng } from './rng.mjs';
 import { click } from './classic.mjs';
@@ -364,13 +378,16 @@ function remoteText(r, env, stored) {
 // ————— one case being recorded —————
 
 class Recording {
-  constructor(classic, r, env, id, { app, verbose, exact = false }) {
+  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false }) {
     this.classic = classic;
     this.r = r;
     this.env = env;
     this.app = app;
     this.verbose = verbose;
     this.exact = exact;      // time passes only where a step says so
+    // A page scrolls to whole pixels only. A phone's does not, and the cases do not either, but the
+    // desktop browser that the cases are checked in does (tests/classic-harness.test.cjs).
+    this.wholePixels = wholePixels;
     this.initial = initialState(r, env);
     this.w = new classic.World({
       storage: this.initial, now: env.now, zone: env.zone, random: () => r.float(),
@@ -453,6 +470,7 @@ class Recording {
     if (this.app) {
       x.ps = this.playerSummary();
       x.rs = this.routineSummary();
+      x.gs = this.screenSummary();
     }
     this.ops.push(x);
     return { ret, err, index: this.ops.length - 1 };
@@ -506,7 +524,9 @@ class Recording {
     const html = String(this.playerEl().innerHTML);
     const finished = html.includes('p-done-screen');
     const done = finished ? html.match(/(\d+)\/\d+ exercises logged today/)[1] : '';
-    const timer = p.timer ? `${String(p.timer.remaining)}:${p.timer.running ? 1 : 0}` : '';
+    // A timer is started with what is stored for the exercise, as it is stored, and the classic app only
+    // ever counts with it: what is written here is the number it stands for.
+    const timer = p.timer ? `${String(Number(p.timer.remaining))}:${p.timer.running ? 1 : 0}` : '';
     return [p.idx, String(p.reps), p.editing ? 1 : 0, finished ? `fin${done}` : '', timer].join('|');
   }
 
@@ -521,6 +541,29 @@ class Recording {
       return [p || null, done || null, Number(done ? s.slots.length : p ? p.i : 0)];
     });
     return `${live}|${this.text(JSON.stringify(rows))}`;
+  }
+
+  /**
+   * Where the app is: the tab, the category and sub-group, how far the page
+   * is scrolled, every view that is remembered somewhere other than its top,
+   * and every category that is remembered on one of its sub-groups.
+   */
+  screenSummary() {
+    const i = this.inside;
+    const inOrder = o => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    const scrolled = inOrder(i.scrollMem).filter(([, y]) => y).map(([view, y]) => `${view}=${y}`).join(',');
+    const groups = inOrder(i.groupMem).filter(([, group]) => group !== 'all').map(([cat, group]) => `${cat}=${group}`).join(',');
+    return `${i.state.tab}|${i.state.cat}|${i.state.group}|${this.w.scrollY}|${this.text(scrolled)}|${groups}`;
+  }
+
+  /** The grid is on the screen: the Exercises tab is chosen and the classic app has drawn it. */
+  gridShowing() {
+    return this.inside.state.tab === 'exercises' && this.gridOnPage();
+  }
+
+  /** The grid is on the page, under whichever tab. */
+  gridOnPage() {
+    return /class="grid"/.test(String(this.viewEl().innerHTML));
   }
 }
 
@@ -847,15 +890,18 @@ async function appCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
-async function appSteps(rec, r, env, steps) {
+// With `grid`, the visit is mostly about the Exercises screen. Without it, no step here touches that screen's
+// filters, and what is drawn from the random numbers is what it was before the screen had cases of its own.
+async function appSteps(rec, r, env, steps, grid = false) {
   // What this visit is mostly about.
-  const bent = r.weighted([[4, 'player'], [4, 'routine'], [2, 'mixed']]);
+  const bent = grid ? 'grid' : r.weighted([[4, 'player'], [4, 'routine'], [2, 'mixed']]);
   for (let n = 0; n < steps && !rec.cut; n++) {
     const playerOpen = rec.inside.player.open;
     const live = !!rec.routine.st;
     const roll = r.float();
 
-    if (roll < 0.03) {
+    // A page that is opened again has forgotten its filters, so the cases of the Exercises screen do that less often.
+    if (roll < (grid ? 0.012 : 0.03)) {
       // The page goes away and comes back: a reload, or the app reopened.
       if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
       if (r.chance(0.3)) {
@@ -865,14 +911,25 @@ async function appSteps(rec, r, env, steps) {
       await rec.load();
       continue;
     }
+    // The cases of the Exercises screen do not stay in the player or in a série for long: they end it and go on with the grid.
+    if (grid && playerOpen && r.chance(0.3)) { await press(rec, { act: 'close' }); continue; }
+    if (grid && live && !playerOpen && r.chance(0.3)) {
+      await rec.step({ op: 'r', act: 'exit' }, () => { rec.f.routine.exports.routineControl('exit'); });
+      continue;
+    }
     if (playerOpen && roll < (live ? 0.6 : 0.9)) { await playerStep(rec, r, env); continue; }
     if (live && roll < 0.9) { await routineStep(rec, r, env); continue; }
 
-    const next = r.weighted([
+    const next = r.weighted(grid ? [
+      [36, 'grid'], [2, 'open'], [1, 'quick'], [1, 'rules'], [1.5, 'setWeight'], [1, 'setTime'],
+      [0.7, 'routine'], [1.5, 'tab'], [1.5, 'del'], [1.5, 'undo'], [1.5, 'time'], [3, 'data'],
+    ] : [
       [bent === 'routine' ? 1 : 6, 'open'], [bent === 'routine' ? 1 : 4, 'quick'], [2, 'rules'], [1.5, 'setWeight'], [1, 'setTime'],
       [bent === 'player' ? 1 : 7, 'routine'], [1.5, 'tab'], [2, 'del'], [1.5, 'undo'], [2, 'time'], [3, 'data'],
     ]);
-    if (next === 'open') {
+    if (next === 'grid') {
+      await gridStep(rec, r, env);
+    } else if (next === 'open') {
       const length = r.weighted([[3, 1], [5, r.between(2, 4)], [2, r.between(5, 12)]]);
       const ids = r.chance(0.5) ? r.shuffle(env.favorites).slice(0, Math.min(length, 6)) : Array.from({ length }, () => r.pick(env.ids));
       const idx = r.chance(0.7) ? 0 : r.int(ids.length);
@@ -901,6 +958,11 @@ async function appSteps(rec, r, env, steps) {
     } else if (next === 'tab') {
       if (rec.tabsShowing()) await tab(rec, r.pick(['exercises', 'routine', 'history']));
     } else if (next === 'del') {
+      // In the app a delete is a swipe on the History screen. The cases of the Exercises screen go there for it.
+      if (grid && rec.inside.state.tab !== 'history') {
+        if (!rec.tabsShowing()) continue;
+        await tab(rec, 'history');
+      }
       const kind = r.pick(['day', 'ex', 'ex', 'wc']);
       const from = kind === 'wc' ? existing(rec, 'wlog') : existing(rec, 'log');
       const e = from.length && r.chance(0.9) ? r.pick(from) : { d: dayOf(env, rec.w.now), ex: r.pick(env.favorites) };
@@ -936,6 +998,219 @@ async function look(rec, env, ex) {
 async function tab(rec, name) {
   const bar = rec.w.page.tabBar;
   await rec.step({ op: 'tab', name }, () => { rec.w.page.fire(bar, 'click', click(bar, { 'button[data-tab]': { dataset: { tab: name } } })); });
+}
+
+// ————— family G: the Exercises screen —————
+
+// Settings as only a backup file or another build could have left them. The theme button has to cope with each.
+const ODD_SETTINGS = [
+  { theme: 'weird' }, { theme: '' }, { theme: 0 }, { theme: null }, { theme: 5 }, { theme: true }, { theme: ['dark'] },
+  { theme: ['light', 'dark'] }, { theme: { a: 1 } }, {}, { other: 1 }, { other: { x: [1] }, theme: 'dark', z: 'last' },
+  { 2: 'two', theme: 'light', 1: 'one' },
+];
+
+// What an exercise can have stored that the classic app itself never writes: text in place of a
+// number, written another way than the number writes itself ("3.0", "07.5"), and values that are
+// neither. A tile that writes "what is stored" is told apart by these from one that writes "the
+// number that is stored". The counts stay small: the classic app logs as many sets as it is told.
+const ODD_TILE_PREFS = {
+  sets: ['3.0', ' 2', '1e1', '02', 'two', '', true, [3], 2.5, 0, 1],
+  weight: ['07.5', '0', '0.0', ' ', 'heavy', '', true, false, [40], 0, 62.25],
+  reps: ['012', '0', ' ', 'many', '', true, [8], 0, 7.5],
+  time: ['090', '1e2', ' 45', 'long', '', true, [45], 0, -5, 59.5, 3599.5, 3600],
+  mode: ['time', 'reps', 'weird', '', 'Time', ['time'], true, 1],
+};
+
+const CHIP = /<button class="chip (on)?" data-(cat|group)="([^"]*)">([^<]*)<\/button>/g;
+const CELL = new RegExp(
+  '<div class="group-head">([^<]*)</div>' +
+  '|<div class="gcard" data-ex="([^"]*)"[^>]*>\\s*<div class="g-img">\\s*<img [^>]*>\\s*' +
+  '<button class="qlog (logged)?" data-q="([^"]*)" aria-label="([^"]*)">[\\s\\S]*?</button>\\s*</div>\\s*' +
+  '<span class="g-name">([^<]*)</span>\\s*<span class="g-meta">(?:<span class="kg">([^<]*)</span>)?\\s*<span>([^<]*)</span></span>\\s*</div>',
+  'g');
+
+/** The chips of one filter bar as the classic app's HTML has them: [id, label, 1 if it is the chosen one]. */
+export function readChips(html, kind) {
+  const chips = [];
+  const rest = html.replace(CHIP, (all, on, k, id, label) => {
+    if (k !== kind) throw new Error(`a chip of the wrong bar: ${all}`);
+    chips.push([id, label, on ? 1 : 0]);
+    return '';
+  });
+  if (rest.trim()) throw new Error(`a filter bar holds something this does not read: ${rest.slice(0, 200)}`);
+  return chips;
+}
+
+/**
+ * The grid as the classic app's HTML has it, cell by cell: the name of a
+ * sub-group, or a tile as [id, 1 if ticked, its weight or null, the rest of
+ * its line, its name].
+ */
+export function readCells(html) {
+  const cells = [];
+  const rest = html.replace(CELL, (all, head, ex, logged, q, label, name, kg, line) => {
+    if (head !== undefined) {
+      cells.push(head);
+    } else {
+      // The tick carries the same exercise as its tile, and says what a tap on it will do.
+      if (q !== ex || (label === 'Undo today’s set') !== !!logged) throw new Error(`a tile that does not hang together: ${all}`);
+      cells.push([ex, logged ? 1 : 0, kg ?? null, line, name]);
+    }
+    return '';
+  });
+  if (rest.trim()) throw new Error(`the grid holds something this does not read: ${rest.slice(0, 200)}`);
+  return cells;
+}
+
+/** What the last toast said, after `run` has made the classic app say something. */
+function said(rec, run) {
+  const toast = rec.w.page.document.getElementById('toast');
+  toast.textContent = '';
+  run();
+  return String(toast.textContent);
+}
+
+/** Everything the Exercises screen shows: its two bars and every cell of the grid, read from the HTML the classic app makes. */
+async function lookAtGrid(rec) {
+  await rec.step({ op: 'g', act: 'look' }, () => {
+    // The first bar is drawn when the screen is, and only its chosen chip changes after that.
+    const cats = [...String(rec.viewEl().innerHTML).matchAll(CHIP)].filter(m => m[2] === 'cat').map(m => [m[3], m[4]]);
+    if (!cats.length) throw new Error('the Exercises screen has no categories');
+    const i = rec.inside;
+    return rec.text(JSON.stringify({ cats, groups: readChips(i.subchipsInner(), 'group'), cells: readCells(i.gridCells()) }));
+  });
+}
+
+async function gridStep(rec, r, env) {
+  const i = rec.inside;
+  // The player covers the screen: nothing under it can be touched.
+  if (i.player.open) return passTime(rec, r);
+  const view = rec.viewEl();
+  const tap = hits => { rec.w.page.fire(view, 'click', click(view, hits)); };
+  const showing = rec.gridShowing();
+  const allGroups = [...Object.keys(env.data.GYM_GROUPS), ...Object.keys(env.data.STRETCH_GROUPS)];
+  const cats = ['all', ...Object.keys(env.data.CATS)];
+
+  if (!showing) {
+    if (i.state.tab === 'exercises') {
+      // The classic app has drawn another screen over this one without leaving the tab: its Undo
+      // does that when it is pressed after History was left (docs/rewrite/M3.md). Only a tab puts that right.
+      return rec.tabsShowing() ? tab(rec, 'exercises') : passTime(rec, r);
+    }
+    // The other two screens scroll as well, and each keeps a place of its own.
+    const roll = r.float();
+    if (roll < 0.3) return scrollStep(rec, r);
+    if (rec.tabsShowing() && roll < 0.45) return tab(rec, r.pick(['routine', 'history']));
+    if (rec.tabsShowing() && roll < 0.85) return tab(rec, 'exercises');
+    // The steps of the whole app call the quick log as a function, on any screen, and the classic app
+    // then draws the grid under the tab that is chosen. No tap can do that. The chips and tiles are on
+    // the page then, and what a tap on them does is not a question the app is ever asked.
+    if (rec.gridOnPage()) return passTime(rec, r);
+    // On another screen none of this one's chips and tiles are there. Nothing may happen.
+    const kind = r.pick(['cat', 'group', 'card', 'tick']);
+    if (kind === 'cat') return rec.step({ op: 'g', act: 'cat', id: r.pick(cats), absent: true }, () => {});
+    if (kind === 'group') return rec.step({ op: 'g', act: 'group', id: r.pick(['all', ...allGroups]), absent: true }, () => {});
+    return rec.step({ op: 'g', act: kind, ex: r.pick(env.ids), absent: true }, () => {});
+  }
+
+  const list = i.filteredList().map(e => e.id);
+  const groups = readChips(i.subchipsInner(), 'group').map(c => c[0]);
+  if (r.chance(0.05)) {
+    // A chip or a tile that this view does not have. Nothing may happen.
+    const hidden = env.ids.filter(id => !list.includes(id));
+    const kind = r.weighted([[3, 'cat'], [3, 'group'], [hidden.length ? 2 : 0, 'card'], [hidden.length ? 2 : 0, 'tick'], [1, 'tab']]);
+    if (kind === 'tab') return rec.step({ op: 'tab', name: r.pick(['settings', '', 'gear', 'Exercises']), absent: true }, () => {});
+    if (kind === 'cat') return rec.step({ op: 'g', act: 'cat', id: r.pick(['nope', '', 'a', 'exercises']), absent: true }, () => {});
+    if (kind === 'group') {
+      const others = ['nope', '', 'gym', ...allGroups].filter(g => !groups.includes(g));
+      return rec.step({ op: 'g', act: 'group', id: r.pick(others), absent: true }, () => {});
+    }
+    return rec.step({ op: 'g', act: kind, ex: r.pick(hidden), absent: true }, () => {});
+  }
+
+  const kind = r.weighted([[5, 'cat'], [groups.length ? 9 : 0, 'group'], [3, 'card'], [4, 'tick'], [6, 'scroll'], [4, 'look'], [1.5, 'theme'], [1.2, 'pref']]);
+  if (kind === 'pref') {
+    // Another device's choice for a tile that shows arrives by sync, and now and then it is one that
+    // only an edited backup file could hold. The classic app's tile writes what is stored, as it is stored.
+    const ex = r.pick(list);
+    const patch = {};
+    for (const k of r.shuffle(Object.keys(ODD_TILE_PREFS)).slice(0, r.between(1, 3))) patch[k] = r.pick(ODD_TILE_PREFS[k]);
+    await rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+    return lookAtGrid(rec);
+  }
+  if (kind === 'cat') {
+    // Mostly another category than the one that shows, more often one that has sub-groups,
+    // and most often one that was left on a sub-group of its own.
+    const left = c => (i.groupMem[c] && i.groupMem[c] !== 'all' ? 3 : 1);
+    const id = r.weighted(cats.map(c => [(c === i.state.cat ? 0.5 : 2) * (c === 'gym' || c === 'stretch' ? 2 : 1) * left(c), c]));
+    return rec.step({ op: 'g', act: 'cat', id }, () => { tap({ '.chip': { dataset: { cat: id } } }); });
+  }
+  if (kind === 'group') {
+    const id = r.weighted(groups.map(g => [g === i.state.group ? 0.5 : g === 'all' ? 3 : 2, g]));
+    return rec.step({ op: 'g', act: 'group', id }, () => { tap({ '.chip': { dataset: { group: id } } }); });
+  }
+  if (kind === 'card') {
+    const ex = r.pick(list);
+    return rec.step({ op: 'g', act: 'card', ex }, () => {
+      tap({ '.gcard[data-ex]': { dataset: { ex } } });
+      // The list the player was given, and where in it the player stands.
+      return `${rec.text(JSON.stringify(i.player.list))}@${i.player.idx}`;
+    });
+  }
+  if (kind === 'tick') {
+    const favorites = env.favorites.filter(id => list.includes(id));
+    const ex = favorites.length && r.chance(0.7) ? r.pick(favorites) : r.pick(list);
+    return rec.step({ op: 'g', act: 'tick', ex }, () => {
+      const toast = said(rec, () => tap({ '.qlog[data-q]': { dataset: { q: ex } } }));
+      if (!/^(Logged|Removed) · /.test(toast)) throw new Error(`the tick said "${toast}"`);
+      return toast.startsWith('Logged') ? 'logged' : 'removed';
+    });
+  }
+  if (kind === 'scroll') return scrollStep(rec, r);
+  if (kind === 'look') return lookAtGrid(rec);
+  if (r.chance(0.75)) return themeButton(rec);
+  // The same choice as Settings offers it, by the function its three buttons call.
+  const to = r.pick(['auto', 'light', 'dark']);
+  return rec.step({ op: 'theme', to }, () => { i.setTheme(to); });
+}
+
+/** A finger moves the page, on whichever screen is showing. */
+async function scrollStep(rec, r) {
+  const y = r.weighted([[2, 0], [10, r.between(1, 9000)], [1, r.between(1, 9000) + (rec.wholePixels ? 0 : 0.5)]]);
+  await rec.step({ op: 'scroll', y }, async () => {
+    // For 140 ms after it has put a view back where it was, the classic app takes no note of a scroll:
+    // a guard for a page that is still being laid out. The cases wait that out.
+    if (rec.inside.restoringScroll) await rec.w.advance(141);
+    rec.w.scroll(y);
+  });
+}
+
+/** The button in the first bar. What the toast says is what the theme is now. */
+async function themeButton(rec) {
+  await rec.step({ op: 'theme' }, () => {
+    const doc = rec.w.page.document;
+    const toast = said(rec, () => rec.w.page.fire(doc, 'click', click(doc, { '[data-act="theme"]': {} }), ['app']));
+    if (!toast.startsWith('Theme: ')) throw new Error(`the theme button said "${toast}"`);
+    return toast.slice('Theme: '.length);
+  });
+}
+
+async function gridCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  const odd = r.chance(0.15);
+  if (odd) {
+    const text = JSON.stringify(r.pick(ODD_SETTINGS));
+    rec.initial['exercises.settings'] = text;
+    rec.w.storage.map.set('exercises.settings', text);
+  }
+  await rec.load();
+  // A page that has just started shows this screen. If the stand-in page says otherwise it is the
+  // stand-in that is wrong, and every case would go on agreeing about less than it is for.
+  if (!rec.cut && !rec.gridShowing()) throw new Error(`${id}: the page has started and the stand-in shows no grid`);
+  // With settings like these the button is pressed at once, so that each of them meets it.
+  if (odd) await themeButton(rec);
+  await appSteps(rec, r, env, r.between(20, 70), true);
+  return rec.finish();
 }
 
 // ————— the whole Corpo routine —————
@@ -1003,7 +1278,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = env.index % 2 === 1;
+  const app = !!options.grid || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -1020,7 +1295,7 @@ async function backupCase(classic, r, env, id, options) {
   if (app) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
-    await appSteps(rec, r, env, r.between(20, 60));
+    await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
   } else {
     await storeSteps(rec, r, env, r.between(20, 60));
   }
@@ -1044,7 +1319,7 @@ async function madeBackup(classic, r, env) {
 
 // ————— all of them —————
 
-const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9 };
+const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
 export async function makeCase(classic, seed, family, n, options = {}) {
@@ -1055,9 +1330,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'S') return storeCase(classic, r, env, id, options);
   if (family === 'A') return appCase(classic, r, env, id, options);
   if (family === 'C') return corpoCase(classic, r, env, id, { ...options, reloads: n % 2 === 1 });
-  if (family === 'E') {
-    if (!options.backup) throw new Error('a case of family E starts from a backup file: give --export <file>');
-    return backupCase(classic, r, env, id, options);
+  if (family === 'G') return gridCase(classic, r, env, id, options);
+  if (family === 'E' || family === 'H') {
+    if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

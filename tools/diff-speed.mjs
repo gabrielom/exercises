@@ -91,9 +91,33 @@ let exported = '';
 const exportMs = await measure(() => { exported = store.exportData(); });
 if (exported.length <= logText.length) throw new Error('the export is too short');
 
+// The Exercises screen on that log: every tile of the grid, as the classic app makes it for one
+// drawing. It makes HTML, and asks the log once for each tile whether a set of it was logged today.
+// The core makes the same tiles as values from one look at the log (Grid.cells). What a browser
+// adds to put either on the screen is in neither number.
+const page = new classic.World({
+  storage: { 'exercises.log': logText, 'exercises.v': '1' },
+  now: START + SETS * APART + 60000,
+  zone: 'Etc/GMT+3',
+  userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
+  maxTouchPoints: 0,
+});
+const app = (await page.load({ app: true })).app.inside;
+const tilesIn = html => (html.match(/class="gcard"/g) ?? []).length;
+let tiles = 0;
+const grid = await measure(() => { tiles = tilesIn(app.gridCells()); });
+if (tiles !== ids.length) throw new Error(`the grid has ${tiles} tiles`);
+// One sub-group of Gym, as after a tap on its chip.
+app.state.cat = 'gym';
+app.state.group = Object.keys(classic.data.GYM_GROUPS)[0];
+let few = 0;
+const group = await measure(() => { few = tilesIn(app.gridCells()); });
+if (!few || few >= tiles) throw new Error(`a sub-group has ${few} tiles`);
+
 const ms = n => (Math.round(n * 10) / 10).toString();
 console.log(
   `classic speed on ${SETS} sets (${Math.floor(logText.length / 1000)} kB of log), Node ${process.versions.node}: every read ${ms(readAgain)} ms, ` +
   `log 3 sets ${ms(logged)} ms, today's sets of one exercise ${ms(todayFor)} ms, delete them and put them back ${ms(deleted)} ms, ` +
-  `sync with nothing new ${ms(synced)} ms, export ${ms(exportMs)} ms`,
+  `sync with nothing new ${ms(synced)} ms, export ${ms(exportMs)} ms, ` +
+  `all ${tiles} tiles of the grid ${ms(grid)} ms, the ${few} tiles of one sub-group ${ms(group)} ms`,
 );

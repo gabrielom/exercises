@@ -115,8 +115,10 @@ const server = http.createServer((req, res) => {
     res.setHeader('etag', '"' + buf.length + '-' + fs.statSync(file).mtimeMs + (tamper ? '-t' : '') + '"');
     let body = buf;
     if (GZIP.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {
+      // Kept by what the file holds, not by how long it is: a file changed in place to the same
+      // length would otherwise go out as it was before, to every browser, for as long as this runs.
       let z = gz.get(file);
-      if (!z || z.len !== buf.length) { z = { len: buf.length, body: zlib.gzipSync(buf, { level: 6 }) }; gz.set(file, z); }
+      if (!z || !z.raw.equals(buf)) { z = { raw: buf, body: zlib.gzipSync(buf, { level: 6 }) }; gz.set(file, z); }
       res.setHeader('content-encoding', 'gzip');
       res.setHeader('vary', 'Accept-Encoding');
       body = z.body;

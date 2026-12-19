@@ -14,12 +14,14 @@
 // here is checked in. It needs Node 20 or newer and nothing else.
 //
 // What it writes:
-//   <folder>/values.tsv        numbers as text, JSON, and JavaScript's own rules
+//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, and times as the classic app writes them
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
+//   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
+//   <folder>/export-grid.jsonl.gz  only with --export: the Exercises screen, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly)
@@ -66,8 +68,11 @@ const started = Date.now();
 
 mkdirSync(out, { recursive: true });
 
+// The classic app's own way of writing a time, from a page that is opened for nothing else.
+const { fmtTime } = (await new classic.World({ now: 0 }).load()).app.exports;
+
 // The low layer. Its size follows the number of cases, so a quick run stays quick.
-const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)));
+const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)), fmtTime);
 writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
 
 const summary = { seed, values: values.length, cut: 0 };
@@ -107,15 +112,18 @@ const keepSmall = (most, longest) => {
 };
 await family('S', dataCases, 'store.jsonl.gz', { keep: keepSmall(Math.min(150, Math.ceil(dataCases / 10)), 5000) });
 await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall(Math.min(100, Math.ceil(appCases / 10)), 7000) });
+const gridCases = Math.max(4, Math.round(cases / 10));
+await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall(Math.min(40, Math.ceil(gridCases / 10)), 9000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
   const backup = readFileSync(exportFile, 'utf8');
   await family('E', 40, 'export.jsonl.gz', { backup });
+  await family('H', 40, 'export-grid.jsonl.gz', { backup });
 }
 
 if (fixture) {
-  const small = valueVectors(rng(seed + 1), 10);
+  const small = valueVectors(rng(seed + 1), 10, fmtTime);
   mkdirSync(dirname(fixture), { recursive: true });
   writeFileSync(fixture, kotlinFixture({ values: small, cases: built.cases, corpo: built.corpo }));
   summary.fixture = { values: small.length, cases: built.cases.length, corpo: built.corpo.length };

@@ -10,7 +10,8 @@ name: v2 build
 #             holds the result to its size budget. Build tools and their
 #             plugins run here, where they can change nothing.
 #   browsers  runs the shell's tests in Chromium and WebKit (tests/v2/), with
-#             the app as this commit builds it. Read-only as well.
+#             the app as this commit builds it, and the platform module's
+#             tests with the probe as this commit builds it. Read-only as well.
 #   publish   commits the assembled folder to the branch that was pushed. It is
 #             the only job allowed to write, and it runs no build tool: it
 #             unpacks the folder and calls git.
@@ -24,6 +25,10 @@ on:
     paths:
       - 'shell/**'
       - 'spike/**'
+      # The browser's side of the core's ports, and the core that its tests
+      # run on top of it, are tried in both browsers here.
+      - 'platform/**'
+      - 'core/**'
       - 'img/gen/**'
       - 'img/thumb/**'
       - 'tests/**'
@@ -87,10 +92,15 @@ jobs:
       - name: Build both WebAssembly modules
         run: ./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution --stacktrace
 
+      # Not part of v2/: a page's worth of Kotlin through which the browser
+      # tests reach the platform module (tests/v2/platform.spec.cjs).
+      - name: Build the platform module's probe
+        run: ./gradlew :platform:probe:wasmJsBrowserDistribution --stacktrace
+
       - name: List what the build produced
         if: always()
         run: |
-          for d in spike/logic/build/dist/wasmJs/productionExecutable spike/compose/build/dist/wasmJs/productionExecutable; do
+          for d in spike/logic/build/dist/wasmJs/productionExecutable spike/compose/build/dist/wasmJs/productionExecutable platform/probe/build/dist/wasmJs/productionExecutable; do
             echo "== $d"
             if [ -d "$d" ]; then find "$d" -type f -printf '%10s  %P\n' | sort -k2; else echo "(missing)"; fi
           done
@@ -153,6 +163,14 @@ jobs:
             v2
             kotlin-js-store
 
+      - name: Keep the probe for the browser tests
+        uses: actions/upload-artifact@v7
+        with:
+          name: platform-probe
+          retention-days: 14
+          if-no-files-found: error
+          path: platform/probe/build/dist/wasmJs/productionExecutable
+
   browsers:
     name: The shell in Chromium and WebKit
     needs: build
@@ -173,6 +191,14 @@ jobs:
           test -f "$RUNNER_TEMP/site/v2/release.json" || { echo "::error::The build handed over no v2/release.json."; exit 1; }
           rm -rf v2
           cp -R "$RUNNER_TEMP/site/v2" v2
+
+      # Where the test page looks for it (tests/platform/start.mjs). Without
+      # it the platform module's tests fail here: they are skipped only on a
+      # machine of one's own.
+      - uses: actions/download-artifact@v8
+        with:
+          name: platform-probe
+          path: platform/probe/build/dist/wasmJs/productionExecutable
 
       - name: Install the test runner and its two browsers
         working-directory: tests

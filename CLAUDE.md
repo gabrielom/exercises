@@ -8,10 +8,12 @@ Two apps live here, served from one GitHub Pages site.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
   are `shell/` (hand-written HTML and JavaScript: the start page, its script,
   the worker, the copy of the stored data, Diagnostics), `core/` (the rules of
-  the app in pure Kotlin, milestone 1) and the Gradle modules under `spike/`
-  (the small app that the gate is measured with; `platform/` and `app/`
-  follow). It is served from `v2/`, which is generated and never edited by
-  hand.
+  the app in pure Kotlin, milestone 1, and from milestone 3 on what each
+  screen shows and does), `platform/` (the browser's side of
+  the core's ports and the one module that calls JavaScript, milestone 3) and
+  the Gradle modules under `spike/` (the small app that the gate is measured
+  with; `app/` follows). It is served from `v2/`, which is generated and never
+  edited by hand.
 
 The plan is the roadmap, "Exercises Rewrite Roadmap" (milestones M0 to M11).
 What each milestone found is in `docs/rewrite/`.
@@ -149,6 +151,57 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
+Twelve more, learned in milestone 3:
+
+- The body of a `js("…")` function is JavaScript that no compiler reads. Each
+  one in `platform/` is called by a test in a browser
+  (`tests/v2/platform.spec.cjs`, through the probe in `platform/probe`), and
+  where the classic app does the same thing, the test runs the classic app's
+  own code beside it.
+- A change to nothing but such a body leaves the `.wasm` file as it was. The
+  Kotlin plugin's optimise step counts that file as its only input, and kept
+  the old JavaScript in the distribution until the root `build.gradle.kts`
+  made it count the files beside it. Leave that block in until the plugin
+  does so by itself (`docs/rewrite/M3.md`, "A build that kept old
+  JavaScript").
+- Nothing in `platform/` throws at the core but `StorageException`. A device
+  without sound, vibration or a wake lock keeps silent, and what the browser
+  refused is there to be asked for (`refusal()`, `state()`, the counts).
+- Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
+  The sound and the vibration in it are the page's. The say over the screen
+  staying on is the engine's own, because the routine keeps running while the
+  player is opened and closed.
+- A chime marks a moment. What cannot sound within a second is taken back,
+  and nothing is ever left with the browser to be played when it wakes.
+- A browser's own word is not taken for the state of things where the thing
+  itself can be asked: sound that says "running" is asked whether its clock
+  moves, and a wake lock is asked whether it has been released.
+- A test waits for an outcome in the page and not for a time. Where something
+  has to happen within a time, the page's own timer does it in the same step
+  that starts the clock, so that a busy machine changes nothing.
+- What a screen shows and what a tap on it does is written in `core/`, as
+  values that a screen collects (`Screens`, `Grid`, `Theme`), and is held to
+  the classic app by cases that tap what the classic app draws and read what
+  it shows (families G and H in `tools/diff/cases.mjs`). A screen gets its
+  family of cases before it gets its Compose.
+- What is stored is written on a screen as it is stored. The classic app's
+  tile writes sets of `"3.0"` as "3.0 ×" and counts with them as JavaScript
+  does. Write a stored value with `Js.str` and compare it with the `Js`
+  helpers. Do not make a number of it first.
+- What is stored is text and is drawn as text. Nothing in v2 gives stored
+  text to `innerHTML`: the screens draw it, and `shell/diagnostics.js` passes
+  it through `esc`.
+- Cases that agree can agree about less than they are for. The test of a
+  family of screen cases says how many steps of each kind a case usually
+  holds (`assertTheScreenWasUsed`), and the generator refuses a case whose
+  page shows no screen after a start. Change those numbers together with the
+  generator, and never to get a run through.
+- A change to the stand-in page (`tools/diff/classic.mjs`) or to how a case
+  taps is held to a real page before it is believed:
+  `node tests/classic-harness.test.cjs`, in Chromium. What a case calls
+  absent must not be on the page, and after every tap that draws, the page
+  is compared with what the classic app's own functions would draw.
+
 ## Building v2
 
 ```
@@ -163,8 +216,15 @@ not reachable, push the branch instead: the "v2 build" workflow builds with
 read-only access, and a second job commits `v2/` to the pushed branch (never
 to `main`). Wait for that commit and pull it before pushing again. A third
 job runs the shell's tests in Chromium and WebKit against the fresh build.
-The core needs no Compose: add `-Pexercises.withoutCompose` to leave that
-module out, and `core/` builds and tests anywhere.
+The core and the platform module need no Compose: add
+`-Pexercises.withoutCompose` to leave that module out, and `core/` and
+`platform/` build and test anywhere.
+
+A new Gradle module is a new entry in the npm lock file
+(`kotlin-js-store/wasm/package-lock.json`), which names every module and its
+tests. Where Compose cannot be built, the file is not compared: add the
+entries by hand, in the order of `build/wasm/package-lock.json`, and let the
+build on GitHub say whether they are right.
 
 Pages serves `main`, so `v2/` reaches the live site by pull request. Squash
 when merging: the branch carries one copy of the built files per build.
@@ -178,10 +238,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 10,042 generated cases
+./gradlew :core:jvmTest                                   # all 11,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -205,6 +265,15 @@ from the repository's root does the same.
 Each worker starts a server of its own (`tests/server.mjs`), and each test
 builds real releases of a stand-in app (`tests/standin`) with
 `tools/assemble-v2.mjs`, so a test of the shell needs no Kotlin build.
+The platform module's tests are the exception. They need its probe, are
+skipped on a machine of one's own that has not built it, and fail without it
+on GitHub:
+
+```
+./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
+playwright test -c tests --project chromium platform
+```
+
 `tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
 only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
 install it and then update to today's. Do not change it.
@@ -222,7 +291,7 @@ These measure and judge nothing. Their numbers are quoted in
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
-node tools/diff-speed.mjs                                 # the classic's data functions on a two-year log
+node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```
 

@@ -648,6 +648,8 @@ function render() {
   const asked = v.serverHeaders, here = local.headers;
   const h = here && !here.running && !answered(here) && asked ? asked.answers : here;
   const logic = local.logic || v.logicOnly;
+  // The compile timing of this visit, or the last one of this build: its files carry the build in their names.
+  const compile = local.compile || (r && ls.get("exv2.diag.compiles", []).filter(run => Object.keys(run.files).length && Object.keys(run.files).every(p => r.files[p])).pop());
   const launchOn = ls.get("exv2.launch", null) === 1;
   const endings = ls.get("exv2.diag.endings", []);
   const checks = gateChecks();
@@ -756,7 +758,7 @@ function render() {
 
     <h3>Extra tests</h3>
     <div class="card">
-      ${local.compile ? Object.entries(local.compile.files).map(([p, x]) => row(plain(p), x.error ? x.error : `${size(x.bytes)} compiled in ${x.compileMs} ms`)).join("") : row("Compile both modules again", "not run")}
+      ${compile ? Object.entries(compile.files).map(([p, x]) => row(plain(p), x.error ? x.error : `${size(x.bytes)} compiled in ${x.compileMs} ms`)).join("") : row("Compile both modules again", "not run")}
       <div class="row"><b>Logic-only module (option B)</b><span id="logic-root">${logic ? esc(logic.shows) : "not run"}</span></div>
       ${logic ? row("Logic-only start", logic.startMs + " ms") : ""}
     </div>

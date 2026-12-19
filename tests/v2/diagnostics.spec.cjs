@@ -228,6 +228,8 @@ test('what one visit measured is in the report of a later one, also with no netw
     await page.click('#runLogic');
     await until(page, () => /Logic-only start/.test(document.getElementById('panel').textContent), null, 20000);
   }
+  await page.click('#runCompile');
+  await until(page, () => /compiled in \d+ ms/.test(document.getElementById('panel').textContent));
   const first = await kept();
   expect.soft(first.figures, 'the result of "Load all" is kept').toEqual(all);
   expect.soft(first.serverHeaders.answers['release.json'], 'and what the host answered').toMatchObject({ status: 200 });
@@ -246,7 +248,9 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(text, 'the screen still shows the pictures').toMatch(/Thumbnails decoded\s*122 of 122 · 900 ms · all in 1\.2 s/);
   expect.soft(text, 'and what the host answered, and when it was asked').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
   if (withLogic) expect.soft(text, 'and the logic-only module\'s start').toMatch(/Logic-only start\s*\d+ ms/);
+  expect.soft(text, 'and how long the compile took').toMatch(/tiny\.wasm\s*[\d.]+ k?B compiled in [\d.]+ ms/);
   const report = await copiedReport(page);
+  expect.soft(report.compileRuns.length, 'which the report carries too').toBe(1);
   expect.soft(report.serverHeaders, 'this visit could not ask the host').toEqual({ offline: true });
   expect.soft(report.gate.measured, 'the report carries what the earlier visit measured').toMatchObject({
     release: A.release.id, figures: all, serverHeaders: { answers: { 'release.json': { status: 200 } } },
@@ -293,6 +297,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(text, 'and starts with nothing measured').toMatch(/Figures\s*tap Load all/);
   expect.soft(text, 'and with nothing the host told the older build').toMatch(/THE HOST\s+Offline\s*not asked/);
   if (withLogic) expect.soft(text, 'and with the logic-only module not run').toMatch(/Logic-only module \(option B\)\s*not run/);
+  expect.soft(text, 'and with no compile timed').toMatch(/Compile both modules again\s*not run/);
   expect.soft((await copiedReport(page)).gate.checks.map(c => c.state), 'its gate is open').toEqual(['open', 'open', 'open', 'open', 'open']);
   await closePanel(page);
   await page.evaluate(() => localStorage.setItem('test.offline', '0'));

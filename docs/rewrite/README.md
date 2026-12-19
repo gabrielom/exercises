@@ -17,7 +17,7 @@ installed app, and a switch leads from one to the other.
 | M0 | Spike and measurements | Built and measured in Chromium. The iPad's report is in. Waiting for the reports from the iPhone and the Mac. | [M0.md](M0.md) |
 | M1 | Core port | Done. It agrees with the classic app's own code on 10,042 generated cases and on the real backup file. | [M1.md](M1.md) |
 | M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. The gate has begun: on the iPad two checks pass, three are not finished, none fails. Waiting for the iPhone and the Mac. | [M2.md](M2.md) |
-| M3 | Grid and player | Started with the part that does not wait for the gate: the browser's side of the core's ports (`platform/`), written and tested in Chromium. The screens wait for the gate. | [M3.md](M3.md) |
+| M3 | Grid and player | Started with the two parts that do not wait for the gate: the browser's side of the core's ports (`platform/`), tested in Chromium, and the rules of the Exercises screen in the core, which agree with the classic app on 1,000 generated cases. The screens wait for the gate. | [M3.md](M3.md) |
 | M4 | Routine | Not started | |
 | M5 | History, settings, sync | Not started | |
 | M6 | Cutover | Not started | |
@@ -67,7 +67,7 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player. No Compose and no browser. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises screen shows and does. No Compose and no browser. |
 | `platform/` | The browser's side of the core's ports: storage, the clock, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
 | `spike/` | Milestone 0's Kotlin modules, with the small app the gate is measured with. `app/` replaces them in M3. |
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |

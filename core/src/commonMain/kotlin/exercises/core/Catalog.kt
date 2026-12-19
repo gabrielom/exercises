@@ -61,6 +61,17 @@ object Catalog {
 
     fun byId(id: String): Exercise? = index[id]
 
+    /**
+     * The sub-groups of a category, by id and in the order they show: the
+     * séries of Gym and the blocks of Stretching. Null for a category that
+     * has none, and for "all".
+     */
+    fun groupsOf(category: String): Map<String, String>? = when (category) {
+        "gym" -> gymGroups
+        "stretch" -> stretchGroups
+        else -> null
+    }
+
     /** Where an exercise's figure is, relative to the app. */
     fun imageFor(id: String): String = "img/gen/$id.webp"
 }

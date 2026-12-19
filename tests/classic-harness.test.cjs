@@ -10,11 +10,20 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40            only the cases A00012 and A00040 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3         only the cases A00012, A00040 and G00003 of seed 7
+//
+// With 60 cases that is the whole Corpo routine, 60 cases on the whole app
+// (family A) and 30 on the Exercises screen (family G).
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
-// zone, and fetch (answered by this script in place of GitHub).
+// zone, and fetch (answered by this script in place of GitHub). On the
+// Exercises screen also: the chips, tiles and ticks that a step taps, which
+// have to be on the page, and the ones a step calls absent, which must not
+// be; the page's own scrolling and the scroll events it sends; and after
+// every tap that makes the classic app draw the grid, the grid and the two
+// bars as they stand on the page, held to what the app's own functions say
+// should be there.
 //
 // What is set up the same way as in Node, so that a step means the same thing:
 //   - time: the page's clock and timers are driven by this script, with the
@@ -26,6 +35,13 @@
 //     updates itself nor hands over to v2
 //   - the classic app's own start-up measurement (exdiag.classic) is written
 //     after the first frame; Node draws no frames, so that key is not compared
+//   - in the cases on the Exercises screen the page is made long enough for
+//     every position a step scrolls to. In Node a page is as long as a step
+//     needs it. A real grid of seven tiles is not, and there the browser
+//     stops at the end of the page
+//   - and those cases scroll to whole pixels only. A phone's page stands at
+//     parts of a pixel, and so do the cases that the Kotlin core is held to,
+//     but this browser on a desktop keeps none
 // Sound, vibration and the wake lock are not compared here.
 const { chromium } = require('playwright');
 const path = require('node:path');
@@ -35,7 +51,8 @@ const BASE = process.env.BASE || 'http://localhost:8765';
 const APP = BASE + '/exercises/';
 const CASES = Number(process.argv[2] || 60);
 const SEED = Number(process.argv[3] || 7);
-const ONLY = process.argv[4] ? process.argv[4].split(',').map(Number) : null;
+// A case by its number is one of family A. "G3" is the fourth of family G.
+const ONLY = process.argv[4] ? process.argv[4].split(',').map(x => (/^[A-Z]/.test(x) ? [x[0], Number(x.slice(1))] : ['A', Number(x)])) : null;
 const tool = name => import(pathToFileURL(path.resolve(__dirname, '..', 'tools', 'diff', name)).href);
 
 // Runs in the page before any of its scripts, on every load.
@@ -114,6 +131,15 @@ function setUp(arg) {
   let answer = null;
   window.prompt = () => answer;
 
+  // A page long enough for every position a step scrolls to: see the top of tests/classic-harness.test.cjs.
+  if (arg.tall) {
+    document.addEventListener('DOMContentLoaded', () => {
+      const style = document.createElement('style');
+      style.textContent = 'body { min-height: 30000px; }';
+      document.head.appendChild(style);
+    });
+  }
+
   window.__harness = {
     errors,
     random,
@@ -149,7 +175,7 @@ function setUp(arg) {
 }
 
 // Runs in the page: one step of a case. Returns what the step answered and where the app stands.
-async function doStep({ op, index, restore }) {
+async function doStep({ op, index, restore, grid }) {
   const H = window.__harness;
   const I = window.__inside;
   const at = name => new URL(`js/${name}.js`, location.href).href;
@@ -162,13 +188,59 @@ async function doStep({ op, index, restore }) {
     if (!b) return missing(selector);
     b.click();
   };
+  // What Node calls absent must not be on the page.
+  const absent = (root, selector) => { if (root && root.querySelector(selector)) out.present = selector; };
+  // The scroll events of what has happened so far reach the app before anything is read: the
+  // browser sends them with the next frame, and the app's own scrolling goes on for two frames.
+  const frames = async n => { for (let i = 0; i < n; i++) await new Promise(done => requestAnimationFrame(done)); };
+  const toastText = () => document.getElementById('toast').firstChild?.nodeValue ?? '';
   const matching = o => ('ex' in o ? x => x.d === o.d && x.ex === o.ex : x => x.d === o.d);
   const list = () => (restore !== undefined ? restore : 'list' in op ? op.list : op.none === 'null' ? null : []);
 
   try {
     switch (op.op) {
       // — the whole app —
-      case 'tab': press(document.querySelector('.tabbar'), `button[data-tab="${op.name}"]`); break;
+      case 'tab':
+        if (op.absent) absent(document.querySelector('.tabbar'), `button[data-tab="${op.name}"]`);
+        else press(document.querySelector('.tabbar'), `button[data-tab="${op.name}"]`);
+        break;
+      // — the Exercises screen —
+      case 'g': {
+        const view = document.getElementById('view');
+        if (op.act === 'look') {
+          // The first bar as it stands on the page, and the second bar and the grid as the app would draw them now.
+          out.look = {
+            cats: [...view.querySelectorAll('.topbar > .chips:not(.sub) .chip[data-cat]')].map(b => [b.dataset.cat, b.textContent]),
+            groups: I.app.subchipsInner(),
+            cells: I.app.gridCells(),
+          };
+          break;
+        }
+        const selector = op.act === 'cat' ? `.chip[data-cat="${op.id}"]` : op.act === 'group' ? `.chip[data-group="${op.id}"]`
+          : op.act === 'card' ? `.gcard[data-ex="${op.ex}"]` : `.qlog[data-q="${op.ex}"]`;
+        if (op.absent) { absent(view, selector); break; }
+        const el = view.querySelector(selector);
+        if (!el) { missing(selector); break; }
+        // A finger lands on what is inside: the name under the picture, the drawing in the tick.
+        const inside = op.act === 'card' ? el.querySelector('.g-name') : op.act === 'tick' ? el.querySelector('svg') : el;
+        if (!inside) { missing(`${selector} with its name or its drawing`); break; }
+        inside.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        if (op.act === 'card') out.ret = `${JSON.stringify(I.app.player.list)}@${I.app.player.idx}`;
+        if (op.act === 'tick') {
+          const said = toastText();
+          out.ret = said.startsWith('Logged · ') ? 'logged' : said.startsWith('Removed · ') ? 'removed' : `the tick said "${said}"`;
+        }
+        break;
+      }
+      case 'scroll':
+        window.scrollTo(0, op.y);
+        if (window.scrollY !== op.y) { out.threw = `the page went to ${window.scrollY}, and the step scrolls to ${op.y}`; break; }
+        break;
+      case 'theme':
+        if ('to' in op) { I.app.setTheme(op.to); break; }
+        press(document.getElementById('view'), '[data-act="theme"]');
+        out.ret = toastText().startsWith('Theme: ') ? toastText().slice('Theme: '.length) : `the theme button said "${toastText()}"`;
+        break;
       case 'open': I.app.openPlayer(op.list, op.idx); break;
       case 'quickLog': I.app.quickLog(data.byId[op.ex]); break;
       case 'rules': {
@@ -259,6 +331,7 @@ async function doStep({ op, index, restore }) {
     out.threw = String(e && e.stack || e);
   }
   await H.settle();
+  if (grid) await frames(3);
   if (H.errors.length) out.threw = (out.threw ? out.threw + ' | ' : '') + H.errors.splice(0).join(' | ');
   return out;
 }
@@ -273,7 +346,8 @@ function look() {
   if (p.open) {
     const done = document.querySelector('#player .p-done-screen');
     const count = done ? done.textContent.match(/(\d+)\/\d+ exercises logged today/)[1] : '';
-    const timer = p.timer ? `${String(p.timer.remaining)}:${p.timer.running ? 1 : 0}` : '';
+    // As tools/diff/cases.mjs writes it (playerSummary): a timer's time is the number it stands for.
+    const timer = p.timer ? `${String(Number(p.timer.remaining))}:${p.timer.running ? 1 : 0}` : '';
     ps = [p.idx, String(p.reps), p.editing ? 1 : 0, done ? `fin${count}` : '', timer].join('|');
   }
   const R = I.routine;
@@ -284,13 +358,51 @@ function look() {
     const q = R.progress[s.id];
     return [q || null, done || null, Number(done ? s.slots.length : q ? q.i : 0)];
   });
-  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, now: window.__harness.now };
+  // Where the app is, as tools/diff/cases.mjs writes it (screenSummary).
+  const inOrder = o => Object.entries(o).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const scrolled = inOrder(I.app.scrollMem).filter(([, y]) => y).map(([view, y]) => `${view}=${y}`).join(',');
+  const groups = inOrder(I.app.groupMem).filter(([, group]) => group !== 'all').map(([cat, group]) => `${cat}=${group}`).join(',');
+  const s = I.app.state;
+  const gs = `${s.tab}|${s.cat}|${s.group}|${window.scrollY}|${scrolled}|${groups}`;
+  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now };
+}
+
+// Runs in the page, after a tap that makes the classic app draw the Exercises screen: is what
+// stands on the page what the app's own functions say should be there? Node reads those functions
+// and never the page, so this is where the two are held together. Answers what differs, or nothing.
+function drawnAgainstFresh() {
+  const I = window.__inside;
+  const view = document.getElementById('view');
+  const grid = view.querySelector('.grid');
+  if (I.app.state.tab !== 'exercises' || !grid) return null;
+  const cells = root => [...root.children].map(el => {
+    if (el.classList.contains('group-head')) return el.textContent;
+    const tick = el.querySelector('.qlog');
+    const line = el.querySelector('.g-meta > span:not(.kg)');
+    return [el.dataset.ex, tick && tick.dataset.q, tick && tick.classList.contains('logged') ? 1 : 0, tick && tick.getAttribute('aria-label'),
+      el.querySelector('.kg') ? el.querySelector('.kg').textContent : null, line && line.textContent, el.querySelector('.g-name').textContent];
+  });
+  const chips = root => [...root.querySelectorAll('.chip')].map(b => [b.dataset.group, b.textContent, b.classList.contains('on') ? 1 : 0]);
+  const fresh = document.createElement('div');
+  fresh.innerHTML = I.app.gridCells();
+  const a = JSON.stringify(cells(grid)), b = JSON.stringify(cells(fresh));
+  if (a !== b) return `the grid on the page is not the one the app would draw now\n      on the page: ${a.slice(0, 600)}\n      drawn now:   ${b.slice(0, 600)}`;
+  const bar = view.querySelector('.chips.sub');
+  fresh.innerHTML = I.app.subchipsInner();
+  const c = JSON.stringify(bar ? chips(bar) : []), d = JSON.stringify(chips(fresh));
+  if (c !== d) return `the second bar on the page is ${c}, and the app would draw ${d}`;
+  // The first bar is drawn once. After that only its chosen chip changes, and exactly one is chosen.
+  const on = [...view.querySelectorAll('.topbar > .chips:not(.sub) .chip[data-cat]')].filter(x => x.classList.contains('on')).map(x => x.dataset.cat);
+  if (on.length !== 1 || on[0] !== I.app.state.cat) return `the first bar shows ${JSON.stringify(on)} as chosen, and the category is ${I.app.state.cat}`;
+  return null;
 }
 
 const NOT_COMPARED = new Set(['exdiag.classic']);
 const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length > 300 ? `${t.slice(0, 140)} … ${t.slice(-140)} (${t.length} characters)` : t);
 
-async function replay(browser, c, INSIDE) {
+async function replay(browser, c, INSIDE, read) {
+  // The cases on the Exercises screen: see the top of this file for what is different in them.
+  const grid = c.id[0] === 'G';
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
   // The time zone is set through one session of our own, because a case can move to another zone
@@ -299,7 +411,7 @@ async function replay(browser, c, INSIDE) {
   await devtools.send('Emulation.setTimezoneOverride', { timezoneId: c.zone });
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e)));
-  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1] });
+  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid });
 
   await context.route('**/exercises/__start', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>start</title>' }));
   await context.route('**/exercises/js/launch.js', r => r.fulfill({ contentType: 'application/javascript', body: '// not part of this check' }));
@@ -340,6 +452,7 @@ async function replay(browser, c, INSIDE) {
   let loaded = false;
   let problem = null;
   let steps = 0;
+  let looked = 0;
 
   try {
     // A page of the same origin to put the stored state in place from.
@@ -371,9 +484,11 @@ async function replay(browser, c, INSIDE) {
         if (op.op === 'sync') { gist.content = op.remote; gist.fail = op.fail; gist.pushed = []; }
         if (op.rnd !== undefined) await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
         const restore = 'from' in op && op.op.startsWith('restore') ? results.get(op.from) : undefined;
-        out = await page.evaluate(doStep, { op, index, restore });
+        out = await page.evaluate(doStep, { op, index, restore, grid });
         if (out.removed) results.set(index, out.removed);
         if (op.op === 'sync') out.ret = `${out.ret}|${gist.pushed.length ? gist.pushed[0] : ''}`;
+        // The grid and the second bar come as the HTML the app makes, and are read as Node reads them.
+        if (out.look) out.ret = JSON.stringify({ cats: out.look.cats, groups: read.readChips(out.look.groups, 'group'), cells: read.readCells(out.look.cells) });
       }
       now = op.at;
 
@@ -382,6 +497,7 @@ async function replay(browser, c, INSIDE) {
       const where = `step ${index} (${op.op}${op.act ? ' ' + op.act : ''})`;
       if (out.threw || pageErrors.length) { problem = `${where}: the page threw ${out.threw || pageErrors.join(' | ')}`; break; }
       if (out.missing) { problem = `${where}: ${out.missing} is not on the page, and Node pressed it`; break; }
+      if (out.present) { problem = `${where}: ${out.present} is on the page, and Node says it is not there`; break; }
       if (seen.now !== op.at) { problem = `${where}: the clock stands at ${seen.now}, in Node at ${op.at}`; break; }
       for (const k of new Set([...expected.keys(), ...Object.keys(seen.stored)])) {
         if (NOT_COMPARED.has(k) || k.startsWith('__harness.')) continue;
@@ -395,32 +511,43 @@ async function replay(browser, c, INSIDE) {
       if ('ret' in op && out.ret !== undefined && out.ret !== op.ret) { problem = `${where}: the answer is\n      in Chromium: ${brief(out.ret)}\n      in Node:     ${brief(op.ret)}`; break; }
       if (seen.ps !== op.ps) { problem = `${where}: the player stands at ${seen.ps}, in Node at ${op.ps}`; break; }
       if (seen.rs !== op.rs) { problem = `${where}: the routine stands at\n      in Chromium: ${brief(seen.rs)}\n      in Node:     ${brief(op.rs)}`; break; }
+      if (seen.gs !== op.gs) { problem = `${where}: the screens stand at\n      in Chromium: ${brief(seen.gs)}\n      in Node:     ${brief(op.gs)}`; break; }
+      // After a tap that makes the classic app draw the Exercises screen, the page itself is looked at.
+      const draws = op.op === 'load' || (!op.absent && (op.op === 'tab' || (op.op === 'g' && op.act !== 'card' && op.act !== 'look')));
+      if (grid && draws) {
+        const differs = await page.evaluate(drawnAgainstFresh);
+        if (differs) { problem = `${where}: ${differs}`; break; }
+        looked++;
+      }
       steps++;
     }
   } catch (e) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, problem };
+  return { steps, looked, problem };
 }
 
 (async () => {
   const { loadClassic, INSIDE } = await tool('classic.mjs');
-  const { makeCase } = await tool('cases.mjs');
+  const { makeCase, readChips, readCells } = await tool('cases.mjs');
   const classic = loadClassic();
   const browser = await chromium.launch();
-  let agree = 0, steps = 0;
+  let agree = 0, steps = 0, looked = 0;
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases.
-  const todo = ONLY ? ONLY.map(n => ['A', n]) : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n])];
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen.
+  const todo = ONLY
+    ? ONLY
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...Array.from({ length: Math.round(CASES / 2) }, (_, n) => ['G', n])];
   for (const [family, n] of todo) {
-    const c = await makeCase(classic, SEED, family, n, { verbose: true });
+    const c = await makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true });
     if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
-    for (const op of c.ops) kinds.set(op.op, (kinds.get(op.op) || 0) + 1);
-    const result = await replay(browser, c, INSIDE);
+    for (const op of c.ops) kinds.set(op.op === 'g' ? `g ${op.act}` : op.op, (kinds.get(op.op === 'g' ? `g ${op.act}` : op.op) || 0) + 1);
+    const result = await replay(browser, c, INSIDE, { readChips, readCells });
     steps += result.steps;
+    looked += result.looked;
     if (result.problem) {
       problems.push(`${c.id}, ${result.problem}`);
       console.log(`FAIL  ${c.id}  ${result.problem}`);
@@ -431,6 +558,6 @@ async function replay(browser, c, INSIDE) {
   await browser.close();
   const seconds = Math.round((Date.now() - started) / 1000);
   console.log(`\nsteps by kind: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, ${seconds} s)`);
+  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, the Exercises screen looked at on the page ${looked} times, ${seconds} s)`);
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

@@ -8,7 +8,8 @@ Two apps live here, served from one GitHub Pages site.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
   are `shell/` (hand-written HTML and JavaScript: the start page, its script,
   the worker, the copy of the stored data, Diagnostics), `core/` (the rules of
-  the app in pure Kotlin, milestone 1), `platform/` (the browser's side of
+  the app in pure Kotlin, milestone 1, and from milestone 3 on what each
+  screen shows and does), `platform/` (the browser's side of
   the core's ports and the one module that calls JavaScript, milestone 3) and
   the Gradle modules under `spike/` (the small app that the gate is measured
   with; `app/` follows). It is served from `v2/`, which is generated and never
@@ -150,7 +151,7 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
-Seven more, learned in milestone 3:
+Twelve more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -178,6 +179,28 @@ Seven more, learned in milestone 3:
 - A test waits for an outcome in the page and not for a time. Where something
   has to happen within a time, the page's own timer does it in the same step
   that starts the clock, so that a busy machine changes nothing.
+- What a screen shows and what a tap on it does is written in `core/`, as
+  values that a screen collects (`Screens`, `Grid`, `Theme`), and is held to
+  the classic app by cases that tap what the classic app draws and read what
+  it shows (families G and H in `tools/diff/cases.mjs`). A screen gets its
+  family of cases before it gets its Compose.
+- What is stored is written on a screen as it is stored. The classic app's
+  tile writes sets of `"3.0"` as "3.0 ×" and counts with them as JavaScript
+  does. Write a stored value with `Js.str` and compare it with the `Js`
+  helpers. Do not make a number of it first.
+- What is stored is text and is drawn as text. Nothing in v2 gives stored
+  text to `innerHTML`: the screens draw it, and `shell/diagnostics.js` passes
+  it through `esc`.
+- Cases that agree can agree about less than they are for. The test of a
+  family of screen cases says how many steps of each kind a case usually
+  holds (`assertTheScreenWasUsed`), and the generator refuses a case whose
+  page shows no screen after a start. Change those numbers together with the
+  generator, and never to get a run through.
+- A change to the stand-in page (`tools/diff/classic.mjs`) or to how a case
+  taps is held to a real page before it is believed:
+  `node tests/classic-harness.test.cjs`, in Chromium. What a case calls
+  absent must not be on the page, and after every tap that draws, the page
+  is compared with what the classic app's own functions would draw.
 
 ## Building v2
 
@@ -215,10 +238,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 10,042 generated cases
+./gradlew :core:jvmTest                                   # all 11,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -268,7 +291,7 @@ These measure and judge nothing. Their numbers are quoted in
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
-node tools/diff-speed.mjs                                 # the classic's data functions on a two-year log
+node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```
 

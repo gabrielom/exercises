@@ -32,6 +32,7 @@ internal object ValueVectors {
                 "K" -> propertyOrder(f)
                 "R" -> same("Math.round", bits(Js.round(double(f[1]))), f[2])
                 "D" -> same("toISOString", Calendar.isoString(f[1].toDouble().toLong()), text(f[2]))
+                "M" -> same("fmtTime", try { hexOf(Format.time(Json.parse(text(f[1])))) } catch (e: JsTypeError) { "!" }, f[2])
                 else -> "unknown kind of vector"
             }
         } catch (e: Exception) {

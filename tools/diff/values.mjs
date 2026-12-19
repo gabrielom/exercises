@@ -280,13 +280,36 @@ function semantics(r, count) {
   return lines;
 }
 
-/** Every vector, in a fixed order for a given seed. */
-export function valueVectors(r, scale) {
+/**
+ * Seconds as minutes and seconds. `fmtTime` is the classic app's own
+ * function, and what it is handed is whatever a stored preference can hold.
+ */
+function times(r, count, fmtTime) {
+  const lines = [];
+  const emit = v => {
+    const t = JSON.stringify(v);
+    let out;
+    try { out = hex(fmtTime(JSON.parse(t))); } catch { out = '!'; }
+    lines.push(`M\t${hex(t)}\t${out}`);
+  };
+  for (const v of [0, -0, 0.4, 0.5, 1, 9, 10, 59, 59.4, 59.5, 60, 61, 90, 119.5, 599, 600, 601, 3599, 3599.5, 3600, 86400, 1e9, 1e21, 1e22,
+    1.7976931348623157e308, -1, -0.5, -0.4, -1e9, 5e-324, '90', '', ' ', '0', '15', ' 45 ', '1e3', '0x10', '12abc', 'abc', '-5', '59.5',
+    null, true, false, [], [90], ['90'], [1, 2], {}, { a: 1 }, { toString: 1 }]) emit(v);
+  for (let i = 0; i < count; i++) {
+    emit(r.weighted([[4, 15 * r.between(0, 60)], [4, r.between(0, 7200)], [3, r.between(0, 720000) / 100], [1, r.between(0, 100000) + 0.5],
+      [1, String(r.between(0, 900))], [1, -r.between(0, 100) / 7], [1, r.float() * 10 ** r.between(0, 25)]]));
+  }
+  return lines;
+}
+
+/** Every vector, in a fixed order for a given seed. The times come last, so that the vectors before them stay what they were. */
+export function valueVectors(r, scale, fmtTime) {
   return [
     ...numbers(r, 40 * scale),
     ...numberTexts(r, 20 * scale),
     ...toNumberTexts(),
     ...jsonTexts(r, 10 * scale),
     ...semantics(r, 4 * scale),
+    ...times(r, scale, fmtTime),
   ];
 }

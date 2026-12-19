@@ -9,7 +9,8 @@
 //   time            a clock that only moves when the test says so
 //   timers          setTimeout and setInterval that fire as that clock advances
 //   localStorage    a map, with an optional quota
-//   the page        elements that accept anything and remember what was assigned
+//   the page        elements that accept anything and remember what was assigned,
+//                   and a scroll position that only the app and the test move
 //   sound, haptics  recorded instead of played
 //   the gist        one text in memory instead of GitHub
 //
@@ -39,6 +40,8 @@ export const INSIDE = {
   app: [
     'player', 'state', 'modeFor', 'doneToday', 'setsFor', 'hasWeight', 'weightFor', 'setWeight',
     'timeFor', 'setTime', 'quickLog', 'openPlayer', 'closePlayer', 'deleteTarget',
+    // The Exercises screen: what it shows and what it remembers.
+    'filteredList', 'gridCells', 'subchipsInner', 'groupMem', 'scrollMem', 'curScrollKey', 'restoringScroll', 'setTheme',
   ],
 };
 
@@ -140,7 +143,7 @@ function element(page, label) {
 }
 
 class Page {
-  constructor(world, tabBarHtml) {
+  constructor(world, tabBarHtml, emptyIds) {
     this.world = world;
     this.labels = new WeakMap();
     this.listeners = [];
@@ -165,6 +168,9 @@ class Page {
       createElement: tag => element(page, `<${tag}>`),
       dispatchEvent: event => page.fire(page.document, event.type, event),
     };
+    // What index.html has as an empty element starts empty here too, and not as something nothing is known
+    // about: the classic app draws the Exercises screen afresh when it finds no screen in the page.
+    for (const id of emptyIds) this.document.getElementById(id).innerHTML = '';
   }
 
   listen(target, type, fn, options, file = this.loading) {
@@ -252,6 +258,8 @@ export function loadClassic() {
   const html = readFileSync(new URL('index.html', ROOT), 'utf8');
   const tabBarHtml = html.match(/<nav class="tabbar"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
   if (!tabBarHtml) throw new Error('index.html has no tab bar');
+  const emptyIds = [...html.matchAll(/<(\w+) id="([\w-]+)"[^>]*><\/\1>/g)].map(m => m[2]);
+  if (!emptyIds.includes('view')) throw new Error('index.html has no empty element called "view"');
 
   let world = null;   // the world of the case that is running
 
@@ -287,8 +295,9 @@ export function loadClassic() {
   g.performance = { now: () => 0 };
   g.innerWidth = 390;
   g.innerHeight = 844;
+  // Nothing is laid out, so the page is as long as anyone needs: it stands where it was last put.
   g.scrollY = 0;
-  g.scrollTo = () => {};
+  g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
   g.confirm = () => true;
   g.prompt = () => { world.prompted = true; return world.promptAnswer; };
@@ -360,6 +369,7 @@ export function loadClassic() {
       this.warnings = [];
       this.errors = [];
       this.chime = null;
+      this.scrollY = 0;
       this.page = null;
       this.files = null;
     }
@@ -370,6 +380,7 @@ export function loadClassic() {
       process.env.TZ = this.zone;
       g.localStorage = storageObject(this.storage);
       g.navigator = this.navigator;
+      g.scrollY = this.scrollY;
     }
 
     setZone(zone) {
@@ -478,9 +489,10 @@ export function loadClassic() {
      * load, which is all that the data functions need.
      */
     async load({ app = true } = {}) {
+      this.scrollY = 0;      // a page that is opened again starts at its top
       this.enter();
       this.timers.clear();
-      this.page = new Page(this, tabBarHtml);
+      this.page = new Page(this, tabBarHtml, emptyIds);
       const files = { data };
       const run = name => {
         this.page.loading = name;
@@ -523,6 +535,12 @@ export function loadClassic() {
     async pagehide() {
       this.page.fire(g, 'pagehide', { type: 'pagehide' }, ['routine', 'app']);
       await flush();
+    }
+
+    /** A finger moves the page to `y`, and the page hears of it as it does in a browser. */
+    scroll(y) {
+      this.scrollY = g.scrollY = y;
+      this.page.fire(g, 'scroll', { type: 'scroll' }, ['app']);
     }
 
     /** What happened since the last call. */

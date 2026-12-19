@@ -12,6 +12,7 @@
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
 //   /__log                 the requests since the last call, as JSON
+//   /__recent              the last 400 requests and steerings with their times, and the time now
 //
 // No dependencies.
 
@@ -27,6 +28,9 @@ let v2root = '';
 const port = Number(process.argv[3] || 8765);
 let dead = false, slow = 0, tamper = '', drop = '';
 const log = [];
+// For a test that failed: what arrived last and when, whoever has read the log since.
+const recent = [];
+const seen = entry => { recent.push({ ...entry, at: Date.now() }); if (recent.length > 400) recent.shift(); return entry; };
 
 const TYPES = {
   '.html': 'text/html; charset=utf-8', '.js': 'application/javascript; charset=utf-8',
@@ -55,6 +59,8 @@ function send(res, body) {
 http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
   const q = name => u.searchParams.get(name) || '';
+  if (u.pathname === '/__recent') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ now: Date.now(), dead, recent })); return; }
+  if (u.pathname.startsWith('/__') && u.pathname !== '/__log') seen({ path: u.pathname + u.search, method: req.method, status: 'steered' });
   if (u.pathname === '/__root') { root = path.resolve(q('to')); gz.clear(); res.end(root); return; }
   if (u.pathname === '/__v2') { v2root = q('to') ? path.resolve(q('to')) : ''; gz.clear(); res.end(v2root); return; }
   if (u.pathname === '/__dead') { dead = q('on') === '1'; res.end(String(dead)); return; }
@@ -62,7 +68,7 @@ http.createServer((req, res) => {
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
-  if (dead) { log.push({ path: u.pathname + u.search, method: req.method, status: 0 }); req.socket.destroy(); return; }
+  if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
   if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }
 
   const rel = decodeURIComponent(u.pathname.slice('/exercises/'.length));
@@ -71,7 +77,7 @@ http.createServer((req, res) => {
   if (!file.startsWith(base)) { res.statusCode = 403; res.end(); return; }
   try { if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html'); } catch { /* 404 below */ }
   fs.readFile(file, (err, buf) => {
-    log.push({ path: u.pathname + u.search, method: req.method, status: err ? 404 : 200 });
+    log.push(seen({ path: u.pathname + u.search, method: req.method, status: err ? 404 : 200 }));
     if (err) { res.statusCode = 404; res.setHeader('content-type', 'text/html'); res.end('<h1>404</h1>'); return; }
     if (tamper && u.pathname.endsWith(tamper)) { buf = Buffer.from(buf); buf[buf.length >> 1] ^= 1; }
     const ext = path.extname(file);

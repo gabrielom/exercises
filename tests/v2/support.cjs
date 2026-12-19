@@ -235,6 +235,64 @@ const fetched = (log, build) => {
     .filter(p => p in build.release.files).map(p => byPath[p] || p).sort();
 };
 
+// ————— what a failed test leaves —————
+// A failure that happens only on a build machine is read from its log. So a
+// failed test says how it ended: each page with its worker, its caches and
+// what the shell noted, whether the worker and the network still answer it,
+// the last things on the network as the browser told them, and the last
+// requests as the server saw them. Both lists carry the time, so that they
+// can be read side by side.
+async function leftBehind(context, server, net) {
+  const lines = [];
+  for (const page of context.pages()) {
+    const state = await Promise.race([
+      page.evaluate(async own => {
+        const within = (promise, ms) => Promise.race([promise.catch(e => 'failed: ' + String(e)), new Promise(done => setTimeout(() => done('no answer in ' + ms + ' ms'), ms))]);
+        const asked = async address => {
+          const t0 = performance.now(), stop = new AbortController();
+          setTimeout(() => stop.abort(), 3000);
+          const end = await fetch(address, { cache: 'no-store', signal: stop.signal }).then(r => String(r.status), e => 'failed: ' + String(e));
+          return end + ' after ' + Math.round(performance.now() - t0) + ' ms';
+        };
+        const s = globalThis.__exv2 || {};
+        const sw = navigator.serviceWorker;
+        return {
+          online: navigator.onLine, visible: document.visibilityState,
+          controller: sw && sw.controller ? sw.controller.state : null,
+          workers: sw ? await within(sw.getRegistrations().then(all => all.map(r => [r.scope.replace(location.origin, ''),
+            r.active ? r.active.state : 'none active', r.waiting ? 'one waiting' : '', r.installing ? 'one installing' : ''].filter(Boolean).join(', '))), 2000) : 'no workers here',
+          caches: await within((async () => {
+            const out = {};
+            for (const name of await caches.keys()) out[name] = (await (await caches.open(name)).keys()).length;
+            return out;
+          })(), 3000),
+          // A file the worker answers from the store, and an address it passes on to the server.
+          fromTheWorker: own ? await asked(own) : 'no start script known',
+          fromTheServer: await asked('/__recent'),
+          shell: {
+            release: s.release ? s.release.id : null, controlled: s.controlled, failed: s.failed || null, errors: s.errors,
+            update: s.update, repaired: s.repaired, waiting: s.waiting ? s.waiting.id : null,
+          },
+        };
+      }, await page.evaluate(() => (document.querySelector('script[src*="boot."]') || {}).src || '').catch(() => '')),
+      sleep(12000).then(() => 'no answer from the page in 12 s'),
+    ]).catch(e => 'could not be asked: ' + String(e.message || e).split('\n')[0]);
+    lines.push('page ' + page.url().replace(server.origin, '') + '  ' + JSON.stringify(state));
+  }
+  const { now, dead, recent } = await server.ctl('/__recent').then(JSON.parse, () => ({ now: Date.now(), dead: '?', recent: [] }));
+  const ago = at => (((now - at) / 1000).toFixed(2) + ' s').padStart(10);
+  // The 244 pictures on their way into the store would fill both lists.
+  const picture = /\/img\/(gen|thumb)\/[^?]+\?sha=/;
+  const last = (list, text) => { const rest = list.filter(entry => !picture.test(text(entry))); return [rest.slice(-70), list.length - rest.length]; };
+  const [told, toldPictures] = last(net, entry => entry[2]);
+  lines.push(`the network as the browser told it: the last ${told.length}, without ${toldPictures} lines about pictures for the store (how long ago, what, which)`);
+  for (const [at, what, which] of told) lines.push(`${ago(at)}  ${what.padEnd(9)} ${which}`);
+  const [came, camePictures] = last(recent, entry => entry.path);
+  lines.push(`the server${dead === true ? ', playing dead at the end' : ''}: its last ${came.length}, without ${camePictures} pictures for the store (how long ago, answer, which)`);
+  for (const r of came) lines.push(`${ago(r.at)}  ${String(r.status).padEnd(9)} ${r.method} ${r.path}`);
+  return lines;
+}
+
 // ————— fixtures —————
 const test = base.test.extend({
   // A folder for this worker's builds.
@@ -315,6 +373,11 @@ const test = base.test.extend({
   // splits a console line at its first colon, hence "http: /".)
   seen: [async ({ context, server, webgl2, browserName }, use, info) => {
     const seen = { errors: [], remarks: [], foreign: [] };
+    const net = [];                                                // for leftBehind
+    const noted = (what, request, more = '') => {
+      net.push([Date.now(), what, request.method() + ' ' + request.url().replace(server.origin, '') + (more && '  ' + more)]);
+      if (net.length > 800) net.shift();
+    };
     const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|FetchEvent\.respondWith received an error: Load failed|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.)$/;
     const watch = page => {
       page.on('pageerror', e => {
@@ -324,7 +387,12 @@ const test = base.test.extend({
         const frames = String(e.stack || '').split('\n').filter(l => /^\s+at /.test(l)).slice(0, 3).map(l => l.trim());
         seen.errors.push([text, ...frames, 'in ' + page.url()].join(' | '));
       });
-      page.on('request', r => { if (!r.url().startsWith(server.origin) && !/^(data|blob|about):/.test(r.url())) seen.foreign.push(r.url()); });
+      page.on('request', r => {
+        noted('asked', r);
+        if (!r.url().startsWith(server.origin) && !/^(data|blob|about):/.test(r.url())) seen.foreign.push(r.url());
+      });
+      page.on('response', r => noted('answered', r.request(), r.status() + (r.fromServiceWorker() ? ' by the worker' : '')));
+      page.on('requestfailed', r => noted('failed', r, (r.failure() || {}).errorText || ''));
     };
     context.pages().forEach(watch);
     context.on('page', watch);
@@ -336,6 +404,10 @@ const test = base.test.extend({
       });
     }
     await use(seen);
+    if (info.status !== info.expectedStatus || info.errors.length) {
+      const lines = await leftBehind(context, server, net).catch(e => ['could not be read: ' + String(e.message || e)]);
+      console.log(`What "${info.title}" left behind in ${browserName}:\n` + lines.map(line => '    ' + line).join('\n'));
+    }
     if (seen.remarks.length) {
       info.annotations.push({ type: 'remarks', description: seen.remarks.join(' | ') });
       console.log('WebKit remarked: ' + seen.remarks.join(' | '));

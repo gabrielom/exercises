@@ -38,6 +38,7 @@ class RoutineEngine(
     private val store: Store,
     private val clock: Clock,
     private val effects: Effects,
+    private val toast: Toast,
     private val routine: Routine = Catalog.routine,
 ) {
     companion object {
@@ -288,6 +289,8 @@ class RoutineEngine(
         active = null
         run = null
         publish()
+        // The série's own name, without the blocks that follow it after " · ".
+        toast.say("${done.name.split(" · ")[0]} complete")
     }
 
     private fun publish() {

@@ -148,8 +148,9 @@ class SpeedTest {
 
         fun gridOn(store: Store, screens: Screens): Grid {
             val fx = RecordingEffects()
-            val rules = Rules(store, fx)
-            return Grid(screens, store, rules, PlayerEngine(store, rules, clock, fx.effects))
+            val toast = Toast()
+            val rules = Rules(store, fx, toast)
+            return Grid(screens, store, rules, PlayerEngine(store, rules, clock, fx.effects, toast))
         }
         fun tiles(grid: Grid): Int = grid.cells().count { it is Tile }
 

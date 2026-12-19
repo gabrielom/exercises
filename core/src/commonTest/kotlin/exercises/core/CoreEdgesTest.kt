@@ -32,8 +32,9 @@ class CoreEdgesTest {
         val store = Store(storage, clock, FakeDevice("Mac", listOf("dev-1")), prefix)
 
         fun put(key: String, text: String) { storage.map[key] = text }
-        fun routine() = RoutineEngine(store, clock, fx.effects)
-        fun player() = PlayerEngine(store, Rules(store, fx), clock, fx.effects)
+        val toast = Toast()
+        fun routine() = RoutineEngine(store, clock, fx.effects, toast)
+        fun player() = PlayerEngine(store, Rules(store, fx, toast), clock, fx.effects, toast)
     }
 
     private val set = JsonObject.build { put("ex", "pull-up"); put("mode", "reps"); put("v", 8) }
@@ -135,6 +136,9 @@ class CoreEdgesTest {
         assertNull(routine.saved(series))
         assertEquals(emptyList(), rig.store.log(), "a rest logs nothing")
         assertEquals(listOf("sleep", "vibrate 80,80,80,80,200", "chime 660/0.15 880/0.15 1100/0.3"), rig.fx.take())
+        // What the app says of it: the série by its own name, without the blocks that follow it.
+        assertEquals(series.name.substringBefore(" · ") + " complete", rig.toast.state.value?.text)
+        assertTrue(series.name.contains(" · ") && series.name.startsWith("Série "), series.name)
     }
 
     /** The classic app cannot leave such a rest: it looks for a slot after the last one and breaks. */

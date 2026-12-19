@@ -28,11 +28,15 @@ class ScreensTest {
         val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
         val fx = RecordingEffects()
         val store = Store(storage, clock, FakeDevice("Mac", listOf("dev-1"))).also { it.init() }
-        val rules = Rules(store, fx)
-        val player = PlayerEngine(store, rules, clock, fx.effects)
+        val toast = Toast()
+        val rules = Rules(store, fx, toast)
+        val player = PlayerEngine(store, rules, clock, fx.effects, toast)
         val screens = Screens()
         val grid = Grid(screens, store, rules, player)
-        val theme = Theme(store)
+        val theme = Theme(store, toast)
+
+        /** What stands at the foot of the screen right now. */
+        fun says(): String? = toast.state.value?.text
 
         fun where(): String = screens.state.value.let { "${it.tab} ${it.category} ${it.group}" }
         fun tiles(): List<Tile> = grid.cells().filterIsInstance<Tile>()
@@ -379,6 +383,136 @@ class ScreensTest {
             assertEquals("light", rig.theme.next(), text)
             assertEquals("{\"theme\":\"light\"}", rig.storage.map["exercises.settings"], text)
         }
+    }
+
+    // ————— what the app says —————
+
+    @Test fun theTickAndTheThemeButtonSayWhatTheyDid() {
+        val rig = Rig()
+        val ex = Catalog.exercises.first()
+        assertNull(rig.says())
+        rig.grid.tick(ex.id)
+        assertEquals("Logged · ${ex.name} ✓", rig.says())
+        rig.grid.tick(ex.id)
+        assertEquals("Removed · ${ex.name}", rig.says())
+        rig.theme.next()
+        assertEquals("Theme: light", rig.says())
+        // The three buttons in Settings choose a theme and say nothing.
+        rig.theme.set("dark")
+        assertEquals("Theme: light", rig.says())
+        // A tap on what is not there says nothing either.
+        rig.screens.show("history")
+        rig.grid.tick(ex.id)
+        assertEquals("Theme: light", rig.says())
+    }
+
+    @Test fun theThemeButtonSaysWhereItWentAlsoFromAThemeItDoesNotKnow() {
+        val rig = Rig()
+        assertEquals("light", rig.theme.next())
+        assertEquals("dark", rig.theme.next())
+        assertEquals("Theme: dark", rig.says())
+        assertEquals("auto", rig.theme.next())
+        assertEquals("Theme: auto", rig.says())
+        // A theme that only a backup file could bring: the button takes it out, and the classic
+        // app's message for that is the name of nothing.
+        rig.store.set("settings", JsonObject.build { put("theme", "sepia") })
+        assertNull(rig.theme.next())
+        assertEquals("Theme: undefined", rig.says())
+        assertEquals("auto", Js.str(rig.theme.current()))
+    }
+
+    @Test fun aCountdownThatRunsOutLogsWithoutAWord() {
+        val rig = Rig()
+        val ex = Catalog.exercises.first()
+        rig.store.setPref(ex.id, JsonObject.build { put("mode", "time"); put("time", 5); put("sets", 2) })
+        rig.player.open(listOf(ex.id), 0)
+        assertEquals(true, rig.player.state.value?.timer?.running)
+        rig.clock.advance(5_000)
+        rig.player.tick()
+        assertEquals(2, rig.store.log().size, "the countdown logged its sets")
+        assertNull(rig.says())
+        // Done on the same exercise says it, with its sets.
+        rig.player.open(listOf(ex.id), 0)
+        rig.player.done()
+        assertEquals("Logged · ${ex.name} · 2 sets", rig.says())
+    }
+
+    @Test fun aMessageStaysUntilItsTimeIsUpOrTheNextIsSaid() {
+        val toast = Toast()
+        assertNull(toast.state.value)
+        toast.say("one")
+        val one = toast.state.value!!
+        assertEquals("one", one.text)
+        assertNull(one.undo)
+        assertEquals(1800, one.staysMs)
+        // The same words again are a message of their own, with a time of its own.
+        toast.say("one")
+        val again = toast.state.value!!
+        assertTrue(again !== one, "the same words said twice are one message")
+        // The first one's time runs out: the one that took its place stays.
+        toast.over(one)
+        assertTrue(toast.state.value === again)
+        toast.over(again)
+        assertNull(toast.state.value)
+        toast.over(again)
+        assertNull(toast.state.value)
+        // Nothing to take back: a tap where an Undo would be does nothing.
+        toast.say("two")
+        toast.undo()
+        assertEquals("two", toast.state.value?.text)
+    }
+
+    @Test fun anUndoTakesBackOnceAndTheMessageGoes() {
+        val toast = Toast()
+        var undone = 0
+        toast.say("Deleted · Today") { undone++ }
+        assertEquals(5000, toast.state.value!!.staysMs)
+        toast.undo()
+        assertEquals(1, undone)
+        assertNull(toast.state.value)
+        toast.undo()
+        assertEquals(1, undone, "an Undo that is gone took something back")
+        // A message that is said over one with an Undo takes the Undo away with it.
+        toast.say("Deleted · Today") { undone++ }
+        toast.say("Theme: dark")
+        toast.undo()
+        assertEquals(1, undone)
+        assertEquals("Theme: dark", toast.state.value?.text)
+        // What an Undo says itself stays up.
+        toast.say("Deleted · Today") { toast.say("Back again") }
+        toast.undo()
+        assertEquals("Back again", toast.state.value?.text)
+    }
+
+    @Test fun thePlayerSaysWhatWasLoggedAndHowAWeightIsTyped() {
+        val rig = Rig()
+        val gym = some("with a weight") { it.weight != null }
+        val one = some("without a weight") { it.weight == null }
+        // Whatever the programme prescribes this month: three sets of the first, kept as text, and one of the second.
+        rig.store.setPref(gym.id, JsonObject.build { put("mode", "reps"); put("sets", "3.0") })
+        rig.store.setPref(one.id, JsonObject.build { put("mode", "reps"); put("sets", 1) })
+        rig.player.open(listOf(gym.id, one.id), 0)
+        // The weight can only be typed while the steppers show.
+        rig.player.weightHint()
+        assertNull(rig.says())
+        rig.player.toggleEditing()
+        rig.player.weightHint()
+        assertEquals("Long-press to type a weight", rig.says())
+        assertTrue(rig.player.typeWeight("72,26"))
+        assertEquals("Weight · 72.5 kg", rig.says())
+        assertTrue(!rig.player.typeWeight("heavy"))
+        assertEquals("Weight · 72.5 kg", rig.says())
+        rig.player.toggleEditing()
+        rig.player.done()
+        // What is stored is said as it is stored.
+        assertEquals("Logged · ${gym.name} · 3.0 sets", rig.says())
+        // An exercise without a weight has no weight to type, also while its steppers show.
+        rig.player.toggleEditing()
+        rig.player.weightHint()
+        assertEquals("Logged · ${gym.name} · 3.0 sets", rig.says())
+        rig.player.done()
+        assertEquals("Logged · ${one.name}", rig.says())
+        rig.player.close()
     }
 
     // ————— a time —————

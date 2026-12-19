@@ -65,10 +65,13 @@ class PlayerEngine(
     private val rules: Rules,
     private val clock: Clock,
     private val effects: Effects,
+    private val toast: Toast,
 ) {
     companion object {
         val TIMER_END = listOf(Note(660.0, 0.14), Note(880.0, 0.2))
         val LIST_DONE = listOf(Note(660.0, 0.15), Note(880.0, 0.15), Note(1100.0, 0.3))
+
+        private val ONE = JsonNumber(1.0)
     }
 
     private class Timer(var endAt: Double, var remaining: Double, var running: Boolean)
@@ -172,9 +175,17 @@ class PlayerEngine(
         publish()
     }
 
+    /** A short tap on the weight between its two buttons: it says how a weight is typed. */
+    fun weightHint() {
+        val ex = if (usable()) current() else return
+        if (!editing || !rules.hasWeight(ex)) return
+        toast.say("Long-press to type a weight")
+    }
+
     /**
      * A weight typed as text: "72,5" and "72.5" both work, and text that does
-     * not start with a number changes nothing. Returns true if it was set.
+     * not start with a number changes nothing. Says the weight it is now, and
+     * returns true if it was set.
      */
     fun typeWeight(input: String): Boolean {
         val ex = if (usable()) current() else return false
@@ -182,6 +193,7 @@ class PlayerEngine(
         val n = Js.parseFloat(input.replaceFirst(',', '.'))
         if (n.isNaN()) return false
         rules.setWeight(ex, JsonNumber(n))
+        toast.say("Weight · ${Js.str(rules.weightFor(ex))} kg")
         publish()
         return true
     }
@@ -228,6 +240,8 @@ class PlayerEngine(
             logCurrent(JsonNumber(Js.max(1.0, elapsed)))
         }
         effects.haptics.vibrate(listOf(30))
+        val sets = rules.setsFor(ex)
+        toast.say("Logged · ${ex.name}" + (if (Js.greaterThan(sets, ONE)) " · ${Js.str(sets)} sets" else ""))
         advance()
     }
 

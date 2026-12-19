@@ -15,7 +15,7 @@ import exercises.core.json.JsonValue
  * A preference comes back as the JSON value that is stored, and goes into a
  * logged set unchanged. Only arithmetic turns it into a number.
  */
-class Rules(private val store: Store, private val haptics: Haptics) {
+class Rules(private val store: Store, private val haptics: Haptics, private val toast: Toast) {
     companion object {
         const val SETS_MAX = 10.0
         const val WEIGHT_STEP = 1.0
@@ -76,19 +76,21 @@ class Rules(private val store: Store, private val haptics: Haptics) {
     /**
      * The tick on the grid. Not done today: logs the whole prescription, the
      * same record as finishing it in the player. Done today: takes today's
-     * sets of it back off. Returns true if it logged.
+     * sets of it back off. Says which it did, and returns true if it logged.
      */
     fun quickLog(ex: Exercise): Boolean {
         if (doneToday(ex.id)) {
             val today = store.today()
             store.deleteEntries { Js.strictEquals(Js.prop(it, "d"), today) && Js.strictEquals(Js.prop(it, "ex"), ex.id) }
             haptics.vibrate(listOf(12))
+            toast.say("Removed · ${ex.name}")
             return false
         }
         val mode = modeFor(ex)
         val v = if (Js.strictEquals(mode, "reps")) Js.or(pref(ex, "reps"), JsonNumber(ex.target)) else timeFor(ex)
         store.logSets(entryFor(ex, v), Js.num(setsFor(ex)))
         haptics.vibrate(listOf(20))
+        toast.say("Logged · ${ex.name} ✓")
         return true
     }
 }

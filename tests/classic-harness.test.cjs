@@ -23,7 +23,8 @@
 // be; the page's own scrolling and the scroll events it sends; and after
 // every tap that makes the classic app draw the grid, the grid and the two
 // bars as they stand on the page, held to what the app's own functions say
-// should be there.
+// should be there. And for every step: each message the app says in its
+// toast, as it is written into the page, and the text that stands there after.
 //
 // What is set up the same way as in Node, so that a step means the same thing:
 //   - time: the page's clock and timers are driven by this script, with the
@@ -131,6 +132,19 @@ function setUp(arg) {
   let answer = null;
   window.prompt = () => answer;
 
+  // Everything the app says in its toast, also a message that the next one takes the place of at
+  // once. The app says something by writing it into that element as its text.
+  const said = [];
+  const text = Object.getOwnPropertyDescriptor(Node.prototype, 'textContent');
+  Object.defineProperty(Node.prototype, 'textContent', {
+    configurable: true,
+    get() { return text.get.call(this); },
+    set(value) {
+      if (this.id === 'toast') said.push(String(value));
+      text.set.call(this, value);
+    },
+  });
+
   // A page long enough for every position a step scrolls to: see the top of tests/classic-harness.test.cjs.
   if (arg.tall) {
     document.addEventListener('DOMContentLoaded', () => {
@@ -143,6 +157,7 @@ function setUp(arg) {
   window.__harness = {
     errors,
     random,
+    said,
     get now() { return now; },
     setNow,
     /** The page is awake: every timer fires when it is due. */
@@ -364,7 +379,10 @@ function look() {
   const groups = inOrder(I.app.groupMem).filter(([, group]) => group !== 'all').map(([cat, group]) => `${cat}=${group}`).join(',');
   const s = I.app.state;
   const gs = `${s.tab}|${s.cat}|${s.group}|${window.scrollY}|${scrolled}|${groups}`;
-  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now };
+  // What the app said since the step before, and what stands in the toast now: its last message.
+  const said = window.__harness.said.splice(0);
+  const standing = document.getElementById('toast').firstChild?.nodeValue ?? '';
+  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing };
 }
 
 // Runs in the page, after a tap that makes the classic app draw the Exercises screen: is what
@@ -453,6 +471,7 @@ async function replay(browser, c, INSIDE, read) {
   let problem = null;
   let steps = 0;
   let looked = 0;
+  let spoken = 0;
 
   try {
     // A page of the same origin to put the stored state in place from.
@@ -512,6 +531,12 @@ async function replay(browser, c, INSIDE, read) {
       if (seen.ps !== op.ps) { problem = `${where}: the player stands at ${seen.ps}, in Node at ${op.ps}`; break; }
       if (seen.rs !== op.rs) { problem = `${where}: the routine stands at\n      in Chromium: ${brief(seen.rs)}\n      in Node:     ${brief(op.rs)}`; break; }
       if (seen.gs !== op.gs) { problem = `${where}: the screens stand at\n      in Chromium: ${brief(seen.gs)}\n      in Node:     ${brief(op.gs)}`; break; }
+      // What the app said, message for message. And the last of them is what the page shows: Node
+      // keeps what was written into the toast, and here that is held to the text that stands in it.
+      const say = op.say || [];
+      if (JSON.stringify(seen.said) !== JSON.stringify(say)) { problem = `${where}: the app said ${JSON.stringify(seen.said)}, in Node ${JSON.stringify(say)}`; break; }
+      if (say.length && seen.standing !== say[say.length - 1]) { problem = `${where}: the toast shows "${seen.standing}", and the last thing said was "${say[say.length - 1]}"`; break; }
+      if (say.length) spoken += say.length;
       // After a tap that makes the classic app draw the Exercises screen, the page itself is looked at.
       const draws = op.op === 'load' || (!op.absent && (op.op === 'tab' || (op.op === 'g' && op.act !== 'card' && op.act !== 'look')));
       if (grid && draws) {
@@ -525,7 +550,7 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, problem };
+  return { steps, looked, spoken, problem };
 }
 
 (async () => {
@@ -533,7 +558,7 @@ async function replay(browser, c, INSIDE, read) {
   const { makeCase, readChips, readCells } = await tool('cases.mjs');
   const classic = loadClassic();
   const browser = await chromium.launch();
-  let agree = 0, steps = 0, looked = 0;
+  let agree = 0, steps = 0, looked = 0, spoken = 0;
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
@@ -548,6 +573,7 @@ async function replay(browser, c, INSIDE, read) {
     const result = await replay(browser, c, INSIDE, { readChips, readCells });
     steps += result.steps;
     looked += result.looked;
+    spoken += result.spoken;
     if (result.problem) {
       problems.push(`${c.id}, ${result.problem}`);
       console.log(`FAIL  ${c.id}  ${result.problem}`);
@@ -558,6 +584,6 @@ async function replay(browser, c, INSIDE, read) {
   await browser.close();
   const seconds = Math.round((Date.now() - started) / 1000);
   console.log(`\nsteps by kind: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, the Exercises screen looked at on the page ${looked} times, ${seconds} s)`);
+  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, the Exercises screen looked at on the page ${looked} times, ${spoken} messages heard on the page, ${seconds} s)`);
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

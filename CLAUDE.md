@@ -183,7 +183,10 @@ Twelve more, learned in milestone 3:
   values that a screen collects (`Screens`, `Grid`, `Theme`), and is held to
   the classic app by cases that tap what the classic app draws and read what
   it shows (families G and H in `tools/diff/cases.mjs`). A screen gets its
-  family of cases before it gets its Compose.
+  family of cases before it gets its Compose. What the app says in the
+  message at the foot of the screen is the core's as well (`Toast`): the
+  words are said where the thing is done, every step of a whole-app case
+  compares them with the classic app's, and a screen only shows them.
 - What is stored is written on a screen as it is stored. The classic app's
   tile writes sets of `"3.0"` as "3.0 ×" and counts with them as JavaScript
   does. Write a stored value with `Js.str` and compare it with the `Js`

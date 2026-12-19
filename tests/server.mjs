@@ -12,6 +12,8 @@
 //   /__slow?ms=<n>         spread each response body over n milliseconds
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
+//   /__refuse?path=<end>   cut the connection of a request for such a file with no answer at all,
+//                          as "dead" does for every file ("" to stop; logged with status 0)
 //   /__log                 the requests since the last call, as JSON
 //   /__recent              the last 400 requests and steerings with their times, and the time now
 //
@@ -27,7 +29,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '', drop = '';
+let dead = false, slow = 0, tamper = '', drop = '', refuse = '';
 const log = [];
 // For a test that failed: what arrived last and when, whoever has read the log since.
 const recent = [];
@@ -84,8 +86,13 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; res.end(String(slow)); return; }
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
+  if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
-  if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
+  if (dead || (refuse && u.pathname.endsWith(refuse))) {
+    log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 }));
+    req.socket.destroy();
+    return;
+  }
   if (!u.pathname.startsWith('/exercises/')) { res.statusCode = 404; res.end('not found'); return; }
 
   const rel = decodeURIComponent(u.pathname.slice('/exercises/'.length));

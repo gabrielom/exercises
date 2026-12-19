@@ -342,10 +342,12 @@ test('a store that stops answering when the server cannot say which build it has
   await board.hold();
   const had = (await storeOf(page)).files;
 
-  // Both of v2's caches this time. The page and its script arrive from the server, and then the connection goes.
+  // Both of v2's caches this time. The page and its script arrive from the server, and then the connection goes:
+  // the server gives no answer for the list of files. (Not by having the browser refuse the request: the test
+  // browser for WebKit does not do that for a page that a worker answers for.)
   await board.hush('exv2-store');
   await board.hush('exv2-meta');
-  await context.route('**/release.json', route => route.abort('internetdisconnected'));
+  await server.ctl('/__refuse?path=' + encodeURIComponent('/v2/release.json'));
   await page.goto(server.v2);
   await failed(page);
   const f = await shellOf(page);
@@ -359,7 +361,7 @@ test('a store that stops answering when the server cannot say which build it has
   expect.soft(await board.marks(), 'both caches are as they were').toEqual(['test-silent-exv2-meta', 'test-silent-exv2-store']);
 
   // With the connection back, the server says which build it has, and now both are deleted and filled again.
-  await context.unroute('**/release.json');
+  await server.ctl('/__refuse?path=');
   await page.click('#retry');
   await started(page);
   const s = await shellOf(page);
@@ -725,7 +727,8 @@ test('another site has asked all caches at once while one was silent: v2 runs fr
 // A page of the app is ended, as a phone does when it runs short of memory,
 // while it writes to the store without pause. Chromium then leaves the store
 // silent about once in four tries on a build machine. Fifteen tries, and if
-// it has not by then, the test says so and checks nothing.
+// it has not by then, there is nothing to check: the test is then reported
+// as skipped, with that reason, and not as passed.
 async function reallySilent(context, server, A) {
   let page = await context.newPage();
   await page.goto(server.v2);
@@ -759,9 +762,8 @@ async function reallySilent(context, server, A) {
     if (!silent) { await page.goto(server.v2); await started(page); }
   }
   if (!silent) {
-    test.info().annotations.push({ type: 'note', description: `Chromium did not leave the store silent in ${tries} tries, so nothing was checked.` });
     console.log(`Chromium did not leave the store silent in ${tries} tries.`);
-    return null;
+    test.skip(true, `Chromium did not leave the store silent in ${tries} tries, so there was nothing to check`);
   }
   console.log(`Chromium left the store silent at try ${tries}.`);
   return { page, probe, storeAnswers };
@@ -771,9 +773,7 @@ test('Chromium: a page ended while it writes can leave the store silent, and the
   test.skip(browserName !== 'chromium', 'only Chromium is known to do this');
   const A = server.build('A', 1000);
   await server.serve(A);
-  const left = await reallySilent(context, server, A);
-  if (!left) return;
-  const { page, storeAnswers } = left;
+  const { page, storeAnswers } = await reallySilent(context, server, A);
 
   const before = Date.now();
   await page.goto(server.v2);
@@ -807,9 +807,7 @@ test('Chromium: one question to all caches while the store is silent, and no cac
   test.skip(browserName !== 'chromium', 'only Chromium is known to do this');
   const A = server.build('A', 1000);
   await server.serve(A);
-  const left = await reallySilent(context, server, A);
-  if (!left) return;
-  const { page, probe } = left;
+  const { page, probe } = await reallySilent(context, server, A);
 
   // Another site's worker, as most are written. v2 itself never asks this.
   await probe.evaluate(() => { caches.match('/exercises/anything'); });

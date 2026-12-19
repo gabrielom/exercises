@@ -342,7 +342,7 @@ const test = base.test.extend({
   server: async ({ serverProcess, tmp }, use) => {
     const origin = serverProcess;
     const ctl = p => fetch(origin + p).then(r => r.text());
-    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=']) await ctl(p); };
+    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=', '/__refuse?path=']) await ctl(p); };
     await ctl('/__root?to=' + encodeURIComponent(REPO));
     await ctl('/__v2?to=');
     await calm();
@@ -373,7 +373,7 @@ const test = base.test.extend({
   // What went wrong in any page of this test: errors, and requests to anywhere
   // else. Every test gets it, asked for or not.
   //
-  // An error is an exception nobody caught. WebKit also writes three failures
+  // An error is an exception nobody caught. WebKit also writes four failures
   // of its own to the console as errors of the page's script, whether or not a
   // script dealt with them, and Playwright cannot tell those from exceptions:
   //   "Cache API operation failed: Context is stopped"
@@ -390,6 +390,16 @@ const test = base.test.extend({
   //       the browser was fetching a worker's file for itself when the page
   //       went somewhere else (WebCore, ThreadableLoader.cpp, logError; what a
   //       script fetches reads "Fetch API cannot load" and stays an error)
+  //   "FetchEvent.respondWith received an error: TypeError: Load failed"
+  //   "Cannot load http://…/v2/."
+  //       the app was opened, the worker had to pass the request for the page
+  //       on, and there was no network. The first is what the worker's fetch()
+  //       was rejected with, in WebKit's words (WebCore, FetchEvent.cpp,
+  //       promiseIsSettled: the reason as a string). The second names the page
+  //       that did not come. Both are written by WebKit,
+  //       ServiceWorkerClientFetch.cpp, didFail, the second for whatever a
+  //       page did not ask for through fetch(). Only the app's own address is
+  //       listed: a script or a picture that does not come stays an error.
   // An exception reads "TypeError: …" there, and a promise nobody caught
   // "Unhandled Promise Rejection: …". So these lines, to the letter, are
   // listed apart as remarks, and everything else is an error. (Playwright
@@ -401,7 +411,7 @@ const test = base.test.extend({
       net.push([Date.now(), what, request.method() + ' ' + request.url().replace(server.origin, '') + (more && '  ' + more)]);
       if (net.length > 800) net.shift();
     };
-    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|FetchEvent\.respondWith received an error: Load failed|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.)$/;
+    const remark = /^(Cache API operation failed: Context is stopped|Connection terminated unexpectedly|FetchEvent\.respondWith received an error: (TypeError: )?Load failed|Cannot load https?: ?\/\S+\/sw\.js due to access control checks\.|Cannot load https?: ?\/\S+\/v2\/\.)$/;
     const watch = page => {
       page.on('pageerror', e => {
         const text = String(e);

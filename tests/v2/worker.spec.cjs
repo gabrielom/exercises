@@ -330,13 +330,25 @@ test('a server that is behind the device does not take the device back', async (
   await page.evaluate(async () => { for (const r of await navigator.serviceWorker.getRegistrations()) await r.unregister(); });
   expect.soft(await kept(), 'the worker is gone and the files are still there').toEqual(whole);
   await server.serve(A);
+  // The classic app is installed, and its worker is active: its scope holds
+  // v2's pages too. And the browser is slow to take a registration in, as
+  // WebKit was on GitHub's machine two times in five. A page that asked
+  // "is a worker ready" would then be told yes, of the classic app's, and
+  // would open the app once more before v2's own worker can answer for it.
+  await context.addInitScript(() => {
+    const real = ServiceWorkerContainer.prototype.register;
+    ServiceWorkerContainer.prototype.register = function (...args) {
+      return new Promise(resolve => setTimeout(resolve, 300)).then(() => real.apply(this, args));
+    };
+  });
   await page.goto(server.classic + '?classic=1');
   expect.soft(await kept(), 'and they are still there from the classic app\'s page').toEqual(whole);
+  await until(page, () => navigator.serviceWorker.getRegistration().then(r => !!(r && r.active && r.active.state === 'activated')));
   await page.goto(server.v2);
   await started(page);
   const s = await shellOf(page), st = await storeOf(page);
-  // The page registers the worker again, opens the app once more, and the
-  // worker answers with what the device has.
+  // The page registers the worker again, waits for it, opens the app once
+  // more, and the worker answers with what the device has.
   expect.soft(s.text, 'the device keeps running its newer build').toBe('stand-in B · release ' + B.release.id);
   expect.soft(st, 'and its store is as it was').toMatchObject({ active: B.release.id, next: null });
   expect.soft(s.install, 'nothing was downloaded').toBeNull();

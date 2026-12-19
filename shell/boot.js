@@ -526,6 +526,26 @@ async function myRelease() {
   return null;
 }
 
+// v2's own registration, as the browser hands it to this page (start asks for it).
+let registering = null;
+// Until v2's own worker is active, and no longer than the time given. This is
+// not "navigator.serviceWorker.ready". That promise is answered by any worker
+// whose scope holds this page, and the classic app's does: where the classic
+// app is installed and the browser has not taken v2's registration in yet, it
+// is answered at once, with the classic app's worker.
+function ownWorkerActive(ms) {
+  const active = Promise.resolve(registering).then(reg => !!reg && new Promise(resolve => {
+    const look = () => {
+      if (reg.active && reg.active.state === "activated") return resolve(true);
+      const coming = reg.installing || reg.waiting || reg.active;
+      if (!coming) return resolve(false);                       // it could not be installed
+      coming.addEventListener("statechange", look, { once: true });
+    };
+    look();
+  }), () => false);
+  return Promise.race([active, sleep(ms).then(() => false)]);
+}
+
 // This page and the files it is about to start do not belong together: the
 // page came from one build, by way of some cache, and the store or the server
 // holds another. Nothing is running yet, so open the app again, once, by an
@@ -538,7 +558,7 @@ async function startOver(why) {
     fail("v2 could not start", why + " The classic version still works.");
     return;
   }
-  if ("serviceWorker" in navigator) await Promise.race([navigator.serviceWorker.ready, sleep(3000)]).catch(() => {});
+  await ownWorkerActive(3000);
   location.replace(new URL("?again=" + Date.now(), SCOPE).href);
 }
 
@@ -554,8 +574,8 @@ async function start() {
 
   if ("serviceWorker" in navigator) {
     // updateViaCache "none": the worker file is always checked against the server.
-    navigator.serviceWorker.register(WORKER, { scope: SCOPE.pathname, updateViaCache: "none" })
-      .catch(e => shell.errors.push("worker: " + e.message));
+    registering = navigator.serviceWorker.register(WORKER, { scope: SCOPE.pathname, updateViaCache: "none" });
+    registering.catch(e => shell.errors.push("worker: " + e.message));
   }
 
   // A page that the worker opened from the store runs the release it was

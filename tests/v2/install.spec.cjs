@@ -177,27 +177,36 @@ test('if the start script never runs, the page itself offers a way out', async (
 
 // The classic app keeps the figures in a cache of its own, under the same
 // addresses. v2 takes a copy from there instead of downloading it again, but
-// only a copy that is, byte for byte, the file the build lists.
-test('a copy another app keeps under the same address is used only if it is the listed file', async ({ context, page, server, seen }) => {
+// only a copy that is, byte for byte, the file the build lists. It asks that
+// cache by its name. The caches of other sites at this address are not asked:
+// one question to all of them at once would wait for each of them, and one
+// that does not answer would hold the download up for good (silent.spec.cjs).
+test('a copy the classic app keeps under the same address is used only if it is the listed file', async ({ context, page, server, seen }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
-  const [changed, same] = Object.keys(A.release.figures.files);
+  const [changed, same, elsewhere] = Object.keys(A.release.figures.files);
   const address = name => new URL(A.release.figures.base + name, server.v2).href;
   const bytes = name => fs.readFileSync(path.join(REPO, 'img', 'gen', name));
   const flipped = Buffer.from(bytes(changed));
   flipped[flipped.length >> 1] ^= 1;                              // the same length, and not the same picture
   // Some page of this origin that is not v2 (the server has nothing at this
-  // address), in a tab of its own, and it stays open with its cache: WebKit's
+  // address), in a tab of its own, and it stays open with its caches: WebKit's
   // test browser keeps a profile in memory, and there a cache that no page and
   // no worker has open forgets what is in it. On a device it is on disk.
   const other = await context.newPage();
   await other.goto(server.origin + '/another-app');
-  await other.evaluate(async entries => {
-    window.cache = await caches.open('another-app');
-    for (const [url, base64] of entries) {
-      await window.cache.put(url, new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/webp' } }));
-    }
-  }, [[address(changed), flipped.toString('base64')], [address(same), bytes(same).toString('base64')]]);
+  await other.evaluate(async ([classic, another]) => {
+    const fill = async (name, entries) => {
+      const cache = await caches.open(name);
+      for (const [url, base64] of entries) {
+        await cache.put(url, new Response(Uint8Array.from(atob(base64), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/webp' } }));
+      }
+      return cache;
+    };
+    window.cache = await fill('exercises-v100', classic);           // named as the classic app names its caches
+    window.another = await fill('another-app', another);
+  }, [[[address(changed), flipped.toString('base64')], [address(same), bytes(same).toString('base64')]],
+    [[address(elsewhere), bytes(elsewhere).toString('base64')]]]);
 
   await server.requests();
   await page.goto(server.v2);
@@ -207,12 +216,13 @@ test('a copy another app keeps under the same address is used only if it is the 
   // The figures only: a thumbnail has its figure's name, in a folder of its own.
   const asked = (await server.requests()).map(r => r.path).filter(p => p.includes('/img/gen/'));
   const listed = name => A.release.figures.files[name].sha256;
-  expect.soft(s.figuresStored.reused, 'one picture was taken from the other cache').toBe(1);
+  expect.soft(s.figuresStored.reused, 'one picture was taken from the classic app\'s cache').toBe(1);
   expect.soft(asked.filter(p => p.includes('/' + same)), 'and not asked of the server').toEqual([]);
   expect.soft(asked.filter(p => p.includes('/' + changed)).length, 'the one that is not the listed file was fetched instead').toBe(1);
+  expect.soft(asked.filter(p => p.includes('/' + elsewhere)).length, 'and so was the one that only another site\'s cache has').toBe(1);
   expect.soft(await storedAs(page, listed(changed)), 'so the store holds the picture the build lists').toBe(listed(changed));
   expect.soft(await storedAs(page, listed(same)), 'and the one it took over is the listed file too').toBe(listed(same));
-  expect.soft(await other.evaluate(async () => (await window.cache.keys()).length), 'the other app\'s cache is as it was').toBe(2);
+  expect.soft(await other.evaluate(async () => [(await window.cache.keys()).length, (await window.another.keys()).length]), 'the other caches are as they were').toEqual([2, 1]);
   expect.soft(s.errors, 'nothing went wrong in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

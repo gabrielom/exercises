@@ -147,7 +147,7 @@ const shellOf = page => page.evaluate(() => {
   return {
     release: s.release && s.release.id, waiting: s.waiting && s.waiting.id, controlled: s.controlled, install: s.install,
     marks: s.marks, errors: s.errors, failed: s.failed || null, values: s.values, figuresStored: s.figuresStored || null,
-    update: s.update, snapshot: s.snapshot,
+    update: s.update, snapshot: s.snapshot, silent: s.silent,
     text: document.getElementById('standin') ? document.getElementById('standin').textContent : null,
     status: document.getElementById('status').textContent, detail: document.getElementById('detail').textContent,
     worker: navigator.serviceWorker.controller ? navigator.serviceWorker.controller.scriptURL : null,
@@ -224,6 +224,26 @@ async function checkForUpdate(page) {
   await until(page, before => !('update' in globalThis.__exv2) || (!!globalThis.__exv2.update && globalThis.__exv2.update.at > before), before);
 }
 const closePanel = page => page.click('#closePanel');
+const openPanel = async page => { await page.click('#openPanel'); await page.waitForSelector('#copyReport'); };
+const panelText = page => page.evaluate(() => document.getElementById('panel').innerText);
+// The report as the screen would copy it. The clipboard is the browser's; the
+// test stands in for it, so that both browsers are asked the same thing.
+async function copiedReport(page) {
+  await page.evaluate(() => {
+    globalThis.__copied = null;
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { globalThis.__copied = text; } }, configurable: true });
+  });
+  await page.click('#copyReport');
+  await until(page, () => !!globalThis.__copied);
+  return JSON.parse(await page.evaluate(() => globalThis.__copied));
+}
+// What a page's worker says about itself. Milestone 0's does not say "worker".
+const workerOf = page => page.evaluate(() => new Promise(resolve => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = e => resolve(e.data);
+  setTimeout(() => resolve(null), 3000);
+  navigator.serviceWorker.controller.postMessage({ type: 'state' }, [channel.port2]);
+}));
 
 // The served name of a source file in a build ("app/late.mjs" → "app/late.<hash>.mjs").
 const served = (build, name) => (build.release.names ? build.release.names[name] : name);
@@ -246,7 +266,8 @@ async function leftBehind(context, server, net) {
   const lines = [];
   for (const page of context.pages()) {
     const state = await Promise.race([
-      page.evaluate(async own => {
+      page.evaluate(async () => {
+        const own = (document.querySelector('script[src*="boot."]') || {}).src || '';
         const within = (promise, ms) => Promise.race([promise.catch(e => 'failed: ' + String(e)), new Promise(done => setTimeout(() => done('no answer in ' + ms + ' ms'), ms))]);
         const asked = async address => {
           const t0 = performance.now(), stop = new AbortController();
@@ -274,12 +295,14 @@ async function leftBehind(context, server, net) {
             update: s.update, repaired: s.repaired, waiting: s.waiting ? s.waiting.id : null,
           },
         };
-      }, await page.evaluate(() => (document.querySelector('script[src*="boot."]') || {}).src || '').catch(() => '')),
+      }),
+      // A page that is still on its way somewhere answers nothing, and would keep the test from ending.
       sleep(12000).then(() => 'no answer from the page in 12 s'),
     ]).catch(e => 'could not be asked: ' + String(e.message || e).split('\n')[0]);
     lines.push('page ' + page.url().replace(server.origin, '') + '  ' + JSON.stringify(state));
   }
-  const { now, dead, recent } = await server.ctl('/__recent').then(JSON.parse, () => ({ now: Date.now(), dead: '?', recent: [] }));
+  const { now, dead, recent } = await Promise.race([server.ctl('/__recent').then(JSON.parse), sleep(5000).then(() => { throw new Error('no answer'); })])
+    .catch(() => ({ now: Date.now(), dead: '?', recent: [] }));
   const ago = at => (((now - at) / 1000).toFixed(2) + ' s').padStart(10);
   // The 244 pictures on their way into the store would fill both lists.
   const picture = /\/img\/(gen|thumb)\/[^?]+\?sha=/;
@@ -417,5 +440,5 @@ const test = base.test.extend({
 
 module.exports = {
   test, expect: base.expect, REPO, sleep, until, started, failed, settled, shellOf, storeOf, copiesOf, copiesIn, hasFile, storedAs,
-  writeMeta, lateOf, checkForUpdate, closePanel, served, fetched, otherShell, withPicture, sha256,
+  writeMeta, lateOf, checkForUpdate, closePanel, openPanel, panelText, copiedReport, workerOf, served, fetched, otherShell, withPicture, sha256,
 };

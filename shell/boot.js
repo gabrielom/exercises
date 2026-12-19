@@ -18,6 +18,8 @@ const CODE = "exv2-code";
 const storeKey = sha => new URL("_store/" + sha, SCOPE).href;
 const metaKey = name => new URL("_meta/" + name + ".json", SCOPE).href;
 const WORKER = new URL("sw.js", SCOPE).href;
+// Every cache the classic app has ever made is named like this (its sw.js).
+const CLASSIC = /^exercises-v\d+$/;
 // v2's own worker, if it answers for this page. On a first visit the page may
 // still be answered by the classic app's worker, whose scope contains ours.
 const ours = () => {
@@ -67,6 +69,7 @@ const shell = globalThis.__exv2 = {
   snapshot: null,        // the copy of the stored data made before this build first started, if this launch made one
   figures: [], figureBase: "../img/gen/", thumbs: [], thumbBase: "../img/thumb/", fonts: {},
   controlled: false,     // whether v2's own worker answers this page's requests
+  silent: [],            // caches that let a question go unanswered, as this page and the worker found them
   lastVisit: null,       // the visit before this one, if the system ended it while it was in view
   errors: [],
   removed: false,        // set when v2 is being taken off this device: from then on nothing is written
@@ -256,14 +259,64 @@ function missingFeatures() {
   return missing;
 }
 
+// ————— a cache that does not answer —————
+// The rule of sw.js, where the reason is told: no question to a cache waits
+// longer than PATIENCE, and a cache that has let one go unanswered is not
+// asked again until that answer comes. An error from here carries the cache's
+// name in "silent". shell.silent lists the caches, the worker's finds included.
+const PATIENCE = 4000;
+const silent = new Map();                                       // cache name → the question still open
+let workerSilent = [];                                          // the worker's list, as it last told it
+function listSilent() {
+  const now = [...new Set([...silent.keys(), ...workerSilent])];
+  if (now.join() === shell.silent.join()) return;
+  shell.silent = now;
+  shell.changed();
+}
+// Any answer from a cache, an error too, says that it answers again.
+function answers(name) {
+  if (!silent.has(name) && !workerSilent.includes(name)) return;
+  silent.delete(name);
+  workerSilent = workerSilent.filter(n => n !== name);
+  listSilent();
+}
+const unanswered = name => Object.assign(new Error("the browser's cache did not answer (" + name + ")"), { silent: name });
+function within(name, question) {
+  if (silent.has(name)) return Promise.reject(unanswered(name));
+  return new Promise((resolve, reject) => {
+    const open = question();
+    const timer = setTimeout(() => { silent.set(name, open); listSilent(); reject(unanswered(name)); }, PATIENCE);
+    const settle = pass => value => { clearTimeout(timer); answers(name); pass(value); };
+    open.then(settle(resolve), settle(reject));
+  });
+}
+// What the worker has found silent it has just waited for, and this page does
+// not wait for it a second time. The cache is asked all the same, with nobody
+// waiting: its answer, when it comes, is what says that it is back.
+function noteSilent(fromWorker) {
+  if (!Array.isArray(fromWorker)) return;
+  workerSilent = fromWorker.filter(name => typeof name === "string" && name.startsWith("exv2-"));
+  for (const name of workerSilent) {
+    if (silent.has(name)) continue;
+    const open = caches.has(name).then(there => there && caches.open(name).then(cache => cache.keys()));
+    silent.set(name, open);
+    const back = () => { if (silent.get(name) === open) answers(name); };
+    open.then(back, back);
+  }
+  listSilent();
+}
+// One question to one cache, opened each time: the name may mean another
+// cache by now, if v2 was removed and installed again in another window.
+const asked = (name, question) => within(name, async () => question(await caches.open(name)));
+
 // ————— the store —————
 async function readMeta(name) {
-  const hit = await (await caches.open(META)).match(metaKey(name));
+  const hit = await asked(META, meta => meta.match(metaKey(name)));
   return hit ? hit.json() : null;
 }
 async function writeMeta(name, release) {
-  await (await caches.open(META)).put(metaKey(name),
-    new Response(JSON.stringify(release), { headers: { "content-type": "application/json" } }));
+  await asked(META, meta => meta.put(metaKey(name),
+    new Response(JSON.stringify(release), { headers: { "content-type": "application/json" } })));
 }
 
 async function fetchRelease() {
@@ -302,10 +355,12 @@ const KEEPS_COMPILED = !!navigator.userAgentData && (navigator.userAgentData.bra
 // Sizes are the files' real sizes. onProgress also gets the encoding the server
 // used ("gzip", "br" or ""), so the caller can say how much crosses the network.
 async function download(files, onProgress = () => {}, parallel = 4) {
-  const store = await caches.open(STORE);
+  // One question at a time, each with its own time limit: a store that is
+  // asked for a few hundred files is busy, not silent.
+  const store = await asked(STORE, cache => cache);
   const todo = [];
   for (const f of files) {
-    if (!(await store.match(storeKey(f.sha256)))) todo.push(f);
+    if (!(await within(STORE, () => store.match(storeKey(f.sha256))))) todo.push(f);
   }
   const total = todo.reduce((n, f) => n + f.size, 0);
   let done = 0, encoding = "", reused = 0, whole = 0;
@@ -319,17 +374,26 @@ async function download(files, onProgress = () => {}, parallel = 4) {
   const loaded = new Set(performance.getEntriesByType("resource").map(e => e.name));
   const opened = FROM_STORE ? null : location.href.split("#")[0];
 
+  // Where the device may hold a copy under the same address: the classic app's
+  // cache, which has the figures, and Chrome's copy of the WebAssembly files.
+  // They are asked by name. One question to all caches at once ("caches.match")
+  // waits for every cache of this address, other sites' too, and one of them
+  // that does not answer would hold up this download for good.
+  const elsewhere = !todo.length ? []
+    : (await within("the list of caches", () => caches.keys()).catch(() => [])).filter(name => name === CODE || CLASSIC.test(name));
+
   // A copy the device already holds under the same address. It is used only if
   // its hash is right.
   async function alreadyHere(f) {
-    try {
-      // In another cache: in practice the classic app's copy of the figures.
-      const hit = await caches.match(f.url);
-      if (hit && hit.ok) {
-        const bytes = new Uint8Array(await hit.arrayBuffer());
-        if (await right(f, bytes)) return bytes;
-      }
-    } catch { /* no such copy */ }
+    for (const name of elsewhere) {
+      try {
+        const hit = await within(name, () => caches.match(f.url, { cacheName: name }));
+        if (hit && hit.ok) {
+          const bytes = new Uint8Array(await hit.arrayBuffer());
+          if (await right(f, bytes)) return bytes;
+        }
+      } catch { /* no such copy there, or no answer */ }
+    }
     try {
       // In the browser's own cache, whatever its age, and without asking the
       // server: "only-if-cached" answers from that cache or not at all.
@@ -391,13 +455,13 @@ async function download(files, onProgress = () => {}, parallel = 4) {
     } else {
       ({ bytes, keep } = await fromNetwork(f));
     }
-    await store.put(storeKey(f.sha256), new Response(bytes, {
+    await within(STORE, () => store.put(storeKey(f.sha256), new Response(bytes, {
       headers: { "content-type": typeOf(f.path), "content-length": String(bytes.length) },
-    }));
+    })));
     if (keep) {
       // Beside the checked copy, never instead of it: the worker serves this
       // one when it is there, and the other one always works.
-      try { await (await caches.open(CODE)).put(f.url, keep); whole++; } catch { keep.body.cancel().catch(() => {}); }
+      try { await asked(CODE, code => code.put(f.url, keep)); whole++; } catch { keep.body.cancel().catch(() => {}); }
     }
   }
 
@@ -441,6 +505,10 @@ async function tellWorker(message) {
   return worker ? ask(worker, message) : null;
 }
 
+// Whether the files on this device are out of reach: the store, or the note
+// of which build it holds, does not answer.
+const unstored = () => shell.silent.some(name => name === STORE || name === META);
+
 // The release this page was opened from: the one that lists this very start
 // script. The worker usually knows, because it answered the page's own request
 // from it. If it has been restarted since, or another window has started a
@@ -449,6 +517,7 @@ const lists = r => !!(r && r.files && r.files[ME]);
 async function myRelease() {
   const worker = ours();
   const answer = worker && await ask(worker, { type: "mine", boot: ME }, 1500);
+  if (answer) noteSilent(answer.silent);
   if (answer && lists(answer.release)) return answer.release;
   for (const name of ["active", "previous"]) {
     const r = await readMeta(name).catch(() => null);
@@ -494,6 +563,10 @@ async function start() {
   // says which release it belongs to: a first visit, a reload that went past
   // the worker, or a device whose store was left behind.
   let release = FROM_STORE ? await myRelease() : null;
+  // A build whose files the store does not hand over can only come from the
+  // server, and the server has the files of one build: its newest. So while
+  // the store is silent it is the server that says which build this page runs.
+  if (release && unstored()) release = null;
   if (!release) {
     // Fetch what the server has and the store lacks, with a bar that means it.
     status("Getting the app", "One download, then it starts from this device.");
@@ -511,18 +584,27 @@ async function start() {
       return;
     }
     const sizes = (release.totals && release.totals.start) || {};
-    const result = await download(startFiles(release), (done, total, encoding) => {
-      progress(done, total);
-      // The bar counts the files' real bytes. The text says what crosses the
-      // network, which is less when the server compresses.
-      const packed = encoding === "br" ? sizes.br : encoding === "gzip" ? sizes.gzip : 0;
-      const ratio = packed && sizes.size ? packed / sizes.size : 1;
-      if (total && !shell.failed) $("detail").textContent = mb(done * ratio) + " of " + mb(total * ratio) + " MB";
-    });
-    if (serving && serving.id !== release.id) await writeMeta("previous", serving);
-    if (!serving || serving.id !== release.id) await writeMeta("active", release);
-    await tellWorker({ type: "release-changed" });
-    shell.install = { first: !serving, ...result };
+    try {
+      const result = await download(startFiles(release), (done, total, encoding) => {
+        progress(done, total);
+        // The bar counts the files' real bytes. The text says what crosses the
+        // network, which is less when the server compresses.
+        const packed = encoding === "br" ? sizes.br : encoding === "gzip" ? sizes.gzip : 0;
+        const ratio = packed && sizes.size ? packed / sizes.size : 1;
+        if (total && !shell.failed) $("detail").textContent = mb(done * ratio) + " of " + mb(total * ratio) + " MB";
+      });
+      if (serving && serving.id !== release.id) await writeMeta("previous", serving);
+      if (!serving || serving.id !== release.id) await writeMeta("active", release);
+      await tellWorker({ type: "release-changed" });
+      shell.install = { first: !serving, ...result };
+    } catch (e) {
+      if (!e || !e.silent) throw e;
+      // A cache of v2 does not answer (sw.js tells how that comes about). The
+      // build is on the server all the same, and the server has just said
+      // which one: it runs from there this once. Nothing is noted, so the
+      // next start asks the store again.
+      shell.install = { first: !serving, files: 0, reused: 0, whole: 0, bytes: 0, encoding: "", ms: 0, stored: false };
+    }
     mark("installEnd");
   }
   try { sessionStorage.removeItem("exv2.again"); } catch { /* private mode */ }
@@ -581,7 +663,7 @@ async function snapshotBefore(release) {
 }
 
 // Nothing below is on the way to the first frame.
-const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet };
+const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, noteSilent };
 const panel = () => import("./diagnostics.js");
 
 async function afterStart(release) {
@@ -599,16 +681,19 @@ async function afterStart(release) {
     const got = await download(pictureFiles(release), () => {}, 3);
     shell.figuresStored = { ...got, at: Math.round(performance.now()) };
     shell.changed();
-  } catch (e) { shell.errors.push("pictures: " + e.message); }
+  } catch (e) {
+    // A store that does not answer is said on the Diagnostics screen, in words of its own.
+    if (!e || !e.silent) shell.errors.push("pictures: " + say(e));
+  }
   checkForUpdate().catch(() => {});
 }
 
 // Whether every file a release needs to start is in the store. The worker asks
 // the same before it lets a waiting release take over (sw.js, promote).
 async function whole(release) {
-  const store = await caches.open(STORE);
+  const store = await asked(STORE, cache => cache);
   for (const f of Object.values(release.files)) {
-    if (!(await store.match(storeKey(f.sha256)))) return false;
+    if (!(await within(STORE, () => store.match(storeKey(f.sha256))))) return false;
   }
   return true;
 }
@@ -640,7 +725,7 @@ async function lookForUpdate() {
   // Another window may have fetched one already. Its note counts only if the
   // release can start: the worker starts none that has a file missing.
   const noted = await readMeta("next").catch(() => null);
-  const next = noted && noted.seq > running.seq && await whole(noted) ? noted : null;
+  const next = noted && noted.seq > running.seq && await whole(noted).catch(() => false) ? noted : null;
   if (next) shell.waiting = next;
   $("updateDot").hidden = !shell.waiting;
   if (latest.id === running.id) return done("current");
@@ -658,14 +743,14 @@ async function lookForUpdate() {
       if (!got.files) break;
       if (pass === 3) throw new Error("files keep disappearing from the store");
     }
+    // Another window may have fetched the same release, or already started it.
+    const [active, waiting] = await Promise.all([readMeta("active"), readMeta("next")]);
+    if (!(active && active.id === latest.id) && !(waiting && waiting.id === latest.id)) await writeMeta("next", latest);
   } catch (e) {
     update.error = say(e);
     done("failed");
     throw e;
   }
-  // Another window may have fetched the same release, or already started it.
-  const [active, waiting] = await Promise.all([readMeta("active"), readMeta("next")]);
-  if (!(active && active.id === latest.id) && !(waiting && waiting.id === latest.id)) await writeMeta("next", latest);
   shell.waiting = latest;
   $("updateDot").hidden = false;
   return done("waiting");
@@ -694,6 +779,12 @@ $("failDetails").addEventListener("click", openPanel);
 start().catch(e => {
   shell.errors.push(say(e));
   const offline = navigator.onLine === false;
+  if (unstored()) {
+    // Not a first visit: what is stored here cannot be reached, and the network could not make up for it.
+    fail("v2 could not start", "The browser does not answer for the files kept on this device, and they could not be fetched instead ("
+      + say(e) + "). Closing the browser completely and opening it again puts that right. The classic version still works.");
+    return;
+  }
   fail(offline ? "v2 needs a connection the first time" : "v2 could not start",
     (offline ? "Nothing is stored on this device yet. " : say(e) + ". ") + "The classic version still works.");
 });

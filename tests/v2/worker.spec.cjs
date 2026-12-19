@@ -6,15 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, until, started, failed, settled, shellOf, storeOf, storedAs, lateOf, checkForUpdate, closePanel, served, fetched,
-  otherShell } = require('./support.cjs');
-
-// What a page's worker says about itself. Milestone 0's does not say "worker".
-const workerOf = page => page.evaluate(() => new Promise(resolve => {
-  const channel = new MessageChannel();
-  channel.port1.onmessage = e => resolve(e.data);
-  setTimeout(() => resolve(null), 3000);
-  navigator.serviceWorker.controller.postMessage({ type: 'state' }, [channel.port2]);
-}));
+  otherShell, workerOf } = require('./support.cjs');
 
 // The browser looks for a new worker file at the next visit; here it is told
 // to look now. Resolves when the new worker answers for the page. (Asking the

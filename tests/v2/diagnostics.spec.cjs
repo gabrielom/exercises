@@ -3,21 +3,8 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, copiesOf, checkForUpdate, closePanel } = require('./support.cjs');
-
-// The report as the screen would copy it. The clipboard is the browser's; the
-// test stands in for it, so that both browsers are asked the same thing.
-async function copiedReport(page) {
-  await page.evaluate(() => {
-    globalThis.__copied = null;
-    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async text => { globalThis.__copied = text; } }, configurable: true });
-  });
-  await page.click('#copyReport');
-  await until(page, () => !!globalThis.__copied);
-  return JSON.parse(await page.evaluate(() => globalThis.__copied));
-}
-const openPanel = async page => { await page.click('#openPanel'); await page.waitForSelector('#copyReport'); };
-const panelText = page => page.evaluate(() => document.getElementById('panel').innerText);
+const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, copiesOf, checkForUpdate, closePanel, openPanel, panelText,
+  copiedReport } = require('./support.cjs');
 
 test('the screen shows the build, the storage, the start and the browser, and copies it all as one report', async ({ page, server, seen, browserName }) => {
   // With the logic-only module, which comes from the committed v2/ folder.
@@ -365,9 +352,14 @@ test('a visit that the system ended is noticed at the next start', async ({ cont
   expect.soft((await endings(second)).length === 0 && (await second.evaluate(() => globalThis.__exv2.lastVisit)) === null
     && (await second.evaluate(() => Object.keys(JSON.parse(localStorage.getItem('exv2.diag.visits'))).length)) === 2,
   'a window that is still open is not taken for an ended visit').toBe(true);
+  await settled(second);
   await second.close();
 
-  // The app says what it is doing, and then the page dies.
+  // The app says what it is doing, and then the page dies. Not while it still
+  // writes to the store, though: in Chromium a page that is ended in the
+  // middle of a write can leave the cache silent, and what the app does then
+  // is the subject of silent.spec.cjs. Here the visit is what is looked at.
+  await settled(page);
   await page.evaluate(() => {
     globalThis.__exv2.report('doing', '"load all"');
     globalThis.__exv2.report('figures', '{"listed":122,"decoded":80}');

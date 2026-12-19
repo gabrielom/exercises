@@ -34,6 +34,14 @@
 # it now. The other met two lines that WebKit writes to the console by
 # itself when a page does not come. Those two run 20 times each, and the
 # suite 5 times.
+#
+# Seventh round: the second of the two passed 20 times out of 20. The first
+# failed 6 times in 26, and for the fault of the first round: its server cut
+# the connection for one file, the request had gone down a connection that
+# the browser had kept, the network library asked again and lost its footing
+# ("soup_session_feature_request_queued: assertion ... failed" this time).
+# The server now refuses the file with an answer. That test runs 20 times,
+# and the suite 5 times.
 
 name: webkit probe (temporary)
 
@@ -70,8 +78,8 @@ jobs:
           DEBUG: pw:browser
         run: |
           status=0
-          # The two tests that were put right.
-          npx playwright test --project webkit --repeat-each 20 -g "while there is no network is left as it is|cannot say which build it has" silent > probe.log 2>&1 || status=$?
+          # The test that was put right.
+          npx playwright test --project webkit --repeat-each 20 -g "cannot say which build it has" silent > probe.log 2>&1 || status=$?
           # What Playwright says about starting and stopping a browser is the same every time.
           grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
           echo "The test runner ended with $status."

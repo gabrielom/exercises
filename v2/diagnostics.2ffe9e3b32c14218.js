@@ -80,17 +80,19 @@ export function open(theShell, theTools) {
     });
   }
   whatIsKept().then(render);
-  // The worker asks the caches on its own account, and may know of a silent
-  // one that this page has not asked yet.
-  tools.tellWorker({ type: "state" }).then(state => { if (state) tools.noteSilent(state.silent); }).catch(() => {});
+  // The worker asks the caches on its own account. It may know of a silent
+  // one that this page has not asked yet, or have deleted one since the start.
+  tools.tellWorker({ type: "state" }).then(tools.noteWorker).catch(() => {});
   render();
 }
 
 // How this launch got its files: all from the device ("repeat"), a first
 // download ("first install"), a page that came over the network although the
-// device had a build already ("from the server"), or all over the network,
-// because the store on the device does not answer ("from the network").
-const unstored = () => (shell.install && shell.install.stored === false) || shell.silent.some(name => name === "exv2-store" || name === "exv2-meta");
+// device had a build already, or had one until its cache had to be deleted
+// ("from the server"), or all over the network with nothing stored, because
+// the browser does not answer for the caches ("from the network").
+const unstored = () => (shell.install && shell.install.stored === false) || shell.stuck
+  || shell.silent.some(name => name === "exv2-store" || name === "exv2-meta");
 const launchKind = () => (unstored() ? "from the network" : !shell.install ? "repeat" : shell.install.first ? "first install" : "from the server");
 
 // ————— this launch, kept with the ones before it —————
@@ -398,7 +400,7 @@ function classicStorage() {
 async function whatIsKept() {
   const kept = { files: null, compiled: [], copies: [], before: null, storage: await storageNow() };
   // Each cache by itself, and none of them waited for without end (boot.js, "a cache that does not answer").
-  const there = name => tools.within(name, () => caches.has(name));
+  const there = name => tools.within(tools.ALL, () => caches.has(name));
   try {
     if (await there("exv2-store")) kept.files = (await tools.asked("exv2-store", store => store.keys())).length;
   } catch (e) { kept.error = say(e); }
@@ -455,14 +457,18 @@ function keepMeasured() {
   const now = MEASURED.filter(settled);
   if (now.length) keep(Object.fromEntries(now.map(key => [key, shell.values[key]])));
 }
-// A cache that stopped answering answers again once the browser has been
-// closed and opened, and the report is usually copied after that.
+// A cache that stopped answering is deleted and filled again within the same
+// start, or answers again once the browser has been closed and opened. The
+// report is usually copied after that, so what happened is kept for it:
+// which caches, whether they were deleted, and whether none answered at all.
 function keepSilent() {
-  if (!shell.silent.length) return;
+  const caches = [...new Set([...shell.silent, ...shell.renewed])];
+  if (!caches.length && !shell.stuck) return;
   const gate = ls.get("exv2.diag.gate", {});
   const was = gate.measured && shell.release && gate.measured.release === shell.release.id ? gate.measured.silent : null;
-  if (was && was.caches.join() === shell.silent.join()) return;
-  keep({ silent: { at: new Date().toISOString(), caches: shell.silent } });
+  const now = { caches, renewed: shell.renewed.slice(), stuck: shell.stuck };
+  const same = was && ["caches", "renewed"].every(key => (was[key] || []).join() === now[key].join()) && !!was.stuck === now.stuck;
+  if (!same) keep({ silent: { at: new Date().toISOString(), ...now } });
 }
 // What an earlier visit of this build measured, and this one on top of it.
 function measured() {
@@ -603,7 +609,9 @@ function report() {
     frames: local.frames,
     session: { inViewMs: inView.now(), errors: shell.errors.length },
     update: shell.update,
-    silent: shell.silent,                             // caches that do not answer now; an earlier time is in gate.measured.silent
+    // Caches that do not answer now, whether none of this address does, and
+    // the ones deleted in this visit. An earlier time is in gate.measured.silent.
+    silent: shell.silent, stuck: shell.stuck, renewed: shell.renewed,
     kept: local.kept,
     tailCallBug: local.tailCall, serverHeaders: local.headers, logicOnly: local.logic,
     classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage },
@@ -678,7 +686,7 @@ function render() {
   const passing = checks.filter(c => c.state === "pass").length, failing = checks.filter(c => c.state === "fail").length;
   const [updateText, updateClass] = updateLine();
   const store = k && k.storage, snap = shell.snapshot;
-  const quiet = shell.silent;                         // caches that do not answer
+  const quiet = shell.silent, again = shell.renewed;  // caches that do not answer, and the ones that were deleted for it
 
   let html = `<div class="inner">
     <header><h2>Diagnostics</h2><button class="btn" id="closePanel" type="button">Done</button></header>
@@ -712,13 +720,17 @@ function render() {
     <div class="card">
       ${store ? row("This site keeps", `${size(store.usedBytes)} of ${size(store.quotaBytes)} allowed`) : row("This site keeps", k ? "the browser does not say" : "…")}
       ${store ? row("Kept when the device runs short of space", store.persisted === null ? "the browser does not say" : store.persisted ? "yes" : "not promised", store.persisted ? "good" : "") : ""}
-      ${quiet.includes("exv2-store") ? row("Files of v2", "the browser does not answer for them", "bad") : k && k.files != null ? row("Files of v2", String(k.files)) : ""}
+      ${shell.stuck || quiet.includes("exv2-store") ? row("Files of v2", "the browser does not answer for them", "bad") : k && k.files != null ? row("Files of v2", String(k.files)) : ""}
       ${k && k.compiled.length ? row("Compiled code kept for the next start", k.compiled.map(plain).join(", ")) : ""}
-      ${!quiet.length && v.silent ? row("The browser stopped answering once", `${day(v.silent.at)} · ${v.silent.caches.join(", ")}`) : ""}
+      ${again.length ? row("Deleted, because the browser had stopped answering for it", again.join(", ")) : ""}
+      ${!quiet.length && !shell.stuck && !again.length && v.silent ? row("The browser stopped answering once", `${day(v.silent.at)} · ${v.silent.stuck ? "for every cache of this address" : v.silent.caches.join(", ")}`
+        + (v.silent.renewed && v.silent.renewed.length ? " · deleted and made anew" : "")) : ""}
       ${s ? row("Your data in the classic app", (s.logEntries == null ? "no log yet" : count(s.logEntries, "log entry", "log entries")) + ` · ${size(s.bytesAsStored)} of about 5 MB`) : ""}
     </div>
     ${store && store.persisted === false ? '<div class="actions"><button class="btn" id="askPersist" type="button">Ask the browser to keep it</button></div>' : ""}
-    ${quiet.length ? `<p id="silentNote"><b>The browser has stopped answering for what is kept on this device</b> (${esc(quiet.join(", "))}). Your data is not in there and is not affected. Until the browser answers again, v2 runs from the network and cannot start without one. Closing the browser completely and opening it again puts this right.</p>` : ""}
+    ${shell.stuck ? `<p id="silentNote"><b>The browser has stopped answering for everything kept at this address.</b> Your data is not in there and is not affected. Until the browser has been closed completely and opened again, v2 runs from the network and cannot start without one.</p>`
+      : quiet.length ? `<p id="silentNote"><b>The browser has stopped answering for what is kept on this device</b> (${esc(quiet.join(", "))}). Your data is not in there and is not affected. ${unstored() ? "Until it answers again, v2 runs from the network and cannot start without one. " : ""}Closing the browser completely and opening it again puts this right.</p>` : ""}
+    ${again.length ? `<p id="renewedNote"><b>The browser had stopped answering for what v2 keeps on this device</b> (${esc(again.join(", "))}), so v2 deleted it. ${again.some(name => name !== "exv2-code") ? "The files were fetched again. " : ""}${again.includes("exv2-code") ? "The copy that lets Chrome start faster comes back with the next build. " : ""}Your data was not in there.</p>` : ""}
     <p>Only the size of your data is read here. v2 does not change the classic app's data.</p>
 
     <h3>Copies of your data</h3>
@@ -880,39 +892,31 @@ async function copyReport() {
 // Neither are the copies of the data (snapshot.js): whoever removes v2 because
 // a build went wrong is the one person who may need them.
 //
-// A cache that does not answer cannot be deleted, and asking makes it worse:
-// in Chromium the request to delete it then holds up every cache of this
-// address, the classic app's and other sites' with it, until the browser is
-// closed (docs/rewrite/M2.md, "A cache that stops answering"). So each of v2's
-// caches is asked a question first, and if one stays silent, nothing at all
-// is removed: half of v2 would be worse than all of it.
+// A cache that does not answer is deleted like any other: asked by itself,
+// the browser does that at once (docs/rewrite/M2.md, "A cache that stops
+// answering"). What may go unanswered is the request, when somebody at this
+// address has put a question to all caches at once. So the list of caches
+// and the first request to delete are given a time limit, and if either gets
+// no answer nothing at all is removed: half of v2 would be worse than all of it.
 async function removeV2() {
-  const refuse = name => {
-    local.notRemoved = "The browser does not answer for v2's files right now (" + name + "), so they cannot be taken away. "
+  const refuse = () => {
+    shell.removed = false;
+    local.notRemoved = "The browser does not answer for what is kept at this address right now, so v2's files cannot be taken away. "
       + "Close the browser completely, open the app again, and remove v2 then.";
     render();
   };
-  let ours = [];
-  try {
-    ours = (await tools.within("the list of caches", () => caches.keys())).filter(k => k.startsWith("exv2-"));
-  } catch (e) {
-    if (e && e.silent) return refuse(e.silent);       // anything else: no caches here
-  }
-  for (const name of ours) {
-    try {
-      await tools.asked(name, cache => cache.keys());
-    } catch (e) {
-      if (e && e.silent) return refuse(e.silent);     // a cache that answers with an error can be deleted all the same
-    }
-  }
+  if (shell.stuck) return refuse();
   shell.removed = true;                               // nothing is to be noted on the way out
+  const listed = globalThis.caches ? await tools.inTime(caches.keys(), tools.PATIENCE) : { value: [] };
+  if (!listed) return refuse();
+  const ours = (listed.value || []).filter(k => k.startsWith("exv2-"));   // an error: no caches here
+  if (ours.length && !(await tools.inTime(caches.delete(ours[0]), tools.PATIENCE))) return refuse();
   try {
     const regs = await navigator.serviceWorker.getRegistrations();
     await Promise.all(regs.filter(r => r.scope === SCOPE.href).map(r => r.unregister()));
   } catch { /* no workers here */ }
-  try {
-    for (const k of ours) await caches.delete(k);
-  } catch { /* no caches here */ }
+  // The first one answered, so the browser answers for these too.
+  for (const k of ours.slice(1)) await tools.inTime(caches.delete(k), tools.PATIENCE);
   try {
     for (const k of Object.keys(localStorage)) if (k.startsWith("exv2.")) localStorage.removeItem(k);
   } catch { /* private mode */ }

@@ -23,8 +23,8 @@
 // the other way round. The cache layouts above and the messages below are
 // therefore a format: change them only in ways an older page still understands.
 // What milestone 0 shipped is the base. previous.json, exv2-code and the fields
-// "boot", "worker" and "silent" in the messages came later, and nothing
-// depends on them.
+// "boot", "worker", "silent", "stuck" and "renewed" in the messages came
+// later, and nothing depends on them.
 
 const STORE = "exv2-store";
 const META = "exv2-meta";
@@ -42,27 +42,94 @@ const asJson = value => new Response(JSON.stringify(value), { headers: { "conten
 // (the system took the memory back, or the tab was closed), that write never
 // finishes, and every later question to the same cache waits behind it
 // (docs/rewrite/M2.md, "A cache that stops answering"). A worker that waited
-// too would show a blank page at every start.
+// too would show a blank page at every start. Three rules follow, here and
+// in the page (boot.js):
 //
-// So no question to a cache waits longer than PATIENCE, here or in the page.
-// A cache that has let a question go unanswered is not asked again until that
-// answer comes: until then every request goes to the network, as it does on a
-// device that has no store yet.
-const PATIENCE = 4000;
+// 1. No question waits longer than PATIENCE. While a cache is silent every
+//    request goes to the network, as it does on a device with no store yet.
+// 2. A cache is asked through its own handle: caches.open(name), and then
+//    the question. Never caches.match(). Put to the browser as a whole, with
+//    or without a cache's name, that question waits for the silent cache
+//    too, and while it waits the browser opens and deletes no cache of this
+//    address any more, for any site that lives here.
+// 3. A cache of v2 that stays silent is deleted (renew). Asked by itself,
+//    the browser does that at once, and a cache made under the same name
+//    afterwards answers. Nothing in these caches is the only copy of
+//    anything: the page fetches it again.
+const PATIENCE = 4000;                                           // for one question
+const SECOND_LOOK = 2000;                                        // for asking once more, and for the request to delete
+const ALL = "every cache of this address";
+const PROBE = new URL("_probe", SCOPE).href;                     // an address that no cache holds
 const silent = new Map();                                        // cache name → the question still open
+const mending = new Map();                                       // cache name → what is being done about it, while that lasts
+const renewed = [];                                              // caches deleted since this worker started: { cache, at }
+const stuck = new Set();                                         // questions to the browser as a whole that are still open
 const unanswered = name => Object.assign(new Error("the browser's cache did not answer (" + name + ")"), { silent: name });
+// The end of a question, or nothing once the time is up.
+const inTime = (question, ms) => new Promise(resolve => {
+  const timer = setTimeout(() => resolve(null), ms);
+  const end = key => value => { clearTimeout(timer); resolve({ [key]: value }); };
+  question.then(end("value"), end("error"));
+});
+// A question to the browser as a whole that got no answer: from then on
+// nothing is asked, until that answer comes.
+function hold(open) {
+  stuck.add(open);
+  const free = () => stuck.delete(open);
+  open.then(free, free);
+}
+// One question, under a cache's name, or under ALL when it is about the
+// caches as a whole (their names, whether one exists). Those are answered
+// also while a cache is silent, and are not once rule 2 has been broken by
+// anybody at this address.
 function within(name, question) {
-  if (silent.has(name)) return Promise.reject(unanswered(name));
+  if (stuck.size || silent.has(name)) return Promise.reject(unanswered(name));
   return new Promise((resolve, reject) => {
     const open = question();
-    const timer = setTimeout(() => { silent.set(name, open); reject(unanswered(name)); }, PATIENCE);
+    const timer = setTimeout(() => {
+      if (name === ALL) hold(open); else { silent.set(name, open); renew(name); }
+      reject(unanswered(name));
+    }, PATIENCE);
+    // Any answer from a cache, an error too, says that it answers.
     const settle = pass => value => { clearTimeout(timer); silent.delete(name); pass(value); };
     open.then(settle(resolve), settle(reject));
   });
 }
 // One question to one cache. Opened each time: a name may mean another cache
-// by now, if somebody has removed v2 in between.
+// by now, if this one was deleted in between.
 const asked = (name, question) => within(name, async () => question(await caches.open(name)));
+const there = name => within(ALL, () => caches.has(name));
+
+// What is done about a cache that let a question go unanswered. It is asked
+// once more, opened anew: it may only have been slow, and a page may have
+// deleted it in the meantime, so that the name means a new cache by now. If
+// that is not answered either, the cache is deleted. And if not even that is
+// answered, rule 2 has been broken at this address, by another site or by a
+// page of milestone 0, and nothing here can put it right: closing the
+// browser does.
+function renew(name) {
+  if (!mending.has(name)) {
+    const attempt = (async () => {
+      const back = () => silent.delete(name);
+      const again = caches.has(name).then(is => is && caches.open(name).then(cache => cache.match(PROBE)));
+      if (await inTime(again, SECOND_LOOK)) { back(); return "answers"; }
+      const asking = caches.delete(name);
+      const gone = await inTime(asking, SECOND_LOOK);
+      if (!gone) { hold(asking.then(back)); return "stuck"; }
+      back();
+      if (gone.value === true) renewed.push({ cache: name, at: Date.now() });   // false: a page was first
+      return "renewed";
+    })().catch(() => "failed");
+    mending.set(name, attempt);
+    attempt.then(() => mending.delete(name));
+  }
+  return mending.get(name);
+}
+// Until whatever is being put right has been: an event waits for this, so
+// that the browser does not stop the worker half way.
+const mended = () => Promise.all([...mending.values()]);
+// What a page is told about all this ("mine" and "state", below).
+const health = () => ({ silent: [...silent.keys()], stuck: stuck.size > 0, renewed: renewed.slice(-8) });
 
 async function readMeta(name) {
   const hit = await asked(META, cache => cache.match(metaKey(name)));
@@ -163,7 +230,7 @@ self.addEventListener("message", e => {
     active = null;
     previous = null;
     if (page) pinned.delete(page);
-    e.waitUntil(current().then(tie).then(r => answer({ id: r ? r.id : null, worker: 2 })));
+    e.waitUntil(current().then(tie).then(r => answer({ id: r ? r.id : null, worker: 2, ...health() })).then(mended));
   } else if (data.type === "mine") {
     // "Which release am I running?" A page can say which start script it runs
     // (boot). If the release being served does not list that file and the one
@@ -175,13 +242,16 @@ self.addEventListener("message", e => {
         const earlier = await before();
         r = earlier && earlier.files[data.boot] ? earlier : null;
       }
-      answer({ release: (await tie(r)) || null, worker: 2, silent: [...silent.keys()] });
+      answer({ release: (await tie(r)) || null, worker: 2, ...health() });
+      await mended();
     })());
   } else if (data.type === "state") {
-    // "silent" came with the time limit on the caches: the ones that do not answer.
+    // "silent", "stuck" and "renewed" came with the time limit on the caches:
+    // the ones that do not answer, whether none does, and the ones that had
+    // to be deleted.
     e.waitUntil(Promise.all([current(), readMeta("next").catch(() => null), before()])
       .then(([a, n, b]) => answer({ active: a ? a.id : null, next: n ? n.id : null, previous: b ? b.id : null, pages: pinned.size, worker: 2,
-        silent: [...silent.keys()] })));
+        ...health() })).then(mended));
   }
 });
 
@@ -198,15 +268,17 @@ self.addEventListener("fetch", e => {
     const path = url.pathname.slice(SCOPE.pathname.length) || "index.html";
     // Never from the store: the list of what is current, this file, and the store's own keys.
     if (path === "release.json" || path === "sw.js" || path.startsWith("_")) return;
-    if (req.mode === "navigate") {
-      e.respondWith(openApp(e, req, url));
-      return;
-    }
+    if (req.mode === "navigate") return respond(e, openApp(e, req, url));
   } else if (!url.pathname.startsWith(PICTURES)) {
     return;                                                       // not ours: the classic app, another site
   }
-  e.respondWith(entryFor(e.clientId, url).then(entry => serve(req, url, entry)));
+  respond(e, entryFor(e.clientId, url).then(entry => serve(req, url, entry)));
 });
+// The response, and after it time to put right a cache that went silent on the way.
+function respond(e, response) {
+  e.respondWith(response);
+  e.waitUntil(response.then(mended, mended));
+}
 
 // Opening the app: the one moment a waiting release may take over. The page
 // being opened is then tied to the release it was answered from.
@@ -231,8 +303,8 @@ async function serve(req, url, entry) {
       // own address. Chrome keeps compiled code only for such a response, and
       // gives it back only when it is served from the address it came from.
       if (url.pathname.endsWith(".wasm") && NAMED.test(url.pathname)) {
-        // Asked by name, and not opened: only Chrome has this cache.
-        const whole = await within(CODE, () => caches.match(req, { cacheName: CODE })).catch(() => null);
+        // Only Chrome has this cache, and opening it here would make it.
+        const whole = await there(CODE).then(is => is && asked(CODE, code => code.match(req))).catch(() => null);
         if (whole) return whole;
       }
       const hit = await asked(STORE, store => store.match(storeKey(entry.sha256)));
@@ -286,7 +358,7 @@ async function sweep(...releases) {
   for (const req of await within(STORE, () => store.keys())) {
     if (!keep.has(req.url)) await within(STORE, () => store.delete(req));
   }
-  if (await within(CODE, () => caches.has(CODE))) {
+  if (await there(CODE)) {
     const code = await asked(CODE, cache => cache);
     for (const req of await within(CODE, () => code.keys())) {
       if (!whole.has(req.url)) await within(CODE, () => code.delete(req));

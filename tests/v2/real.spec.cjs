@@ -200,6 +200,15 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
   await started(again);
   const o = await shellOf(again);
   expect.soft(o, 'with no network it starts from the device').toMatchObject({ failed: null, install: null, controlled: true });
+  // A report is copied at the end of a round on a device: after the app was
+  // closed and opened again, in airplane mode. This visit has measured nothing
+  // and cannot reach the host, and still shows what the first one found.
+  await again.click('#openPanel');
+  await until(again, () => /No network now/.test(document.getElementById('panel').textContent), null, 20000).catch(() => {});
+  const later = await again.evaluate(() => document.getElementById('panel').innerText);
+  expect.soft(later, 'a later visit still shows the pictures, the scroll test, the timer and the sets')
+    .toMatch(/Thumbnails decoded\s*\d+ of \d+ · \d+ ms · all in [\d.]+ s[\s\S]*Scrolling\s*[\d.]+% of \d+ frames[\s\S]*Timer\s*-?[\d.]+ ms late[\s\S]*Sets logged\s*7 · the last one 34 of ab iso hold/);
+  expect.soft(later, 'and what the host answered while there was a network').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*app\.wasm/);
   await server.ctl('/__dead?on=0');
 
   s = await shellOf(page);

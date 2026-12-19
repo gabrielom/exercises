@@ -31,11 +31,12 @@ https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
 - In the classic app, **History → Settings → Try v2** opens it. The first time
   it downloads about 4 MB with a progress bar; after that it starts from the
   device, offline too.
-- In v2, **‹ Classic** leads back, and **Measure** has a switch, "Open v2 when
-  the app starts". If v2 ever fails to start, the app opens the classic version
-  again by itself.
-- For now v2 is milestone 0: a spike that exists to be measured on real
-  devices. It reads the size of your stored data and changes none of it.
+- In v2, **‹ Classic** leads back, and **Diagnostics** has a switch, "Open v2
+  when the app starts". If v2 ever fails to start, the app opens the classic
+  version again by itself.
+- For now v2 is milestone 2: the real shell around a small app that exists to
+  be measured on real devices. It keeps a copy of your stored data on the
+  device before a new build first runs, and changes none of it.
 
 What each milestone found is in [`docs/rewrite/`](docs/rewrite/README.md).
 Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).
@@ -91,9 +92,13 @@ manifest.webmanifest  PWA manifest
 PLAN.html             project plan & full routine table
 docs/HANDOFF.md       initial reference handoff (from the original build thread)
 
-shell/                v2: hand-written start page, start script, worker, measurements
-spike/                v2: milestone 0's Kotlin modules (logic, platform, compose)
+shell/                v2: hand-written start page, start script, worker, copy of the data, diagnostics
+core/                 v2: the rules of the app in pure Kotlin, checked against the classic's own code
+spike/                v2: the small app for the gate and its Kotlin modules (logic, platform, compose)
+img/thumb/            v2: a 320 px copy of each figure, for the grid (tools/thumbnails.mjs makes them)
 tools/assemble-v2.mjs v2: builds the v2/ folder and its release.json
+tools/budget.mjs      v2: fails a build whose first install or update is over the size limit
+tools/diff-gen.mjs    v2: generates the cases the core is tested with, from the classic's js/
 v2/                   v2 as served. Generated: never edit it by hand
 tests/                browser tests (Playwright) and a server that behaves like Pages
 docs/rewrite/         what each milestone of the rewrite found

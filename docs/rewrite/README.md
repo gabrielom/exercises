@@ -15,8 +15,8 @@ installed app, and a switch leads from one to the other.
 | | Milestone | State | Notes |
 | --- | --- | --- | --- |
 | M0 | Spike and measurements | Built and measured in Chromium. Waiting for the reports from the iPhone, the iPad and the Mac. | [M0.md](M0.md) |
-| M1 | Core port | Written, and it agrees with the classic app's own code on 10,042 generated cases. Waiting for a run on the real backup file. | [M1.md](M1.md) |
-| M2 | Shell, offline, the gate | Not started. Milestone 0 built an early shell, so part of this exists. | |
+| M1 | Core port | Done. It agrees with the classic app's own code on 10,042 generated cases and on the real backup file. | [M1.md](M1.md) |
+| M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. Waiting for the gate on the iPhone, the iPad and the Mac. | [M2.md](M2.md) |
 | M3 | Grid and player | Not started | |
 | M4 | Routine | Not started | |
 | M5 | History, settings, sync | Not started | |
@@ -36,7 +36,7 @@ time, as they come up.
 | --- | --- | --- | --- |
 | 1 | What draws the screen | Option C: Compose screens inside a hand-written HTML shell. One interface on iPhone, iPad, Android phones and tablets, Mac, Windows and Linux. The gate after M2 can still reverse it. | 17 Dec 2026 |
 | 2 | Where the preview lives | Inside the app: `v2/` of this repository and this site, with its own worker and its own key prefix. Not a second repository. | 17 Dec 2026 |
-| 3 | The test bench | Open. The Measure report records each device and its system. | |
+| 3 | The test bench | Open. The Diagnostics report records each device and its system. | |
 | 4 | One set of screens for every platform | Yes | 17 Dec 2026 |
 | 5 | A long-term address | Open (M9) | |
 | 6 | Pins | Open (M8) | |
@@ -66,12 +66,14 @@ Also decided on 17 December 2026:
 
 | | |
 | --- | --- |
-| `shell/` | The start page, its script, the worker and the Measure panel. Hand-written. |
+| `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
 | `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player. No Compose and no browser. |
 | `spike/` | Milestone 0's Kotlin modules. `app/` and `platform/` replace them from M2 on. |
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |
+| `tools/budget.mjs` | Holds a build to the roadmap's size budget. |
+| `tools/thumbnails.mjs`, `img/thumb/` | The small copy of each figure that the grid shows, and what makes it. |
 | `tools/diff-gen.mjs`, `tools/diff/` | Run the classic app's own code on generated cases and write down what it does, for the core's tests. |
 | `tools/gen-catalog.mjs` | Writes the core's catalog from the classic app's `js/data.js`. |
 | `v2/` | What is served. Generated, never edited by hand. |
-| `tests/` | Browser tests, the measuring scripts, and a server that behaves like GitHub Pages. |
+| `tests/` | Browser tests (`tests/v2/`, in Chromium and WebKit), the measuring scripts, and a server that behaves like GitHub Pages. |
 | `CLAUDE.md` | The rules for every change, and how to build and test. |

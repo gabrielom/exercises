@@ -3,7 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, copiesOf, closePanel } = require('./support.cjs');
+const { test, expect, REPO, sleep, until, started, settled, shellOf, storeOf, copiesOf, checkForUpdate, closePanel } = require('./support.cjs');
 
 // The report as the screen would copy it. The clipboard is the browser's; the
 // test stands in for it, so that both browsers are asked the same thing.
@@ -193,6 +193,113 @@ test('the gate\'s first check is not passed by a start in a browser tab', async 
   await expect(first, 'the start with no network is measured and shown').toContainText(/1\. Starts with no network in 1 s or less\s*\d+ ms/);
   await expect(first, 'with the reason why it does not count').toContainText('in a browser tab: the gate asks for the installed app');
   expect.soft(await page.evaluate(() => document.querySelector('#panel .row.check > span').textContent), 'and the check stays open').toBe('open');
+});
+
+// The report is copied at the end of a round on a device: after the app was
+// closed and opened again, and often in airplane mode. What an earlier visit
+// of the same build measured has to be in it all the same, and the host can
+// only be asked while there is a network.
+test('what one visit measured is in the report of a later one, also with no network', async ({ page, server, context, seen }) => {
+  const withLogic = fs.existsSync(path.join(REPO, 'v2', 'release.json'));
+  const A = server.build('A', 1000, { logic: withLogic });
+  await server.serve(A);
+  // The browser says it is offline when the test says so.
+  await context.addInitScript(() => {
+    Object.defineProperty(Navigator.prototype, 'onLine', { get: () => localStorage.getItem('test.offline') !== '1', configurable: true });
+  });
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const kept = () => page.evaluate(() => (JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured) || {});
+
+  // The pictures are reported one by one while they are decoded. Only the
+  // result of "Load all" is kept: a write for every picture would land in the
+  // middle of the scroll test.
+  await page.evaluate(() => globalThis.__exv2.report('figures', JSON.stringify({ listed: 122, decoded: 40, thumbnails: 122, decodeMs: 300, decodedBytes: 16384000, transparentCorners: 40 })));
+  await sleep(200);
+  expect.soft((await kept()).figures, 'pictures still being decoded are not written down').toBeUndefined();
+  const all = { listed: 122, decoded: 122, thumbnails: 122, failed: 0, decodeMs: 900, loadAllMs: 1200, decodedBytes: 49971200, transparentCorners: 122 };
+  await page.evaluate(v => globalThis.__exv2.report('figures', JSON.stringify(v)), all);
+  await until(page, () => !!(JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).figures);
+
+  await openPanel(page);
+  await until(page, () => /release\.json/.test(document.getElementById('panel').textContent));
+  if (withLogic) {
+    await page.click('#runLogic');
+    await until(page, () => /Logic-only start/.test(document.getElementById('panel').textContent), null, 20000);
+  }
+  const first = await kept();
+  expect.soft(first.figures, 'the result of "Load all" is kept').toEqual(all);
+  expect.soft(first.serverHeaders.answers['release.json'], 'and what the host answered').toMatchObject({ status: 200 });
+  if (withLogic) expect.soft(first.logicOnly.startMs > 0, 'and the start of the logic-only module').toBe(true);
+  await closePanel(page);
+
+  // The app is closed and opened again, in airplane mode.
+  await page.evaluate(() => localStorage.setItem('test.offline', '1'));
+  await page.reload();
+  await started(page);
+  await until(page, () => !!globalThis.__exv2.figuresStored);     // no look for a newer build without a network
+  expect.soft(await page.evaluate(() => Object.keys(globalThis.__exv2.values)), 'this visit has measured nothing itself').toEqual(['standin']);
+  await openPanel(page);
+  await until(page, () => /No network now/.test(document.getElementById('panel').textContent));
+  let text = await panelText(page);
+  expect.soft(text, 'the screen still shows the pictures').toMatch(/Thumbnails decoded\s*122 of 122 · 900 ms · all in 1\.2 s/);
+  expect.soft(text, 'and what the host answered, and when it was asked').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
+  if (withLogic) expect.soft(text, 'and the logic-only module\'s start').toMatch(/Logic-only start\s*\d+ ms/);
+  const report = await copiedReport(page);
+  expect.soft(report.serverHeaders, 'this visit could not ask the host').toEqual({ offline: true });
+  expect.soft(report.gate.measured, 'the report carries what the earlier visit measured').toMatchObject({
+    release: A.release.id, figures: all, serverHeaders: { answers: { 'release.json': { status: 200 } } },
+  });
+  if (withLogic) expect.soft(report.gate.measured.logicOnly.startMs > 0, 'the logic-only module included').toBe(true);
+
+  // A network that leads nowhere: the browser says it is online, and no
+  // request gets through. That is no answer either, and it must not take the
+  // place of the one that was kept.
+  await closePanel(page);
+  await page.evaluate(() => localStorage.setItem('test.offline', '0'));
+  await server.ctl('/__dead?on=1');
+  await openPanel(page);
+  await sleep(600);
+  await until(page, () => !/Asking/.test(document.getElementById('panel').textContent));
+  expect.soft(await panelText(page), 'a host that cannot be reached is not an answer').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
+  expect.soft((await kept()).serverHeaders.answers['release.json'], 'and the answer that was kept stays').toMatchObject({ status: 200 });
+  expect.soft((await copiedReport(page)).serverHeaders['release.json'], 'the report says what this visit got').toEqual({ error: expect.any(String) });
+
+  // The network is back: the host is asked again when the screen is opened,
+  // not only once in a visit.
+  await closePanel(page);
+  await server.ctl('/__dead?on=0');
+  await openPanel(page);
+  await until(page, () => !/No network now|Asking/.test(document.getElementById('panel').textContent));
+  text = await panelText(page);
+  expect.soft(text, 'with a network again the host is asked again').toMatch(/THE HOST\s+index\.html/);
+  expect.soft((await copiedReport(page)).serverHeaders['release.json'], 'and the report has this visit\'s answer').toMatchObject({ status: 200 });
+
+  // Another build's measurements are not this build's. The newer build first
+  // runs with no network, so that it has nothing of its own to show yet.
+  const B = server.build('B', 2000, { logic: withLogic });
+  await server.serve(B);
+  await checkForUpdate(page);
+  await until(page, () => !!globalThis.__exv2.waiting);
+  await page.evaluate(() => localStorage.setItem('test.offline', '1'));
+  await page.reload();
+  await started(page);
+  await until(page, () => !!globalThis.__exv2.figuresStored);
+  expect.soft((await shellOf(page)).release, 'the newer build runs').toBe(B.release.id);
+  await openPanel(page);
+  await until(page, () => /Offline|No network now/.test(document.getElementById('panel').textContent));
+  text = await panelText(page);
+  expect.soft(text, 'and starts with nothing measured').toMatch(/Figures\s*tap Load all/);
+  expect.soft(text, 'and with nothing the host told the older build').toMatch(/THE HOST\s+Offline\s*not asked/);
+  if (withLogic) expect.soft(text, 'and with the logic-only module not run').toMatch(/Logic-only module \(option B\)\s*not run/);
+  expect.soft((await copiedReport(page)).gate.checks.map(c => c.state), 'its gate is open').toEqual(['open', 'open', 'open', 'open', 'open']);
+  await closePanel(page);
+  await page.evaluate(() => localStorage.setItem('test.offline', '0'));
+  await openPanel(page);
+  await until(page, () => (JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).release === globalThis.__exv2.release.id);
+  expect.soft(await kept(), 'what is kept from now on is its own, without the older build\'s pictures').toEqual({ release: B.release.id, at: expect.any(String), serverHeaders: expect.any(Object) });
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
 test('frames are counted by the page while the app runs its scroll test', async ({ page, server }) => {

@@ -67,7 +67,15 @@ export function open(theShell, theTools) {
   if (!local.device) describeDevice().then(render);
   if (!local.storage) { local.storage = classicStorage(); }
   if (!local.tailCall) { local.tailCall = { running: true }; setTimeout(() => { local.tailCall = tailCallProbe(); render(); }, 50); }
-  if (!local.headers) { local.headers = { running: true }; serverHeaders().then(h => { local.headers = h; render(); }); }
+  // The host is asked again each time the screen is opened, until it has answered.
+  if (!local.headers || !(local.headers.running || answered(local.headers))) {
+    local.headers = { running: true };
+    serverHeaders().then(h => {
+      local.headers = h;
+      if (answered(h)) keep({ serverHeaders: { at: new Date().toISOString(), answers: h } });
+      render();
+    });
+  }
   whatIsKept().then(render);
   render();
 }
@@ -303,6 +311,9 @@ async function serverHeaders() {
   }
   return out;
 }
+// Whether the host said anything: not when the browser knew it was offline,
+// and not when every request failed, as on a network that leads nowhere.
+const answered = h => !!h && !h.offline && !h.running && Object.values(h).some(x => x && x.status > 0);
 function pick(res) {
   const h = n => res.headers.get(n);
   return {
@@ -401,21 +412,25 @@ async function whatIsKept() {
 // VoiceOver can open an exercise and log a set. Each: { id, title, state, detail }
 // with state "pass", "fail" or "open".
 //
-// The first check asks for the app to be closed and opened again, so what the
-// app measured in one visit has to be there in the next: the scroll test, the
-// timer, the typing and the set that was logged are kept per build
-// ("exv2.diag.gate"), beside the marks and the longest visit.
-const MEASURED = ["scroll", "timer", "text", "logged"];
-function keepMeasured() {
+// The first check asks for the app to be closed and opened again, and a report
+// is often copied in a later visit than the one that measured. So what was
+// measured is kept per build ("exv2.diag.gate"), beside the marks and the
+// longest visit: what the app reported (the scroll test, the timer, the
+// typing, the set that was logged, the pictures once "Load all" is through)
+// and what this screen found out itself (the logic-only module, the host's
+// answers, which a visit with no network cannot ask for).
+const MEASURED = ["scroll", "timer", "text", "logged", "figures"];
+// The pictures are reported one by one as they are decoded, also while the
+// grid scrolls. Only the result of "Load all" is worth a write.
+const settled = key => shell.values[key] !== undefined && (key !== "figures" || shell.values.figures.loadAllMs > 0);
+function keep(values) {
   if (!shell.release || shell.removed) return;
-  const now = MEASURED.filter(key => shell.values[key] !== undefined);
-  if (!now.length) return;
   const gate = ls.get("exv2.diag.gate", {});
   const kept = gate.measured && gate.measured.release === shell.release.id ? gate.measured : { release: shell.release.id };
   let changed = false;
-  for (const key of now) {
-    if (JSON.stringify(kept[key]) === JSON.stringify(shell.values[key])) continue;
-    kept[key] = shell.values[key];
+  for (const [key, value] of Object.entries(values)) {
+    if (JSON.stringify(kept[key]) === JSON.stringify(value)) continue;
+    kept[key] = value;
     changed = true;
   }
   if (!changed) return;
@@ -423,13 +438,23 @@ function keepMeasured() {
   gate.measured = kept;
   ls.set("exv2.diag.gate", gate);
 }
+function keepMeasured() {
+  if (!shell.release) return;
+  const now = MEASURED.filter(settled);
+  if (now.length) keep(Object.fromEntries(now.map(key => [key, shell.values[key]])));
+}
+// What an earlier visit of this build measured, and this one on top of it.
+function measured() {
+  const record = ls.get("exv2.diag.gate", {}), r = shell.release;
+  return { ...(record.measured && r && record.measured.release === r.id ? record.measured : {}), ...(shell.values || {}) };
+}
 
 const TEN_MINUTES = 10 * 60 * 1000;
 function gateChecks() {
   const r = shell.release;
   const record = ls.get("exv2.diag.gate", {});
   // What this visit measured, and for the rest what an earlier visit of the same build did.
-  const v = { ...(record.measured && r && record.measured.release === r.id ? record.measured : {}), ...(shell.values || {}) };
+  const v = measured();
   const marks = record.marks || {};
   const installed = !!(shell.installed || shell.native);
   const where = installed ? "" : " (in a browser tab: the gate asks for the installed app)";
@@ -613,12 +638,16 @@ function frameBars(f) {
 function render() {
   const panel = $("panel");
   const scroll = panel.scrollTop;
-  const m = shell.marks, r = shell.release, v = shell.values, d = local.device, f = local.features, k = local.kept;
+  const m = shell.marks, r = shell.release, v = measured(), d = local.device, f = local.features, k = local.kept;
   const launches = ls.get("exv2.diag.launches", []);
   const repeats = launches.filter(l => l.kind === "repeat");
   const classic = ls.get("exdiag.classic");
   const paints = Object.fromEntries(performance.getEntriesByType("paint").map(p => [p.name, round(p.startTime)]));
-  const t = local.tailCall, h = local.headers, s = local.storage;
+  const t = local.tailCall, s = local.storage;
+  // With no answer from the host now, its answers of an earlier visit of this build.
+  const asked = v.serverHeaders, here = local.headers;
+  const h = here && !here.running && !answered(here) && asked ? asked.answers : here;
+  const logic = local.logic || v.logicOnly;
   const launchOn = ls.get("exv2.launch", null) === 1;
   const endings = ls.get("exv2.diag.endings", []);
   const checks = gateChecks();
@@ -691,7 +720,7 @@ function render() {
     <div class="card">${gateCard(checks)}</div>
 
     <h3>The spike</h3>
-    <p>Tap <b>Load all</b>, then <b>Scroll test</b>, then <b>Timer 10 s</b>, and type a word in the field. Then open an exercise, type a number and tap <b>Log set</b>. Each fills in a line here.</p>
+    <p>Tap <b>Load all</b>, then <b>Scroll test</b>, then <b>Timer 10 s</b>, and type a word in the field. Then open an exercise, type a number and tap <b>Log set</b>. Each fills in a line here, and the line stays when the app is closed and opened again.</p>
     <div class="card">
       ${v.figures ? row(v.figures.thumbnails ? "Thumbnails decoded" : "Figures decoded", `${v.figures.decoded} of ${v.figures.listed} · ${v.figures.decodeMs} ms${v.figures.loadAllMs ? " · all in " + (v.figures.loadAllMs / 1000).toFixed(1) + " s" : ""}`)
         + row("Held in memory", size(v.figures.decodedBytes))
@@ -722,14 +751,14 @@ function render() {
     <h3>The host</h3>
     <div class="card">
       ${h ? (h.running ? row("Asking", "…") : h.offline ? row("Offline", "not asked")
-          : Object.entries(h).map(([p, x]) => row(plain(p), x.error ? x.error : `${(x.contentType || "no type").replace(/;.*/, "")} · ${x.contentEncoding}${x.contentLength ? " · " + size(x.contentLength) : ""}`)).join("")) : ""}
+          : (asked && h === asked.answers ? row("No network now", "asked " + day(asked.at)) : "") + Object.entries(h).map(([p, x]) => row(plain(p), x.error ? x.error : `${(x.contentType || "no type").replace(/;.*/, "")} · ${x.contentEncoding}${x.contentLength ? " · " + size(x.contentLength) : ""}`)).join("")) : ""}
     </div>
 
     <h3>Extra tests</h3>
     <div class="card">
       ${local.compile ? Object.entries(local.compile.files).map(([p, x]) => row(plain(p), x.error ? x.error : `${size(x.bytes)} compiled in ${x.compileMs} ms`)).join("") : row("Compile both modules again", "not run")}
-      <div class="row"><b>Logic-only module (option B)</b><span id="logic-root">${local.logic ? esc(local.logic.shows) : "not run"}</span></div>
-      ${local.logic ? row("Logic-only start", local.logic.startMs + " ms") : ""}
+      <div class="row"><b>Logic-only module (option B)</b><span id="logic-root">${logic ? esc(logic.shows) : "not run"}</span></div>
+      ${logic ? row("Logic-only start", logic.startMs + " ms") : ""}
     </div>
     <div class="actions">
       <button class="btn" id="runCompile" type="button">Time the compile</button>
@@ -783,7 +812,10 @@ function render() {
   $("runCompile").onclick = async () => { note("Compiling…"); local.compile = await compileTest(); render(); };
   $("runLogic").onclick = async () => {
     note("Loading…");
-    try { local.logic = await logicTest(); } catch (e) { local.logic = { startMs: 0, shows: "failed: " + say(e) }; }
+    try {
+      local.logic = await logicTest();
+      keep({ logicOnly: { ...local.logic, at: new Date().toISOString() } });
+    } catch (e) { local.logic = { startMs: 0, shows: "failed: " + say(e) }; }
     render();
   };
   const toggle = () => {

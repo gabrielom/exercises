@@ -6,10 +6,12 @@ Two apps live here, served from one GitHub Pages site.
   is version 1.99 (build 100), has no build step, and is the app in daily use.
   It is also the specification for the rewrite.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
-  are `shell/` (hand-written HTML and JavaScript), `core/` (the rules of the
-  app in pure Kotlin, milestone 1) and the Gradle modules under `spike/`
-  (milestone 0; `platform/` and `app/` follow). It is served from `v2/`, which
-  is generated and never edited by hand.
+  are `shell/` (hand-written HTML and JavaScript: the start page, its script,
+  the worker, the copy of the stored data, Diagnostics), `core/` (the rules of
+  the app in pure Kotlin, milestone 1) and the Gradle modules under `spike/`
+  (the small app that the gate is measured with; `platform/` and `app/`
+  follow). It is served from `v2/`, which is generated and never edited by
+  hand.
 
 The plan is the roadmap, "Exercises Rewrite Roadmap" (milestones M0 to M11).
 What each milestone found is in `docs/rewrite/`.
@@ -38,14 +40,15 @@ From section 20 of the roadmap. They apply to v2 unless a rule names the classic
 Three more, learned in milestone 0:
 
 - `shell/sw.js` is not part of any release: the browser fetches it by itself,
-  so an older page can meet a newer worker. Its two caches and its messages
-  are a format. Change them only in ways an older page still understands.
+  so an older page can meet a newer worker. Its caches and its messages are a
+  format. Change them only in ways an older page still understands.
 - All `gabrielom.github.io` sites share one origin, and so one `localStorage`
   and one Cache Storage. Prefix every key and cache name (`exercises.`,
   `exercises-v<n>` for the classic; `exv2.`, `exv2-` for v2), and never delete
   what is not yours.
-- v2 reads the classic's stored data for its size only until the cutover
-  milestone. It writes nothing under `exercises.*`.
+- Until the cutover milestone v2 reads the classic's stored data for two
+  things only: its size, and the copy that `shell/snapshot.js` keeps on the
+  device. It writes nothing under `exercises.*`.
 
 Four more, learned in milestone 1:
 
@@ -63,20 +66,70 @@ Four more, learned in milestone 1:
 - What is fast on the JVM is not always fast as WebAssembly. A change to the
   core's reading or writing is measured on both (`SpeedTest`).
 
+Ten more, learned in milestone 2:
+
+- Every file except `index.html` and `sw.js` is served under a name that
+  carries the start of its hash. In `shell/` a file is called by its source
+  name, and `tools/assemble-v2.mjs` writes the served names in. Anything else
+  asks `release.json` (`names`). A file keeps a plain name only when the
+  browser asks for it by itself.
+- What v2 keeps on a device is a format, like the worker's messages: the
+  caches `exv2-store`, `exv2-meta` and `exv2-code`, the database
+  `exv2-snapshots`, and the keys under `exv2.`. A device may hold what any
+  earlier build left there. `exv2.data.` is set aside for the app's own data:
+  the copy of the data takes those keys and the classic's, and nothing else.
+- On a start from the device, the first frame waits for the browser check,
+  the worker's word on which build the page runs, the copy of the data (three
+  seconds at most) and the app. Downloads, repairs and the look for a newer
+  build come after it.
+- "Remove v2" deletes every key under `exv2.`, the app's own data included.
+  There is none yet. Before v2 first stores anything, it has to leave
+  `exv2.data.` alone or ask.
+- A waiting build starts by itself only while the app says nothing is running
+  (`__exv2.quiet`). Whatever the app gains that must not be interrupted (a
+  timer, a routine, a set half typed) has to make that false. This is rule 6.
+- What the Diagnostics report is to carry is kept for the build (`keep` in
+  `shell/diagnostics.js`). The report is copied visits after the measuring,
+  often with no network, by someone following steps on a phone.
+- After a change to a figure in `img/gen/`, run `node tools/thumbnails.mjs`
+  and commit `img/thumb/` with it. The build stops when the two disagree.
+- A build over its size budget fails (`tools/budget.mjs`). A limit is the
+  roadmap's, so raising one is a decision and not a fix.
+- The shell's tests fail on anything a page reports as an error. The lines
+  that WebKit writes to the console by itself are listed in
+  `tests/v2/support.cjs`, by their exact words. Add to that list only what
+  WebKit's source shows to be the browser's own remark. The test browser for
+  WebKit keeps its profile in memory, and a cache that no page and no worker
+  has open loses what is in it: a test that sets a cache up and comes back to
+  it keeps a second tab that holds it open.
+- Compose for the web writes `KeyboardType.Number` into the page as
+  `inputmode="number"`, which is not an input mode: ask for
+  `KeyboardType.Decimal` to get a number pad. Keys typed within one frame
+  reach an input filter as one change, so a filter takes out what it does not
+  want and keeps the rest. Typed keys reach their field at the next frame and
+  a tap is handled at once: whatever a tap makes the app read from a field is
+  read through `afterPendingInput` (`platform/`). What a screen reader is
+  told lives in a shadow root and follows the frame by a moment: a test finds
+  it with Playwright's locators and waits for it. A new field is tested in
+  the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
+  typed in one breath, and typed and tapped with nothing in between.
+
 ## Building v2
 
 ```
 ./gradlew :spike:logic:jvmTest
 ./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution
 node tools/assemble-v2.mjs        # writes v2/ and v2/release.json
+node tools/budget.mjs             # fails if the build is over its size budget
 ```
 
 Compose needs Google's Maven repository (`dl.google.com`). Where that host is
 not reachable, push the branch instead: the "v2 build" workflow builds with
 read-only access, and a second job commits `v2/` to the pushed branch (never
-to `main`). Pull that commit before working on. The core needs no Compose:
-add `-Pexercises.withoutCompose` to leave that module out, and `core/` builds
-and tests anywhere.
+to `main`). Wait for that commit and pull it before pushing again. A third
+job runs the shell's tests in Chromium and WebKit against the fresh build.
+The core needs no Compose: add `-Pexercises.withoutCompose` to leave that
+module out, and `core/` builds and tests anywhere.
 
 Pages serves `main`, so `v2/` reaches the live site by pull request. Squash
 when merging: the branch carries one copy of the built files per build.

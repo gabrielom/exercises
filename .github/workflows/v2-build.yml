@@ -58,11 +58,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Gradle's downloads are kept from one build to the next. The key they
+      # are kept under is made from the files named here, and this workflow's
+      # own file is one of them, so the cache is this job's and no other's.
+      # With the default key it was shared with "core tests": whichever job
+      # ended first saved it, that was the core's, and this build then fetched
+      # the libraries the core does not use from Maven Central at every run,
+      # until Maven Central answered that with "429 Too Many Requests". A key
+      # that hits is not saved again, so a cache has to be whole the first time.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle.properties
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/v2-build.yml
+
+      - name: Count the library files Gradle has kept
+        run: echo "KEPT=$(find ~/.gradle/caches/modules-2/files-2.1 -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
 
       - name: Test the logic on the JVM
         run: ./gradlew :spike:logic:jvmTest --stacktrace
@@ -77,6 +94,13 @@ jobs:
             echo "== $d"
             if [ -d "$d" ]; then find "$d" -type f -printf '%10s  %P\n' | sort -k2; else echo "(missing)"; fi
           done
+          # Nought, when the cache above was this job's own. More at every run
+          # means that the cache is not whole, and that each build asks the
+          # libraries' servers again.
+          now=$(find ~/.gradle/caches/modules-2/files-2.1 -type f 2>/dev/null | wc -l)
+          fetched="Gradle fetched $((now - KEPT)) library files for this build and had $KEPT from earlier ones."
+          echo "$fetched"
+          echo "$fetched" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Assemble v2/
         run: |

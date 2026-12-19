@@ -44,11 +44,19 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Gradle's downloads, kept under a key of this workflow's own: its file
+      # is one of those the key is made from. The "v2 build" workflow says why.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
           cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle.properties
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/core-tests.yml
 
       - name: Say which Node runs the classic app
         run: node --version

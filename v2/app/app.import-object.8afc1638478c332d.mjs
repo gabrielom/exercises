@@ -385,6 +385,7 @@ const js_code = {
             globalThis.__exv2lock = null;
             if (lock) lock.release().catch(() => {});
         })(),
+    'spike.platform.afterPendingInput' : (block) => void requestAnimationFrame(() => { block(); }),
     'spike.platform.jsFontUrl' : (weight) => ((globalThis.__exv2 && globalThis.__exv2.fonts) || {})[weight] || '',
     'spike.platform.jsFigureNames' : () => ((globalThis.__exv2 && globalThis.__exv2.figures) || []).join('|'),
     'spike.platform.jsFigureBase' : () => (globalThis.__exv2 && globalThis.__exv2.figureBase) || '../img/gen/',

@@ -66,7 +66,7 @@ Four more, learned in milestone 1:
 - What is fast on the JVM is not always fast as WebAssembly. A change to the
   core's reading or writing is measured on both (`SpeedTest`).
 
-Ten more, learned in milestone 2:
+Sixteen more, learned in milestone 2:
 
 - Every file except `index.html` and `sw.js` is served under a name that
   carries the start of its hash. In `shell/` a file is called by its source
@@ -101,7 +101,42 @@ Ten more, learned in milestone 2:
   WebKit's source shows to be the browser's own remark. The test browser for
   WebKit keeps its profile in memory, and a cache that no page and no worker
   has open loses what is in it: a test that sets a cache up and comes back to
-  it keeps a second tab that holds it open.
+  it keeps a second tab that holds it open. And what a test replaces in the
+  browser, it replaces on the prototype: a function hung on an object such as
+  `caches` is gone in WebKit once memory is tidied.
+- A test that needs a request to fail asks the test server (`/__dead`,
+  `/__refuse`, `/__drop` in `tests/server.mjs`), not Playwright: once a
+  worker answers for a page, the test browser for WebKit fetches past
+  `route`. And the server cuts a connection in place of an answer only when
+  it cuts them all. One request cut off on a connection that the browser had
+  kept is asked again by that browser's network library, which now and then
+  ends in "WebKit encountered an internal error" for every test after it
+  (`docs/rewrite/M2.md`, "WebKit, as its test browser showed it").
+- No question to one of the browser's caches waits without limit. In Chromium
+  a cache can stop answering until the browser is closed
+  (`docs/rewrite/M2.md`, "A cache that stops answering";
+  `node tests/silent-cache.cjs` shows it). In `shell/` every such question
+  goes through `within` or `asked`, which give it four seconds.
+- Never `caches.match`, with or without a cache's name. Open the cache and
+  ask its handle. Put to the browser as a whole, that question waits for a
+  silent cache too, and while it waits the browser opens and deletes no
+  cache of the address any more, for any site that lives there.
+- A silent cache is cured by deleting it or by closing the browser, and only
+  the second keeps what it held. So the store and the note of the build are
+  deleted in one place (`sound` in `shell/boot.js`), when the server has just
+  said which build it has and the files can be fetched again. Never without
+  that: a start with no network needs them. The worker deletes none but
+  Chrome's copy of the WebAssembly files, and nothing of v2 deletes a cache
+  that is not v2's.
+- The classic app's worker has all of v2 in its scope. v2's own worker is
+  told apart by its script (`ours` in `shell/boot.js`) and its registration by
+  its scope. `navigator.serviceWorker.ready` is answered by either, so the
+  shell does not ask it.
+- On GitHub each workflow that runs Gradle keeps its own cache of downloads:
+  `cache-dependency-path` names the workflow's own file. A cache that two
+  jobs share is saved by the one that ends first, and the other then fetches
+  its libraries at every run. The build's summary says how many files Gradle
+  fetched, and with a cache of its own that is none.
 - Compose for the web writes `KeyboardType.Number` into the page as
   `inputmode="number"`, which is not an input mode: ask for
   `KeyboardType.Decimal` to get a number pad. Keys typed within one frame
@@ -186,6 +221,7 @@ These measure and judge nothing. Their numbers are quoted in
 
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
+node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
 node tools/diff-speed.mjs                                 # the classic's data functions on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```

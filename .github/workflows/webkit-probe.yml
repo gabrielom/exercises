@@ -7,6 +7,11 @@
 # log, so that the cause can be read instead of guessed. It needs no Kotlin
 # build: the tests of the shell run a stand-in app, and take the logic-only
 # module from the v2/ that is committed.
+#
+# Second round: the test server now cuts its connections when it plays dead,
+# which is what the first round pointed to. The tests that are new or changed
+# since (a cache that stops answering, the classic app's copy of a picture)
+# run many times as well, because WebKit exists on GitHub's machine only.
 
 name: webkit probe (temporary)
 
@@ -45,6 +50,16 @@ jobs:
           status=0
           npx playwright test --project webkit --repeat-each 30 -g "what one visit measured|a store that has lost its page" > probe.log 2>&1 || status=$?
           # What Playwright says about starting and stopping a browser is the same every time.
+          grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
+          echo "The test runner ended with $status."
+
+      - name: Run the new and the changed ones, 15 times each
+        working-directory: tests
+        env:
+          DEBUG: pw:browser
+        run: |
+          status=0
+          npx playwright test --project webkit --repeat-each 15 -g "a store that stops answering|a newer build on the server while the store is silent|a first visit to a device whose store|a copy the classic app keeps" > probe.log 2>&1 || status=$?
           grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
           echo "The test runner ended with $status."
 

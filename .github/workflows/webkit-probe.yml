@@ -9,9 +9,14 @@
 # module from the v2/ that is committed.
 #
 # Second round: the test server now cuts its connections when it plays dead,
-# which is what the first round pointed to. The tests that are new or changed
-# since (a cache that stops answering, the classic app's copy of a picture)
-# run many times as well, because WebKit exists on GitHub's machine only.
+# which is what the first round pointed to. The two tests then passed 60 times
+# out of 60, with none of the network library's complaints in the log.
+#
+# Third round: the tests that are new since, many times, because WebKit exists
+# on GitHub's machine only. A cache that stops answering (the switch that the
+# tests use for it did not hold in WebKit in the second round), and a server
+# that is behind the device (it failed two times in five there, for a fault
+# that was the start page's own).
 
 name: webkit probe (temporary)
 
@@ -28,8 +33,8 @@ defaults:
     shell: bash
 
 jobs:
-  two-tests:
-    name: The two tests, 30 times each
+  new-tests:
+    name: The new tests, 20 times each
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -48,18 +53,8 @@ jobs:
           DEBUG: pw:browser
         run: |
           status=0
-          npx playwright test --project webkit --repeat-each 30 -g "what one visit measured|a store that has lost its page" > probe.log 2>&1 || status=$?
+          npx playwright test --project webkit --repeat-each 20 -g "a store that stops answering|a newer build on the server while the store is silent|a first visit to a device whose store|a server that is behind the device" > probe.log 2>&1 || status=$?
           # What Playwright says about starting and stopping a browser is the same every time.
-          grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
-          echo "The test runner ended with $status."
-
-      - name: Run the new and the changed ones, 15 times each
-        working-directory: tests
-        env:
-          DEBUG: pw:browser
-        run: |
-          status=0
-          npx playwright test --project webkit --repeat-each 15 -g "a store that stops answering|a newer build on the server while the store is silent|a first visit to a device whose store|a copy the classic app keeps" > probe.log 2>&1 || status=$?
           grep -v -E 'pw:browser (<launching>|<launched>|\[pid=[0-9]+\] <[a-z ]+>)' probe.log || true
           echo "The test runner ended with $status."
 

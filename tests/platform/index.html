@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <!-- The policy of v2's own page (shell/index.html), word for word: what the
+       platform module does has to work under it. A test holds the two together. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>The platform module, for its tests</title>
+</head>
+<body>
+  <!-- Not part of any release. tests/v2/platform.spec.cjs opens this page,
+       which loads the probe that Gradle builds from platform/probe, and asks
+       it to use the browser the way the app will. -->
+  <button id="tap" type="button">Tap</button>
+  <p id="state">loading</p>
+  <script type="module" src="start.mjs"></script>
+</body>
+</html>

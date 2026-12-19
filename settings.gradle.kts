@@ -33,6 +33,8 @@ dependencyResolutionManagement {
 rootProject.name = "exercises"
 
 include(":core")
+include(":platform")
+include(":platform:probe")
 include(":spike:logic")
 include(":spike:platform")
 

@@ -8,10 +8,11 @@ Two apps live here, served from one GitHub Pages site.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
   are `shell/` (hand-written HTML and JavaScript: the start page, its script,
   the worker, the copy of the stored data, Diagnostics), `core/` (the rules of
-  the app in pure Kotlin, milestone 1) and the Gradle modules under `spike/`
-  (the small app that the gate is measured with; `platform/` and `app/`
-  follow). It is served from `v2/`, which is generated and never edited by
-  hand.
+  the app in pure Kotlin, milestone 1), `platform/` (the browser's side of
+  the core's ports and the one module that calls JavaScript, milestone 3) and
+  the Gradle modules under `spike/` (the small app that the gate is measured
+  with; `app/` follows). It is served from `v2/`, which is generated and never
+  edited by hand.
 
 The plan is the roadmap, "Exercises Rewrite Roadmap" (milestones M0 to M11).
 What each milestone found is in `docs/rewrite/`.
@@ -149,6 +150,35 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
+Seven more, learned in milestone 3:
+
+- The body of a `js("…")` function is JavaScript that no compiler reads. Each
+  one in `platform/` is called by a test in a browser
+  (`tests/v2/platform.spec.cjs`, through the probe in `platform/probe`), and
+  where the classic app does the same thing, the test runs the classic app's
+  own code beside it.
+- A change to nothing but such a body leaves the `.wasm` file as it was. The
+  Kotlin plugin's optimise step counts that file as its only input, and kept
+  the old JavaScript in the distribution until the root `build.gradle.kts`
+  made it count the files beside it. Leave that block in until the plugin
+  does so by itself (`docs/rewrite/M3.md`, "A build that kept old
+  JavaScript").
+- Nothing in `platform/` throws at the core but `StorageException`. A device
+  without sound, vibration or a wake lock keeps silent, and what the browser
+  refused is there to be asked for (`refusal()`, `state()`, the counts).
+- Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
+  The sound and the vibration in it are the page's. The say over the screen
+  staying on is the engine's own, because the routine keeps running while the
+  player is opened and closed.
+- A chime marks a moment. What cannot sound within a second is taken back,
+  and nothing is ever left with the browser to be played when it wakes.
+- A browser's own word is not taken for the state of things where the thing
+  itself can be asked: sound that says "running" is asked whether its clock
+  moves, and a wake lock is asked whether it has been released.
+- A test waits for an outcome in the page and not for a time. Where something
+  has to happen within a time, the page's own timer does it in the same step
+  that starts the clock, so that a busy machine changes nothing.
+
 ## Building v2
 
 ```
@@ -163,8 +193,15 @@ not reachable, push the branch instead: the "v2 build" workflow builds with
 read-only access, and a second job commits `v2/` to the pushed branch (never
 to `main`). Wait for that commit and pull it before pushing again. A third
 job runs the shell's tests in Chromium and WebKit against the fresh build.
-The core needs no Compose: add `-Pexercises.withoutCompose` to leave that
-module out, and `core/` builds and tests anywhere.
+The core and the platform module need no Compose: add
+`-Pexercises.withoutCompose` to leave that module out, and `core/` and
+`platform/` build and test anywhere.
+
+A new Gradle module is a new entry in the npm lock file
+(`kotlin-js-store/wasm/package-lock.json`), which names every module and its
+tests. Where Compose cannot be built, the file is not compared: add the
+entries by hand, in the order of `build/wasm/package-lock.json`, and let the
+build on GitHub say whether they are right.
 
 Pages serves `main`, so `v2/` reaches the live site by pull request. Squash
 when merging: the branch carries one copy of the built files per build.
@@ -205,6 +242,15 @@ from the repository's root does the same.
 Each worker starts a server of its own (`tests/server.mjs`), and each test
 builds real releases of a stand-in app (`tests/standin`) with
 `tools/assemble-v2.mjs`, so a test of the shell needs no Kotlin build.
+The platform module's tests are the exception. They need its probe, are
+skipped on a machine of one's own that has not built it, and fail without it
+on GitHub:
+
+```
+./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
+playwright test -c tests --project chromium platform
+```
+
 `tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
 only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
 install it and then update to today's. Do not change it.

@@ -53,6 +53,26 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mb = n => (n / 1e6).toFixed(1);                           // megabytes of a million bytes, as browsers show them
 const say = e => String((e && e.message) || e);
 
+// ————— the look —————
+// The app has a theme: light, dark, or whichever the device wears. What the
+// shell draws itself wears the same: the bar above the app, the splash, the
+// Diagnostics screen. The app says which it is (shell.look below), and the
+// word is kept, so that the next start's splash has it before the app is there.
+const LOOK = "exv2.look";
+function wear(look) {
+  const root = document.documentElement;
+  const chosen = look === "light" || look === "dark" ? look : null;
+  if (chosen) root.setAttribute("data-theme", chosen); else root.removeAttribute("data-theme");
+  // The browser tints its own bars with these two lines of the page, one for
+  // each look of the device. A chosen look is the answer for both.
+  for (const meta of document.querySelectorAll('meta[name="theme-color"]')) {
+    if (meta.dataset.own === undefined) meta.dataset.own = meta.content;
+    meta.content = (chosen && getComputedStyle(root).getPropertyValue("--bg").trim()) || meta.dataset.own;
+  }
+  return chosen;
+}
+try { wear(localStorage.getItem(LOOK)); } catch { /* private mode */ }
+
 // ————— one object shared with the app and with the Diagnostics screen —————
 // Times are milliseconds since the navigation started (performance.now()).
 const marks = {};
@@ -79,7 +99,20 @@ const shell = globalThis.__exv2 = {
   // The app sets this: a function that says whether nothing is running, so
   // that a waiting release may start. Without it the answer is no.
   quiet: null,
+  // What the app offers to do when the Diagnostics screen asks, by name: a
+  // function each, which may carry a question to put first ("ask") and the
+  // wish for a new start afterwards ("restart").
+  offers: {},
   ready() { this._ready && this._ready(); },
+  // The app says which theme is chosen in it: "light", "dark", or any other
+  // word for the device's own.
+  look(theme) {
+    const chosen = wear(theme);
+    if (this.removed) return;
+    try {
+      if (chosen) localStorage.setItem(LOOK, chosen); else localStorage.removeItem(LOOK);
+    } catch { /* private mode */ }
+  },
   report(key, json) {
     try { this.values[key] = JSON.parse(json); } catch { this.values[key] = String(json); }
     visit.values[key] = this.values[key];
@@ -792,7 +825,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.d24cc7f3982f10de.js");
+const panel = () => import("./diagnostics.0ec816bcb5aaf990.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));

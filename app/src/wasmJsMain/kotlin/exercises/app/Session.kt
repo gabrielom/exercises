@@ -1,0 +1,123 @@
+package exercises.app
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.grid.LazyGridState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
+import exercises.core.Screens
+import exercises.core.ScrollMemory
+import exercises.platform.Shell
+import kotlin.math.roundToInt
+
+/** Where a grid stands: the first cell that shows, and how far that cell is scrolled out at the top, in pixels. */
+internal class GridPlace(val index: Int, val offset: Int) {
+    override fun equals(other: Any?): Boolean = other is GridPlace && other.index == index && other.offset == offset
+    override fun hashCode(): Int = index * 31 + offset
+}
+
+/**
+ * What the screens keep while the page lives, and the core does not: where
+ * each view was scrolled to, where the two filter bars stand, the pictures,
+ * and which day it is on the screen.
+ */
+internal class Session(val app: App) {
+    /** Each category and sub-group of the Exercises screen comes back where it was left. */
+    val scroll = ScrollMemory(app.screens, GridPlace(0, 0))
+
+    val thumbs = Thumbs()
+
+    /** The first filter bar, sideways. */
+    val categoryBar = ScrollState(0)
+
+    private val groupBars = HashMap<String, ScrollState>()
+
+    /** The second filter bar, sideways: each category's own, as in the classic app. */
+    fun groupBar(category: String): ScrollState = groupBars.getOrPut(category) { ScrollState(0) }
+
+    /**
+     * The day the screen was last drawn for. A tick is about today, so the
+     * grid is asked again when this changes.
+     */
+    var today by mutableStateOf(app.store.today())
+        private set
+
+    /** Looks at the calendar: every half minute, and whenever the page is back on the screen. */
+    fun lookAtTheDay() {
+        val now = app.store.today()
+        if (now != today) today = now
+    }
+
+    /** The grid that is on the screen, for the scroll test. */
+    var grid: LazyGridState? = null
+
+    /** A test is driving the screen. Taps are left alone meanwhile, and no newer build starts. */
+    var measuring by mutableStateOf(false)
+        private set
+
+    /** Nothing is running that a reload would take along: the shell asks before it starts a newer build. */
+    fun quiet(): Boolean = app.quiet() && !measuring
+
+    /**
+     * Says what is running. The shell keeps it across visits: a phone that
+     * runs out of memory closes the page without a word, and the next visit
+     * can then tell what the page was doing.
+     */
+    private fun doing(what: String) = Shell.report("doing", "\"$what\"")
+
+    /**
+     * The gate's scroll test, on the real grid: every exercise, scrolled to
+     * the end and back at a steady speed, with the time between frames
+     * written down on the way. The gate asks for 95 frames in 100 within
+     * 16.7 ms. Pictures are decoded on the way as they are in use, so their
+     * cost is in the numbers.
+     */
+    suspend fun scrollTest(density: Float) {
+        if (measuring) return
+        measuring = true
+        try {
+            doing("scroll test")
+            app.screens.show(Screens.EXERCISES)
+            app.screens.chooseCategory(Screens.ALL)
+            // Two frames: one to draw that view, one for its grid to be laid out.
+            withFrameNanos { }
+            withFrameNanos { }
+            val grid = grid ?: return
+            val gaps = ArrayList<Double>(2048)
+            val speed = 1500f * density                 // pixels a second: a brisk flick
+            val started = Shell.sinceStartMs()
+            grid.scrollToItem(0)
+            var last = withFrameNanos { it }
+            for (direction in listOf(1f, -1f)) {
+                while (if (direction > 0) grid.canScrollForward else grid.canScrollBackward) {
+                    val now = withFrameNanos { it }
+                    val seconds = (now - last) / 1_000_000_000.0
+                    last = now
+                    gaps += seconds * 1000
+                    grid.scrollBy(direction * speed * seconds.coerceAtMost(0.05).toFloat())
+                    if (Shell.sinceStartMs() - started > 30_000) break
+                }
+            }
+            val sorted = gaps.sorted()
+            if (sorted.isEmpty()) {
+                Shell.report("scroll", "{\"frames\":0}")
+                return
+            }
+            fun at(share: Double) = sorted[((sorted.size - 1) * share).roundToInt()]
+            fun tenth(x: Double) = (x * 10).roundToInt() / 10.0
+            val within = (sorted.count { it <= 16.7 + 0.5 }.toDouble() / sorted.size * 1000).roundToInt() / 10.0
+            Shell.report(
+                "scroll",
+                "{\"frames\":${sorted.size},\"seconds\":${tenth((Shell.sinceStartMs() - started) / 1000)}," +
+                    "\"within16_7\":$within,\"p50\":${tenth(at(0.5))},\"p95\":${tenth(at(0.95))},\"max\":${tenth(sorted.last())}," +
+                    "\"columns\":${grid.layoutInfo.maxSpan}}",
+            )
+            thumbs.report()
+        } finally {
+            doing("")
+            measuring = false
+        }
+    }
+}

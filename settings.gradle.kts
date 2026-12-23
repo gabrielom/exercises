@@ -43,4 +43,5 @@ include(":spike:platform")
 // its tests still build: ./gradlew -Pexercises.withoutCompose :core:check
 if (!providers.gradleProperty("exercises.withoutCompose").isPresent) {
     include(":spike:compose")
+    include(":app")
 }

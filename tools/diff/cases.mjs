@@ -21,12 +21,21 @@
 //      button, values stored for a tile that only an edited backup file
 //      could hold, and looks at everything the grid shows.
 //   H  the same from a real backup file, given with --export.
+//   P  the player: the whole app as in A, opened mostly by a tap on a tile
+//      and then mostly used, every button of it, the short tap and the long
+//      press on the weight, the dimmed edge around it, storage that is full,
+//      and values stored for the exercise on screen that only an edited
+//      backup file could hold.
+//   Q  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
 // sub-group, how far the page is scrolled and what is remembered of both).
-// And it says what the app said meanwhile in the message at the foot of its
-// screen, word for word.
+// It says what the app said meanwhile in the message at the foot of its
+// screen, word for word. And while the player is open it says everything
+// that stands on the player's page: every word, every button and what a
+// screen reader is told for it, as the page was drawn and as the classic app
+// has changed it in place since (readPlayer).
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -38,7 +47,13 @@
 // name of something every JavaScript object has, a scroll in the 140 ms
 // after the classic app has put a view back where it was, and a tap on a
 // chip or a tile while the grid stands under another tab, where only a
-// step that calls the app's functions directly can have put it.
+// step that calls the app's functions directly can have put it. For the
+// player: a long press that no click follows. The classic app notes a long
+// press so as to keep the click that a browser sends after it from the
+// button. Where none comes, the note stays until the next press on the weight
+// begins, and a click that comes without a press, as a short tap of these
+// cases does, is kept from the button in its place. A long press in these
+// cases is followed by its click.
 
 import { rng } from './rng.mjs';
 import { click } from './classic.mjs';
@@ -475,6 +490,9 @@ class Recording {
       x.ps = this.playerSummary();
       x.rs = this.routineSummary();
       x.gs = this.screenSummary();
+      // While the player is open: everything on its page.
+      const page = this.playerPage();
+      if (page) x.pp = this.text(JSON.stringify(page));
     }
     this.ops.push(x);
     return { ret, err, index: this.ops.length - 1 };
@@ -507,6 +525,13 @@ class Recording {
       out.push(mode ? { act: m[1], mode } : { act: m[1] });
     }
     return out;
+  }
+
+  /** What stands on the player's page, or null while the player is closed. */
+  playerPage() {
+    const el = this.playerEl();
+    if (el.hidden !== false) return null;
+    return readPlayer(String(el.innerHTML), this.w.page.inPlace);
   }
 
   /** The routine's buttons: on its own screen, and in the tab bar while a série is live. */
@@ -802,6 +827,13 @@ async function storeSteps(rec, r, env, steps) {
 const PLAYER_ACTS = ['close', 'prev', 'plus', 'minus', 'pausetime', 'edit', 'wminus', 'wplus', 'sminus', 'splus', 'tminus', 'tplus', 'done'];
 const PLAYER_WEIGHTS = { done: 22, plus: 6, minus: 5, edit: 10, mode: 8, pausetime: 8, wplus: 6, wminus: 5, splus: 4, sminus: 3, tplus: 4, tminus: 3, prev: 5, close: 5 };
 
+/** What a click on one of the player's buttons lands on. The weight between its two buttons is asked for by name as well. */
+function playerHit(b) {
+  const hits = { '[data-p]': { dataset: { p: b.act, mode: b.mode } } };
+  if (b.act === 'wtype') hits['[data-p="wtype"]'] = {};
+  return hits;
+}
+
 async function press(rec, b) {
   const el = rec.playerEl();
   const op = { op: 'p', act: b.act };
@@ -810,9 +842,27 @@ async function press(rec, b) {
     // A moment may have passed since the button was picked, and a countdown that ran out in it
     // has put another screen up. A tap lands only on a button that is there.
     if (!rec.playerButtons().some(x => x.act === b.act && x.mode === b.mode)) { op.absent = true; return; }
-    rec.w.page.fire(el, 'click', click(el, { '[data-p]': { dataset: { p: b.act, mode: b.mode } } }));
+    rec.w.page.fire(el, 'click', click(el, playerHit(b)));
   });
 }
+
+/** A long press on the weight, answered with `input` (null: the question is waved away). The step answers what was asked. */
+async function typeWeight(rec, input) {
+  await rec.step({ op: 'type', input }, async () => {
+    const el = rec.playerEl();
+    rec.w.promptAnswer = input;
+    rec.w.asked = null;
+    rec.w.page.fire(el, 'pointerdown', { type: 'pointerdown', target: { closest: sel => (sel === '[data-p="wtype"]' ? {} : null) } });
+    await rec.w.advance(500);
+    // The finger lifts, and the click that follows a long press is kept from the button by the app itself.
+    rec.w.page.fire(el, 'pointerup', { type: 'pointerup' });
+    rec.w.page.fire(el, 'click', click(el, playerHit({ act: 'wtype' })));
+    return JSON.stringify(rec.w.asked);
+  });
+}
+
+const someTypedWeight = r => r.weighted([[8, String(0.5 * r.between(0, 300))], [3, `${r.between(1, 150)},${r.pick([0, 5, 25, 75])}`],
+  [2, r.pick(['', 'abc', ' 72.5kg', '1e3', '-4', '.5', '0x10', '1,5,7', 'Infinity', '1000'])], [2, null]]);
 
 async function playerStep(rec, r, env) {
   if (r.chance(0.04)) {
@@ -832,16 +882,7 @@ async function playerStep(rec, r, env) {
   }
   if (roll < 0.22) return passTime(rec, r);
   const typing = buttons.find(b => b.act === 'wtype');
-  if (typing && r.chance(0.12)) {
-    const input = r.weighted([[8, String(0.5 * r.between(0, 300))], [3, `${r.between(1, 150)},${r.pick([0, 5, 25, 75])}`],
-      [2, r.pick(['', 'abc', ' 72.5kg', '1e3', '-4', '.5', '0x10', '1,5,7', 'Infinity', '1000'])], [2, null]]);
-    return rec.step({ op: 'type', input }, async () => {
-      const el = rec.playerEl();
-      rec.w.promptAnswer = input;
-      rec.w.page.fire(el, 'pointerdown', { type: 'pointerdown', target: { closest: sel => (sel === '[data-p="wtype"]' ? {} : null) } });
-      await rec.w.advance(500);
-    });
-  }
+  if (typing && r.chance(0.12)) return typeWeight(rec, someTypedWeight(r));
   const usable = buttons.filter(b => b.act !== 'wtype');
   if (!usable.length) return passTime(rec, r);
   return press(rec, r.weighted(usable.map(b => [PLAYER_WEIGHTS[b.act] ?? 1, b])));
@@ -1066,6 +1107,171 @@ export function readCells(html) {
   return cells;
 }
 
+// ————— the player's page —————
+
+// A drawing on a button. What it shows is not read.
+const DRAWING = '<svg [^>]*>(?:<path [^>]*/>)+</svg>';
+
+// The page of one exercise, as renderPlayer of js/app.js writes it. Every tag of it is here, so
+// that a page with anything else on it is not read at all.
+const PLAYER_PAGE = new RegExp('^\\s*' + [
+  '<div class="p-card">',
+  '<div class="p-top">',
+  `<button class="iconbtn" data-p="close" aria-label="(?<close>[^"]*)">\\s*${DRAWING}\\s*</button>`,
+  '<span class="p-count">(?<count>[^<]*)</span>',
+  `<button class="iconbtn" data-p="prev" aria-label="(?<prev>[^"]*)" (?<prevHidden>style="visibility:hidden")?>\\s*${DRAWING}\\s*</button>`,
+  '</div>',
+  '<div class="p-segments (?<many>many)?">(?<lit>(?:<i class="done"></i>)*)(?<unlit>(?:<i class=""></i>)*)</div>',
+  '<div class="p-body (?<slide>slide)?">',
+  '<button class="p-img" data-p="zoom" aria-label="(?<zoom>[^"]*)"><img src="(?<img>[^"]*)" alt=""></button>',
+  '<div class="p-name">(?<name>[^<]*)</div>',
+  '(?:<div class="p-pt">(?<pt>[^<]*)</div>)?',
+  '(?:<p class="p-cue">(?<cue>[^<]*)</p>)?',
+  '<div class="p-badges">',
+  // The weight: between its two buttons, or as a badge, or not at all.
+  '(?:<div class="wedit">\\s*' +
+    '<button class="wbtn" data-p="wminus" aria-label="(?<wminus>[^"]*)">[^<]*</button>\\s*' +
+    '<button class="wval" data-p="wtype" aria-label="(?<wtype>[^"]*)"><b id="pWeight">(?<weightEdited>[^<]*)</b>(?<weightEditedUnit>[^<]*)</button>\\s*' +
+    '<button class="wbtn" data-p="wplus" aria-label="(?<wplus>[^"]*)">[^<]*</button>\\s*' +
+    '</div>|<span class="kg"><b id="pWeight">(?<weightShown>[^<]*)</b>(?<weightShownUnit>[^<]*)</span>)?',
+  // The sets, the same three ways.
+  '(?:<div class="wedit">\\s*' +
+    '<button class="wbtn" data-p="sminus" aria-label="(?<sminus>[^"]*)">[^<]*</button>\\s*' +
+    '<span class="wval flat"><b id="pSets">(?<setsEdited>[^<]*)</b>(?<setsEditedWord>[^<]*)</span>\\s*' +
+    '<button class="wbtn" data-p="splus" aria-label="(?<splus>[^"]*)">[^<]*</button>\\s*' +
+    '</div>|<span class="bside">(?<setsShown>[^<]* sets)</span>)?',
+  '(?:<span class="bside">(?<side>[^<]*)</span>)?',
+  `<button class="editbtn (?<editOn>on)?" data-p="edit" aria-label="(?<edit>[^"]*)">\\s*(?<editDrawing>${DRAWING})?(?<editWord>[^<]*)</button>`,
+  '</div>',
+  '<div class="seg" role="group" aria-label="(?<seg>[^"]*)">',
+  '<button data-p="mode" data-mode="reps" class="(?<repsOn>on)?">(?<repsWord>[^<]*)</button>',
+  '<button data-p="mode" data-mode="time" class="(?<timeOn>on)?">(?<timeWord>[^<]*)</button>',
+  '</div>',
+  // The count of reps with or without its two buttons, the timer's length between its two, or the countdown.
+  '(?:<div class="stepper">\\s*' +
+    '(?:<button data-p="minus" aria-label="(?<minus>[^"]*)">[^<]*</button>\\s*)?' +
+    '<div class="val"><b id="pReps">(?<reps>[^<]*)</b><span>(?<repsLabel>[^<]*)</span></div>\\s*' +
+    '(?:<button data-p="plus" aria-label="(?<plus>[^"]*)">[^<]*</button>\\s*)?' +
+    '</div>' +
+    '|<div class="stepper">\\s*' +
+    '<button data-p="tminus" aria-label="(?<tminus>[^"]*)">[^<]*</button>\\s*' +
+    '<div class="val"><b id="pDur">(?<length>[^<]*)</b><span>(?<lengthLabel>[^<]*)</span></div>\\s*' +
+    '<button data-p="tplus" aria-label="(?<tplus>[^"]*)">[^<]*</button>\\s*' +
+    '</div>' +
+    '|<button class="p-clock" data-p="pausetime" aria-label="(?<pausetime>[^"]*)">\\s*' +
+    '<b id="pTime">(?<clock>[^<]*)</b><span>(?<clockLabel>[^<]*)</span>\\s*' +
+    '</button>)',
+  '</div>',
+  '<button class="donebtn" data-p="done">(?<done>[^<]*)</button>',
+  '<p class="p-nextline">(?:(?<nextWord>[^<]*)<b>(?<next>[^<]*)</b>|(?<last>[^<]*))</p>',
+  '</div>',
+].join('\\s*') + '\\s*$');
+
+// The page after the last exercise of a list, as renderPlayerDone writes it.
+const PLAYER_CLOSING = new RegExp('^\\s*' + [
+  '<div class="p-card">',
+  '<div class="p-top">',
+  `<button class="iconbtn" data-p="close" aria-label="(?<close>[^"]*)">\\s*${DRAWING}\\s*</button>`,
+  '<span class="p-count">(?<count>[^<]*)</span><span style="width:34px"></span>',
+  '</div>',
+  '<div class="p-body p-done-screen">',
+  '<h2>(?<title>[^<]*)</h2>',
+  '<p>(?<line>[^<]*)</p>',
+  '<button class="donebtn" data-p="close">(?<back>[^<]*)</button>',
+  '</div>',
+  '</div>',
+].join('\\s*') + '\\s*$');
+
+/**
+ * Everything that stands on the player's page, in the order it stands there:
+ * the HTML the classic app drew, with what the app has changed in place since
+ * (`inPlace`, as the stand-in page keeps it). Each thing is a short list that
+ * begins with what it is. A button is called by what it does (its data-p),
+ * and its second entry is what a screen reader is told for it:
+ *
+ *   ["close", label]  ["count", "3 / 12"]  ["prev", label, 1 if it shows]
+ *   ["marks", lit, all, 1 if they stand close]  ["body", 1 if it slid in]
+ *   ["zoom", label, the figure]  ["name", text]  ["pt", text]  ["cue", text]
+ *   ["wminus", label] ["wtype", label, weight, " kg"] ["wplus", label]   or   ["kg", weight, " kg"]
+ *   ["sminus", label] ["sets", sets, " sets"] ["splus", label]           or   ["badge", "3 sets"]
+ *   ["badge", "per side"]  ["edit", label, "OK" or "Edit", 1 while editing]
+ *   ["seg", label]  ["mode", "reps", "Reps", 1 if chosen]  ["mode", "time", "Timer", 1 if chosen]
+ *   ["minus", label] ["reps", count, "reps"] ["plus", label]             or   ["reps", count, "reps"]
+ *   or ["tminus", label] ["length", "1:00", "timer"] ["tplus", label]
+ *   or ["pausetime", label, "1:00", "tap to pause", 1 if paused]
+ *   ["done", "Done"]  ["next", "Next · ", name] or ["next", "Last one"]
+ *
+ * and after the last exercise:
+ *
+ *   ["close", label]  ["count", ""]  ["title", "Done."]  ["line", "2/3 exercises logged today. 💪"]  ["back", "Back to the list"]
+ *
+ * tests/classic-harness.test.cjs reads the same from a real page, element by
+ * element, and the Kotlin tests make the same from what the core says.
+ */
+export function readPlayer(html, inPlace = []) {
+  const unread = what => new Error(`the player's page ${what}`);
+  const closing = html.match(PLAYER_CLOSING);
+  if (closing) {
+    if (inPlace.length) throw unread(`was changed in place after its last exercise: ${JSON.stringify(inPlace)}`);
+    const g = closing.groups;
+    return [['close', g.close], ['count', g.count], ['title', g.title], ['line', g.line], ['back', g.back]];
+  }
+  const g = html.match(PLAYER_PAGE)?.groups;
+  if (!g) throw unread(`holds something this does not read: ${html}`);
+
+  const weight = g.weightEdited !== undefined ? { text: g.weightEdited, unit: g.weightEditedUnit, edited: true }
+    : g.weightShown !== undefined ? { text: g.weightShown, unit: g.weightShownUnit, edited: false } : null;
+  const sets = g.setsEdited !== undefined ? { text: g.setsEdited, word: g.setsEditedWord, edited: true }
+    : g.setsShown !== undefined ? { text: g.setsShown, edited: false } : null;
+  if ((g.minus === undefined) !== (g.plus === undefined)) throw unread('has one of the two buttons beside the reps');
+  const counter = g.reps !== undefined ? { kind: 'reps', text: g.reps, label: g.repsLabel }
+    : g.length !== undefined ? { kind: 'length', text: g.length, label: g.lengthLabel }
+    : { kind: 'clock', text: g.clock, label: g.clockLabel, paused: false };
+
+  // What was written into the page since it was drawn, in the order it was written.
+  for (const [part, what, value] of inPlace) {
+    const rewritten = part === '#pSets.parentElement' && what === 'innerHTML' && String(value).match(/^<b id="pSets">([^<]*)<\/b>([^<]*)$/);
+    if (part === '#pReps' && what === 'textContent' && counter.kind === 'reps') counter.text = String(value);
+    else if (part === '#pWeight' && what === 'textContent' && weight) weight.text = String(value);
+    else if (rewritten && sets?.edited) [, sets.text, sets.word] = rewritten;
+    else if (part === '#pDur' && what === 'textContent' && counter.kind === 'length') counter.text = String(value);
+    else if (part === '#pTime' && what === 'textContent' && counter.kind === 'clock') counter.text = String(value);
+    else if (part === '#pTime.classList.toggle' && what === '()' && counter.kind === 'clock' && value.length === 2 && value[0] === 'paused') counter.paused = !!value[1];
+    else throw unread(`was changed in a way this does not read: ${part} ${what} ${JSON.stringify(value)}`);
+  }
+
+  // The button that opens and closes the steppers says which of the two it will do, three times over.
+  const editing = g.editOn !== undefined;
+  if (editing !== (g.editDrawing === undefined) || editing !== (g.editWord.trim() === 'OK')) throw unread(`has an edit button that does not hang together: ${html}`);
+
+  const lit = g.lit.length / '<i class="done"></i>'.length;
+  const all = lit + g.unlit.length / '<i class=""></i>'.length;
+  const page = [
+    ['close', g.close], ['count', g.count], ['prev', g.prev, g.prevHidden ? 0 : 1],
+    ['marks', lit, all, g.many ? 1 : 0], ['body', g.slide ? 1 : 0], ['zoom', g.zoom, g.img], ['name', g.name],
+  ];
+  if (g.pt !== undefined) page.push(['pt', g.pt]);
+  if (g.cue !== undefined) page.push(['cue', g.cue]);
+  if (weight?.edited) page.push(['wminus', g.wminus], ['wtype', g.wtype, weight.text, weight.unit], ['wplus', g.wplus]);
+  else if (weight) page.push(['kg', weight.text, weight.unit]);
+  if (sets?.edited) page.push(['sminus', g.sminus], ['sets', sets.text, sets.word], ['splus', g.splus]);
+  else if (sets) page.push(['badge', sets.text]);
+  if (g.side !== undefined) page.push(['badge', g.side]);
+  page.push(['edit', g.edit, g.editWord.trim(), editing ? 1 : 0], ['seg', g.seg]);
+  page.push(['mode', 'reps', g.repsWord, g.repsOn ? 1 : 0], ['mode', 'time', g.timeWord, g.timeOn ? 1 : 0]);
+  if (counter.kind === 'reps') {
+    if (g.minus !== undefined) page.push(['minus', g.minus]);
+    page.push(['reps', counter.text, counter.label]);
+    if (g.plus !== undefined) page.push(['plus', g.plus]);
+  } else if (counter.kind === 'length') {
+    page.push(['tminus', g.tminus], ['length', counter.text, counter.label], ['tplus', g.tplus]);
+  } else {
+    page.push(['pausetime', g.pausetime, counter.text, counter.label, counter.paused ? 1 : 0]);
+  }
+  page.push(['done', g.done], g.next !== undefined ? ['next', g.nextWord, g.next] : ['next', g.last]);
+  return page;
+}
+
 /** What the classic app said last in its toast while `run` ran, or an empty text if it said nothing. */
 function said(rec, run) {
   const from = rec.w.page.said.length;
@@ -1216,6 +1422,167 @@ async function gridCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+// ————— family P: the player —————
+
+const PLAYER_PAGE_WEIGHTS = { done: 18, plus: 11, minus: 10, edit: 14, mode: 4, pausetime: 10, wplus: 8, wminus: 7, splus: 6, sminus: 6, tplus: 8, tminus: 7, prev: 6, close: 3 };
+const STEPPERS = new Set(['plus', 'minus', 'wplus', 'wminus', 'splus', 'sminus', 'tplus', 'tminus']);
+
+// The player judges what is stored in more places than a tile does: "1 set" is for the number one
+// alone, and a button is lit for "reps" and for "time" to the letter. So its cases also store what
+// only reads like those: the text "1", a list of one, a list that holds the word.
+const ODD_PLAYER_PREFS = {
+  ...ODD_TILE_PREFS,
+  sets: [...ODD_TILE_PREFS.sets, '1', [1], '1.0'],
+  mode: [...ODD_TILE_PREFS.mode, ['reps']],
+};
+
+/** Values for an exercise that the classic app itself never writes, a few of them at once. */
+function oddPrefs(r, most) {
+  const patch = {};
+  for (const k of r.shuffle(Object.keys(ODD_PLAYER_PREFS)).slice(0, r.between(1, most))) patch[k] = r.pick(ODD_PLAYER_PREFS[k]);
+  return patch;
+}
+
+/** One step with the player open: mostly a tap on something its page shows. */
+async function playerPageStep(rec, r, env) {
+  const p = rec.inside.player;
+  const el = rec.playerEl();
+  const roll = r.float();
+  if (roll < 0.06) {
+    // What is stored for the exercise on screen changes behind the page: another device's choice
+    // arrives by sync, or a backup file is taken in. The page stays as it was drawn. Where the
+    // weight stands between its buttons it is often the weight that changes, because a long press
+    // there asks with the stored weight and not with the one on the page.
+    const ex = p.list[p.idx];
+    const typing = rec.playerButtons().some(b => b.act === 'wtype');
+    const patch = r.weighted([[9, { mode: r.pick(['reps', 'time']) }], [7, oddPrefs(r, 2)], [4, somePref(r, env)],
+      [typing ? 12 : 0, { weight: someWeight(r, env.byId[ex]) }]]);
+    delete patch._ts;
+    return rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+  }
+  if (rec.w.storage.quota !== null ? r.chance(0.12) : roll < 0.072) {
+    // Storage fills up, and a few steps later frees again. One that is full to the last character
+    // or two still takes a text that is no longer than the one it replaces. One that takes nothing
+    // at all, as a browser that keeps a site from storing, refuses that as well: then the steppers
+    // write nothing, and the page shows what was tapped all the same.
+    let size = 0;
+    for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
+    const quota = rec.w.storage.quota !== null ? null : r.chance(0.35) ? Math.max(0, size - r.between(1, 50)) : size + r.between(0, 40);
+    return rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
+  }
+  if (roll < 0.09) return r.weighted(DATA_STEPS)(rec, r, env);
+  const buttons = rec.playerButtons().filter(b => b.act !== 'zoom');
+  if (roll < 0.14) {
+    // A button that is not there. Nothing may happen.
+    const absent = [...PLAYER_ACTS, 'wtype'].filter(a => !buttons.some(b => b.act === a));
+    if (absent.length) return rec.step({ op: 'p', act: r.pick(absent), absent: true }, () => {});
+  }
+  if (roll < 0.27) return passTime(rec, r);
+  if (roll < 0.285) {
+    // The dimmed edge around the player, where it does not fill the screen.
+    return rec.step({ op: 'p', act: 'backdrop' }, () => { rec.w.page.fire(el, 'click', click(el)); });
+  }
+  if (buttons.some(b => b.act === 'wtype') && r.chance(0.22)) {
+    // The weight between its two buttons: a long press asks for a number, a short tap says so.
+    return r.chance(0.5) ? typeWeight(rec, someTypedWeight(r)) : press(rec, { act: 'wtype' });
+  }
+  const usable = buttons.filter(b => b.act !== 'wtype');
+  if (!usable.length) return passTime(rec, r);
+  // On a full device the steppers are where the page and what is stored part ways. There they
+  // are tapped more, and the button that brings them more still while they are hidden.
+  const full = rec.w.storage.quota !== null;
+  const likely = b => (PLAYER_PAGE_WEIGHTS[b.act] ?? 1) * (!full ? 1 : STEPPERS.has(b.act) ? 4 : b.act === 'edit' && !p.editing ? 3 : 1);
+  return press(rec, r.weighted(usable.map(b => [likely(b), b])));
+}
+
+async function playerSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    const i = rec.inside;     // of the page as it is now: a page that was opened again is another one
+    if (i.player.open) { await playerPageStep(rec, r, env); continue; }
+    if (r.chance(0.015)) {
+      // The page goes away and comes back.
+      if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+      await rec.load();
+      continue;
+    }
+    // A série that was started is ended again before long: these cases are about the other player.
+    if (rec.routine.st && r.chance(0.3)) {
+      await rec.step({ op: 'r', act: 'exit' }, () => { rec.f.routine.exports.routineControl('exit'); });
+      continue;
+    }
+    const next = r.weighted([[10, 'card'], [6, 'open'], [2.5, 'filter'], [3, 'pref'], [1.5, 'quick'], [1, 'data'], [1, 'time'], [0.7, 'tab'], [0.4, 'routine']]);
+    const showing = rec.gridShowing();
+    if ((next === 'card' || next === 'filter') && !showing) {
+      // The grid is not on the screen: back to its tab, as a person would go.
+      if (rec.tabsShowing()) await tab(rec, 'exercises'); else await passTime(rec, r);
+    } else if (next === 'card') {
+      // A tap on a tile: the player goes through the tiles that show, from that one on. Often one
+      // of the last, so that the list comes to its end, and often one that is logged a lot.
+      const list = i.filteredList().map(e => e.id);
+      if (!list.length) throw new Error('a filter of the Exercises screen shows no tile at all');
+      const favorites = env.favorites.filter(id => list.includes(id));
+      const ex = r.weighted([[4, r.pick(list)], [4, list[list.length - 1 - r.int(Math.min(3, list.length))]], [favorites.length ? 3 : 0, favorites.length ? r.pick(favorites) : null]]);
+      const view = rec.viewEl();
+      await rec.step({ op: 'g', act: 'card', ex }, () => {
+        rec.w.page.fire(view, 'click', click(view, { '.gcard[data-ex]': { dataset: { ex } } }));
+        return `${rec.text(JSON.stringify(i.player.list))}@${i.player.idx}`;
+      });
+    } else if (next === 'open') {
+      // A list no filter makes: one exercise, the same one twice, 24 and 25 (from 25 on the marks stand close).
+      const length = r.weighted([[3, 1], [5, r.between(2, 4)], [2, r.between(5, 12)], [1.5, r.pick([24, 25, 26])]]);
+      const ids = r.chance(0.4) ? Array.from({ length }, () => r.pick(env.favorites)) : Array.from({ length }, () => r.pick(env.ids));
+      const idx = r.weighted([[6, 0], [3, ids.length - 1], [2, r.int(ids.length)]]);
+      await rec.step({ op: 'open', list: ids, idx }, () => { i.openPlayer(ids, idx); });
+    } else if (next === 'filter') {
+      const cats = ['all', ...Object.keys(env.data.CATS)];
+      const groups = readChips(i.subchipsInner(), 'group').map(c => c[0]);
+      const view = rec.viewEl();
+      if (groups.length && r.chance(0.6)) {
+        const id = r.pick(groups);
+        await rec.step({ op: 'g', act: 'group', id }, () => { rec.w.page.fire(view, 'click', click(view, { '.chip': { dataset: { group: id } } })); });
+      } else {
+        const id = r.pick(cats);
+        await rec.step({ op: 'g', act: 'cat', id }, () => { rec.w.page.fire(view, 'click', click(view, { '.chip': { dataset: { cat: id } } })); });
+      }
+    } else if (next === 'pref') {
+      // Before the player opens: what it will find stored for an exercise it is likely to show.
+      const ex = r.chance(0.7) ? r.pick(env.favorites) : r.pick(env.ids);
+      const patch = r.chance(0.7) ? oddPrefs(r, 3) : somePref(r, env);
+      delete patch._ts;
+      await rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+    } else if (next === 'quick') {
+      const ex = r.pick(env.favorites);
+      await rec.step({ op: 'quickLog', ex }, () => { i.quickLog(env.byId[ex]); });
+    } else if (next === 'data') {
+      await r.weighted(DATA_STEPS)(rec, r, env);
+    } else if (next === 'time') {
+      await passTime(rec, r);
+    } else if (next === 'tab') {
+      if (rec.tabsShowing()) await tab(rec, r.pick(['exercises', 'routine', 'history']));
+    } else {
+      // A série of the routine, which goes on under the player.
+      await routineStep(rec, r, env);
+    }
+  }
+}
+
+async function playerCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  if (r.chance(0.35)) {
+    // From the start, a few of the exercises that are logged most carry values that only an edited backup file could hold.
+    const prefs = rec.stored('prefs');
+    const mine = prefs && typeof prefs === 'object' && !Array.isArray(prefs) ? prefs : {};
+    for (const ex of r.shuffle(env.favorites).slice(0, r.between(1, 3))) mine[ex] = { ...(mine[ex] && typeof mine[ex] === 'object' ? mine[ex] : {}), ...oddPrefs(r, 3) };
+    const text = JSON.stringify(mine);
+    rec.initial['exercises.prefs'] = text;
+    rec.w.storage.map.set('exercises.prefs', text);
+  }
+  await rec.load();
+  if (!rec.cut && !rec.gridShowing()) throw new Error(`${id}: the page has started and the stand-in shows no grid`);
+  await playerSteps(rec, r, env, r.between(25, 80));
+  return rec.finish();
+}
+
 // ————— the whole Corpo routine —————
 
 /**
@@ -1281,7 +1648,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || env.index % 2 === 1;
+  const app = !!options.grid || !!options.player || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -1298,7 +1665,8 @@ async function backupCase(classic, r, env, id, options) {
   if (app) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
-    await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
+    if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
+    else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
   } else {
     await storeSteps(rec, r, env, r.between(20, 60));
   }
@@ -1322,7 +1690,7 @@ async function madeBackup(classic, r, env) {
 
 // ————— all of them —————
 
-const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491 };
+const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
 export async function makeCase(classic, seed, family, n, options = {}) {
@@ -1334,9 +1702,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'A') return appCase(classic, r, env, id, options);
   if (family === 'C') return corpoCase(classic, r, env, id, { ...options, reloads: n % 2 === 1 });
   if (family === 'G') return gridCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H') {
+  if (family === 'P') return playerCase(classic, r, env, id, options);
+  if (family === 'E' || family === 'H' || family === 'Q') {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

@@ -2,23 +2,26 @@ package exercises.core
 
 import java.io.File
 import java.util.zip.GZIPInputStream
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.test.fail
 
 /**
  * Replays every case that tools/diff-gen.mjs wrote for this build: the data
- * functions, the whole app, the Exercises screen, the whole Corpo routine,
- * the cases that start from a backup file the generator made, and those that
- * start from a real backup file where one was given.
+ * functions, the whole app, the Exercises screen, the player, the whole
+ * Corpo routine, the cases that start from a backup file the generator made,
+ * and those that start from a real backup file where one was given.
  */
 class DiffCasesFileTest {
-    private class Tally(val cases: Int, val steps: Int, val kinds: Map<String, Int>)
+    private class Tally(val cases: Int, val steps: Int, val kinds: Map<String, Int>, val pages: Int, val closingPages: Int)
 
     private fun replay(name: String): Tally {
         val file = File(DiffFiles.dir, name)
         var cases = 0
         var steps = 0
+        var pages = 0
+        var closingPages = 0
         val kinds = HashMap<String, Int>()
         val wrong = ArrayList<String>()
         GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -28,13 +31,15 @@ class DiffCasesFileTest {
                 val problem = replay.run()
                 cases++
                 steps += replay.steps
+                pages += replay.pages
+                closingPages += replay.closingPages
                 for ((kind, n) in replay.kinds) kinds[kind] = (kinds[kind] ?: 0) + n
                 if (problem != null) wrong.add(problem)
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of $cases cases in $name disagree with the classic app. The first:\n" + wrong.take(8).joinToString("\n\n"))
-        println("$name: $cases cases, $steps steps agree with the classic app")
-        return Tally(cases, steps, kinds)
+        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps")
+        return Tally(cases, steps, kinds, pages, closingPages)
     }
 
     /**
@@ -45,20 +50,68 @@ class DiffCasesFileTest {
      * step. The numbers are what the generator makes for one case today.
      * A thousand cases must come to three quarters of that. Forty are a
      * matter of luck, and must come to a third.
+     *
+     * A kind that is rare is held to less, because luck decides more of it:
+     * of what a case does once in seven, forty cases can hold one or two,
+     * whatever the generator does, and a run with another seed must not fail
+     * over that. Such a kind must come to five standard deviations under its
+     * usual count, and where that is no count at all, nothing is asked of
+     * it. So the kinds that are rare one by one are counted together as
+     * well (`together`), and a small file still says whether they happen.
      */
-    private fun assertTheScreenWasUsed(name: String, tally: Tally) {
-        val perCase = mapOf(
-            "g cat" to 3.3, "g group" to 2.6, "g tick" to 2.7, "g card" to 2.0, "g look" to 3.4, "scroll" to 5.0, "theme" to 1.1,
-            "tab" to 4.3, "setPref" to 1.2,
-            "g cat absent" to 0.43, "g group absent" to 0.46, "g card absent" to 0.28, "g tick absent" to 0.24, "tab absent" to 0.1,
-        )
+    private fun assertItsShare(name: String, tally: Tally, perCase: Map<String, Double>, together: Pair<String, (String) -> Boolean>, look: String) {
+        val counts = tally.kinds + (together.first to tally.kinds.filterKeys(together.second).values.sum())
         val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
-        val short = perCase.filter { (kind, usual) -> (tally.kinds[kind] ?: 0) < usual * share * tally.cases }
+        val short = perCase.mapNotNull { (kind, each) ->
+            val usual = each * tally.cases
+            val held = counts[kind] ?: 0
+            if (held < minOf(usual * share, usual - 5 * sqrt(usual))) "$kind $held (${usual.toInt()} is usual)" else null
+        }
+        assertTrue(short.isEmpty(), "$name holds too few steps of these kinds in ${tally.cases} cases: ${short.joinToString()}. $look")
+    }
+
+    private fun assertTheScreenWasUsed(name: String, tally: Tally) {
+        assertItsShare(
+            name, tally,
+            mapOf(
+                "g cat" to 3.3, "g group" to 2.6, "g tick" to 2.7, "g card" to 2.0, "g look" to 3.4, "scroll" to 5.0, "theme" to 1.1,
+                "tab" to 4.3, "setPref" to 1.2,
+                "g cat absent" to 0.43, "g group absent" to 0.46, "g card absent" to 0.28, "g tick absent" to 0.24, "tab absent" to 0.1,
+                "a tap on what is not there" to 1.5,
+            ),
+            together = "a tap on what is not there" to { kind -> kind.endsWith(" absent") && (kind.startsWith("g ") || kind.startsWith("tab")) },
+            look = "The cases may have stopped reaching the grid: look at what a case does (node tools/diff-gen.mjs --explain G00000).",
+        )
+    }
+
+    /**
+     * The same for the cases on the player: they have to open it, tap every
+     * button it has, and end lists. And its page has to have been compared
+     * at most of their steps, the page after the last exercise among them:
+     * a case that has no page to show says nothing about the page.
+     */
+    private fun assertThePlayerWasUsed(name: String, tally: Tally) {
+        assertItsShare(
+            name, tally,
+            mapOf(
+                "g card" to 2.7, "open" to 1.7, "p done" to 8.3, "p edit" to 6.8, "p mode" to 3.6, "p prev" to 2.5, "p close" to 2.8,
+                "p pausetime" to 1.9, "p plus" to 0.67, "p minus" to 0.56, "p wplus" to 0.42, "p wminus" to 0.37, "p splus" to 0.82,
+                "p sminus" to 0.80, "p tplus" to 0.55, "p tminus" to 0.52, "p wtype" to 0.63, "type" to 0.61, "p backdrop" to 0.71,
+                "setPref" to 3.5, "quota" to 0.96,
+                "p pausetime absent" to 0.24, "p plus absent" to 0.20, "p minus absent" to 0.22, "p wplus absent" to 0.22,
+                "p wminus absent" to 0.22, "p wtype absent" to 0.24, "p splus absent" to 0.14, "p sminus absent" to 0.15,
+                "p tplus absent" to 0.27, "p tminus absent" to 0.22,
+                "a tap on a button that is not there" to 2.2,
+            ),
+            together = "a tap on a button that is not there" to { kind -> kind.startsWith("p ") && kind.endsWith(" absent") },
+            look = "The cases may have stopped reaching the player: look at what a case does (node tools/diff-gen.mjs --explain P00000).",
+        )
+        // A case usually has the player open at 45 of its steps, and on the page after the last exercise at nearly two.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
         assertTrue(
-            short.isEmpty(),
-            "$name holds too few steps of these kinds in ${tally.cases} cases: " +
-                short.entries.joinToString { (kind, usual) -> "$kind ${tally.kinds[kind] ?: 0} (${(usual * tally.cases).toInt()} is usual)" } +
-                ". The cases may have stopped reaching the grid: look at what a case does (node tools/diff-gen.mjs --explain G00000).",
+            tally.pages >= 45 * share * tally.cases && tally.closingPages >= 1.8 * share * tally.cases,
+            "$name: the player's page was compared at ${tally.pages} steps of ${tally.cases} cases, the page after the last exercise at ${tally.closingPages}. " +
+                "${45 * tally.cases} and ${(1.8 * tally.cases).toInt()} are usual.",
         )
     }
 
@@ -81,6 +134,17 @@ class DiffCasesFileTest {
         assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
         // With a handful of cases the shares are a matter of luck.
         if (tally.cases >= 40) assertTheScreenWasUsed("grid.jsonl.gz", tally)
+    }
+
+    /**
+     * The player, opened mostly by a tap on a tile: every button of it, the
+     * short tap and the long press on the weight, storage that is full, and
+     * its page compared with the classic app's after every step.
+     */
+    @Test fun thePlayerAgreesWithTheClassicApp() {
+        val tally = replay("player.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        if (tally.cases >= 40) assertThePlayerWasUsed("player.jsonl.gz", tally)
     }
 
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {
@@ -111,5 +175,15 @@ class DiffCasesFileTest {
         val tally = replay("export-grid.jsonl.gz")
         assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
         assertTheScreenWasUsed("export-grid.jsonl.gz", tally)
+    }
+
+    @Test fun thePlayerFromARealBackupFileAgrees() {
+        if (!File(DiffFiles.dir, "export-player.jsonl.gz").exists()) {
+            println("export-player.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
+            return
+        }
+        val tally = replay("export-player.jsonl.gz")
+        assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
+        assertThePlayerWasUsed("export-player.jsonl.gz", tally)
     }
 }

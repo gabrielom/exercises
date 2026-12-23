@@ -76,6 +76,16 @@ class Store(
      */
     val failedWrites: StateFlow<List<String>> get() = failures
 
+    private val written = MutableStateFlow(0)
+
+    /**
+     * Goes up each time a key is written or removed, whatever the key and
+     * whoever asked. [revision] leaves out what the classic app does not
+     * sync, such as the theme, and a merge that brought something in. A
+     * screen that shows what is stored asks again on this one.
+     */
+    val writes: StateFlow<Int> get() = written
+
     private fun changed() {
         changes.value += 1
     }
@@ -109,11 +119,34 @@ class Store(
         }
         if (k in failures.value) failures.value = failures.value - k
         if (Json.losesOnTheWay(value)) lastRead.remove(k) else lastRead[k] = Read(text, value)
+        written.value += 1
     }
 
     fun remove(k: String) {
         lastRead.remove(k)
         storage.remove(prefix + k)
+        written.value += 1
+    }
+
+    /** The text under a key as it is stored, or null if there is none or it cannot be read. */
+    internal fun text(k: String): String? = try { storage.read(prefix + k) } catch (e: StorageException) { null }
+
+    /**
+     * Stores a text as it is, and for null removes the key. This is for the
+     * preview, which takes some of the classic app's keys over to the
+     * character and keeps a note of its own among them. True if storage took
+     * it. A text that was refused is noted like any failed write.
+     */
+    internal fun putText(k: String, text: String?): Boolean {
+        try {
+            if (text == null) storage.remove(prefix + k) else storage.write(prefix + k, text)
+        } catch (e: StorageException) {
+            failures.value = failures.value - k + k
+            return false
+        }
+        if (k in failures.value) failures.value = failures.value - k
+        written.value += 1
+        return true
     }
 
     /** A key that holds a list, empty if the key is. */
@@ -338,6 +371,7 @@ class Store(
             if (key.startsWith(prefix)) storage.remove(key)
         }
         lastRead.clear()
+        // What starts the store again removes a key, so [writes] goes up here as well.
         init()
     }
 }

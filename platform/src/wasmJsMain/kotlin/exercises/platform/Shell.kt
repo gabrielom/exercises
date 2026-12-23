@@ -66,6 +66,14 @@ object Shell {
     fun offer(name: String, run: () -> Unit): Unit = jsOffer(name, run)
 
     /**
+     * The theme chosen in the app, for what the shell draws itself: its bar
+     * above the app, and the splash of the next start. "light" and "dark"
+     * are choices, and any other word leaves it to the device. The app says
+     * it at its start and whenever the choice changes.
+     */
+    fun look(theme: String): Unit = jsLook(theme)
+
+    /**
      * Milliseconds since the page began to load, with parts of one. The
      * shell's own marks are on this clock ("import", "ready"), so what the
      * app measures of its start can be laid beside them.
@@ -114,5 +122,8 @@ private fun jsOffer(name: String, run: () -> Unit): Unit = js(
     """void (globalThis.__exv2 && ((globalThis.__exv2.offers = globalThis.__exv2.offers || {})[name] = () => { run(); },
         typeof globalThis.__exv2.changed === 'function' && globalThis.__exv2.changed()))"""
 )
+
+private fun jsLook(theme: String): Unit =
+    js("void (globalThis.__exv2 && typeof globalThis.__exv2.look === 'function' && globalThis.__exv2.look(theme))")
 
 private fun jsSinceStart(): Double = js("performance.now()")

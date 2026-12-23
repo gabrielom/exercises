@@ -1048,6 +1048,8 @@ test('the shell: on a page without one every question has an answer and nothing 
   expect(await run(page, 'shell.persist')).toBe('');
   expect(await run(page, 'shell.offer', 'scroll')).toBe('');
   expect(await run(page, 'shell.asked')).toBe('');
+  expect(await run(page, 'shell.look', 'dark')).toBe('');
+  expect(await page.evaluate(() => document.documentElement.getAttributeNames()), 'the app puts no look on the page itself').toEqual(['lang']);
   expect(await none(), 'and the app makes no shell of its own').toBe(true);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
@@ -1057,12 +1059,13 @@ test('the shell: what the app says reaches it as said, what it offers can be ask
   // A shell that writes down what it is told, with what the real one never holds:
   // lists that are empty, a place that is empty, names with a space and an accent.
   await page.evaluate(() => {
-    const told = globalThis.__told = { ready: 0, changed: 0, persist: 0, reports: [] };
+    const told = globalThis.__told = { ready: 0, changed: 0, persist: 0, reports: [], looks: [] };
     globalThis.__exv2 = {
       ready() { told.ready++; },
       report(key, json) { told.reports.push([key, json]); },
       persist() { told.persist++; return Promise.resolve(true); },
       changed() { told.changed++; },
+      look(theme) { told.looks.push(theme); },
       figures: ['a.webp', 'two words.webp', 'elevação.webp'], figureBase: 'figures/', thumbs: [], thumbBase: '',
       fonts: { 400: 'https://example.test/regular.otf' }, quiet: null,
     };
@@ -1085,6 +1088,15 @@ test('the shell: what the app says reaches it as said, what it offers can be ask
   expect(await run(page, 'shell.thumbBase'), 'a place that is empty is no place').toBe('../img/thumb/');
   expect(await run(page, 'shell.font', '400')).toBe('https://example.test/regular.otf');
   expect(await run(page, 'shell.font', '600'), 'a weight the build has no font for').toBe('');
+
+  // The theme chosen in the app, word for word: which words are a choice is the shell's to say.
+  for (const theme of ['dark', 'light', 'auto', '', 'sépia "9"']) await run(page, 'shell.look', theme);
+  expect((await told()).looks).toEqual(['dark', 'light', 'auto', '', 'sépia "9"']);
+  // A shell from before the app could say it is told nothing, and nothing breaks.
+  await page.evaluate(() => { globalThis.__look = globalThis.__exv2.look; globalThis.__exv2.look = undefined; });
+  expect(await run(page, 'shell.look', 'dark')).toBe('');
+  await page.evaluate(() => { globalThis.__exv2.look = globalThis.__look; });
+  expect((await told()).looks.length, 'nothing more was told').toBe(5);
 
   // The question the shell asks before it starts a newer build under the app.
   const quiet = () => page.evaluate(() => { try { return globalThis.__exv2.quiet(); } catch { return 'it broke'; } });

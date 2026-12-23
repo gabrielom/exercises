@@ -138,6 +138,7 @@ fun main() {
                 "shell.persist" -> { Shell.persist(); "" }
                 "shell.offer" -> { Shell.offer(a) { asked.add(if (b.isEmpty()) a else b) }; "" }
                 "shell.asked" -> asked.joinToString(" ").also { asked.clear() }
+                "shell.look" -> { Shell.look(a); "" }
                 "shell.since" -> Shell.sinceStartMs().toString()
 
                 // A file's bytes. The answer is a number to ask "files.result" with.

@@ -120,7 +120,7 @@ private fun jsPixelRatio(): Double = js(
 private fun jsReducedMotion(): Boolean = js(
     """(() => {
         try {
-            return typeof globalThis.matchMedia === 'function' && globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
+            return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
         } catch (e) {
             return false;
         }

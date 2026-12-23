@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Twenty-five more, learned in milestone 3:
+Twenty-six more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -260,10 +260,19 @@ Twenty-five more, learned in milestone 3:
   or a role in `app/` is held on to by a test: a chip and an entry of the tab
   bar are tabs that say whether they are chosen, a tick is a button named for
   its exercise, the head of a group is a heading. What the app tells follows
-  what it draws by a moment and a grid that was pushed runs on, so a test
-  reads until two readings agree (`settledTiles`). A grid also tells of a row
-  or two that have left the screen: only what lies within the grid's own box
-  is on it.
+  what it draws by up to a second, and after a push of the wheel only once
+  the grid has come to rest. So a test first waits for what it did to show
+  (after a push, that the tile it watches has moved: `push`), and then reads
+  until two readings agree (`settledTiles`). A grid also tells of a row or
+  two that have left the screen: only what lies within the grid's own box is
+  on it.
+- Where a thing stands on a screen, and what a tile says, is held to the
+  classic app's own page, open beside the app at the same size
+  (`classicStands` and `classicTiles` in `tests/v2/real.spec.cjs`), and not
+  to numbers written into a test. Only what no font decides is compared:
+  the test machine writes the classic app in another font than a phone
+  does. A page that was resized is laid out at its next frame, so the two
+  are asked until they agree (`agree`).
 - What the app offers the Diagnostics screen (`Shell.offer`) is a button
   there. The screen steps aside while the app does it, and comes back when
   the app reports that it is doing nothing (`doing`). What cannot be taken

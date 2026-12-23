@@ -11,6 +11,12 @@
 // code back at the next start. What it cannot say is how fast any of that is
 // on a phone: headless Chromium draws in software.
 //
+// Where a thing stands and what a tile says is not written into a test as a
+// number or a text. The classic app's own page says it: read before the app
+// starts, or open beside the app at the same size. Only what no font decides
+// is compared, because this machine writes the classic app in another font
+// than a phone does.
+//
 // The app is drawn on a canvas. What a test can ask about is what Compose
 // tells assistive technology, which it keeps as elements in a shadow root and
 // brings up to date a moment after each frame: Playwright's locators find
@@ -78,6 +84,59 @@ async function settledTiles(page) {
   throw new Error('the grid never came to rest');
 }
 const columns = shown => shown.filter(tile => tile[2] === shown[0][2]).length;
+// Where the tick of one exercise stands from the top of the window, or null while its tile is not on the screen.
+const topOf = async (page, name) => ((await tiles(page)).find(tile => tile[0] === name) || [])[2] ?? null;
+// The grid, pushed with the wheel. What the app tells follows what it draws
+// by up to a second, so the test goes on when the tile it watches has moved,
+// and then come to rest.
+async function push(page, by, watched) {
+  const before = await topOf(page, watched);
+  await page.mouse.wheel(0, by);
+  await expect.poll(() => topOf(page, watched), { message: `the grid moves under the wheel, and ${watched} with it`, timeout: 15000 }).not.toBe(before);
+  return settledTiles(page);
+}
+// What each tile on the screen says under its picture, in the same order: its
+// name, the weight where one shows, and the line of what is prescribed. A
+// grid tells a screen reader of each tile in turn: the picture's box, the
+// tick, and then the texts.
+const linesOf = page => page.getByRole('list').evaluate(grid => {
+  const view = grid.getBoundingClientRect(), found = [];
+  let tile = null;
+  for (const element of grid.children) {
+    const words = element.textContent.trim(), box = element.getBoundingClientRect();
+    if (element.getAttribute('role') === 'button' && element.hasAttribute('aria-label')) {
+      tile = { on: box.bottom > view.top && box.top < view.bottom, left: Math.round(box.left), top: Math.round(box.top), texts: [], bottom: 0 };
+      found.push(tile);
+    } else if (!words || element.getAttribute('role') === 'heading') {
+      tile = null;                                    // the next tile's picture, or the head of a sub-group
+    } else if (tile) {
+      tile.texts.push(words);
+      tile.bottom = Math.max(tile.bottom, box.bottom);
+    }
+  }
+  return found.filter(tile => tile.on).sort((a, b) => a.top - b.top || a.left - b.left)
+    .map(tile => ({ says: tile.texts.length === 3 ? tile.texts : [tile.texts[0], null, ...tile.texts.slice(1)], bottom: tile.bottom }));
+});
+// What the classic app writes on each of its tiles, by the exercise's name:
+// the weight where one shows, and the line of what is prescribed. Its page of
+// all exercises holds every tile.
+const classicTiles = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.gcard')].map(card => {
+  const weight = card.querySelector('.g-meta .kg');
+  return [card.querySelector('.g-name').textContent, [weight ? weight.textContent : null, card.querySelector('.g-meta > span:not(.kg)').textContent]];
+})));
+// Where a filter stands, from the window's left edge. A bar can be pushed sideways.
+const leftOf = async (page, name) => Math.round((await tab(page, name).boundingBox()).x);
+// The same place twice in a row: a bar that was pushed runs on for a moment as well.
+async function restingLeftOf(page, name) {
+  let last = null;
+  for (let i = 0; i < 100; i++) {
+    const now = await leftOf(page, name);
+    if (now === last) return now;
+    last = now;
+    await sleep(150);
+  }
+  throw new Error('the bar never came to rest');
+}
 
 // The picture a screen shows, as rows of pixels. Playwright hands over a PNG:
 // a header that says how wide and how high, the pixels deflated, each row
@@ -161,6 +220,13 @@ const awayAndBack = page => page.evaluate(() => {
   document.dispatchEvent(new Event('visibilitychange'));
   delete document.visibilityState;
 });
+// Two readings that have to agree, each of which may be taken a moment before
+// its page has drawn its next frame: asked until they do. `read` answers
+// with whether they agree and with what it found, which a failure then shows.
+const agree = (read, message) => expect.poll(async () => {
+  const [ok, found] = await read();
+  return ok ? 'they agree' : found;
+}, { message, timeout: 15000 }).toBe('they agree');
 // Everything the classic app keeps, to the character.
 const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
 const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
@@ -173,6 +239,16 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
 
   const [first, third] = await classicWithTwoTicks(page, server);
   const firstId = await page.locator('.gcard').first().getAttribute('data-ex');
+  const classicSays = await classicTiles(page);
+  expect(Object.keys(classicSays).length, 'every tile of the classic app, each under a name of its own').toBe(await page.locator('.gcard').count());
+  // What the app's tiles on the screen say, and what the classic app's tiles of the same exercises say.
+  const told = async () => (await linesOf(page)).map(tile => tile.says);
+  const classicOf = shown => shown.map(([name]) => [name, ...classicSays[name]]);
+  // How far above the bottom edge the words of the classic app's message end: the message's own place, and the room around its words.
+  const classicMessage = await page.evaluate(() => {
+    const style = getComputedStyle(document.getElementById('toast'));
+    return parseFloat(style.bottom) + parseFloat(style.paddingBottom);
+  });
   let classic = await classicData(page);
   const sets = await lengthOf(page, 'exercises.log');
   expect(sets, 'the classic app logged the sets of two exercises').toBeGreaterThan(1);
@@ -199,6 +275,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   let shown = await settledTiles(page);
   expect.soft(columns(shown), 'a phone has two tiles to a row').toBe(2);
   expect.soft(shown[0][0], 'in the classic app\'s order').toBe(first);
+  expect.soft(await told(), 'each tile says under its name what the classic app\'s tile says').toEqual(classicOf(shown));
 
   // ————— what the classic app holds is here, and stays its own —————
   // The app's data is a copy of its own, brought up to the classic app's
@@ -217,6 +294,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   // background: its corners are the page's own colour, and the figure is not.
   const picture = async () => {
     const tick = await ticks(page).first().boundingBox();
+    expect.soft([tick.width, tick.height], 'the round mark is 26 across, and what takes the tap is 44, as in the classic app').toEqual([44, 44]);
     const width = Math.round(tick.x + tick.width - 1 - 18), height = Math.round(width / 1.2);
     return { clip: { x: 18, y: Math.round(tick.y + 1), width, height }, tick };
   };
@@ -259,24 +337,48 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await shot('1-started');
 
   // ————— a category, its sub-groups, and the place each view was left at —————
-  await tap(page, tab(page, 'Gym'));
-  await expect(tab(page, 'Gym')).toHaveAttribute('aria-selected', 'true');
+  // A tap anywhere from the top of the bar to its bottom counts for the word
+  // above or under it, so that a thumb need not aim. The bar is as high as
+  // the theme's button beside the words. This tap lands at its foot.
+  const sun = await button(page, 'Toggle theme').boundingBox(), gym = await tab(page, 'Gym').boundingBox();
+  await page.mouse.click(gym.x + gym.width / 2, sun.y + sun.height - 2);
+  await expect(tab(page, 'Gym'), 'a tap at the foot of the bar, under a word, chooses that word').toHaveAttribute('aria-selected', 'true');
   await expect(tab(page, 'All'), 'one of the first bar at a time').toHaveAttribute('aria-selected', 'false');
   await expect(tab(page, 'All groups'), 'the second bar shows, on all of the category\'s sub-groups').toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading', { name: 'Série A', exact: true }), 'each sub-group under its name, told as it is written').toHaveCount(1);
   const top = await settledTiles(page);
+  expect(classicOf(top).every(tile => tile[1]), 'the classic app shows a weight on each of these').toBe(true);
+  expect.soft(await told(), 'a gym exercise shows its weight before its line, as the classic app\'s tile does').toEqual(classicOf(top));
   await page.mouse.move(195, 520);
   await page.mouse.wheel(0, 900);
   await expect.poll(async () => (await tiles(page))[0][0], { message: 'the grid scrolls' }).not.toBe(top[0][0]);
   const left = await settledTiles(page);
-  await tap(page, tab(page, 'Série B'));
-  await expect(tab(page, 'Série B')).toHaveAttribute('aria-selected', 'true');
+  // The second bar is wider than a phone, and is pushed sideways. It stays
+  // where it was pushed to when one of its filters is tapped, and each
+  // category has a bar of its own, as in the classic app.
+  const barStart = await leftOf(page, 'All groups');
+  const offScreen = await leftOf(page, 'Série H');
+  expect(offScreen, 'on a phone the last sub-group is off the screen at first').toBeGreaterThan(390);
+  const bar = await tab(page, 'Série A').boundingBox();
+  const overTheBar = () => page.mouse.move(bar.x + bar.width / 2, bar.y + bar.height / 2);
+  await overTheBar();
+  await page.mouse.wheel(4000, 0);
+  await expect.poll(() => leftOf(page, 'Série H'), { message: 'the second bar is pushed sideways' }).toBeLessThan(offScreen);
+  const pushed = await restingLeftOf(page, 'Série H');
+  expect(pushed + (await tab(page, 'Série H').boundingBox()).width, 'to its end, where the last sub-group is on the screen').toBeLessThanOrEqual(390);
+  await tap(page, tab(page, 'Série H'));
+  await expect(tab(page, 'Série H')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading'), 'one sub-group alone has no heading').toHaveCount(0);
-  const groupB = await settledTiles(page);
-  expect.soft(groupB[0][2] > shown[0][2] && groupB[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
+  const groupH = await settledTiles(page);
+  expect.soft(groupH[0][2] > shown[0][2] && groupH[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
+  // The chosen filter is written bolder, so the words move by a pixel or two. Back at its start the bar would be 160 away.
+  const keptAt = await restingLeftOf(page, 'Série H');
+  expect.soft(Math.abs(keptAt - pushed), `the bar stays where it was pushed to (${pushed}, then ${keptAt})`).toBeLessThanOrEqual(8);
   await tap(page, tab(page, 'Stretching'));
   await expect(tab(page, 'Stretching')).toHaveAttribute('aria-selected', 'true');
-  await settledTiles(page);
+  expect.soft(await restingLeftOf(page, 'All groups'), 'another category has a second bar of its own, which stands at its start').toBe(barStart);
+  const stretching = await settledTiles(page);
+  expect.soft(await told(), 'an exercise that is timed says what the classic app\'s tile says').toEqual(classicOf(stretching));
   // The app writes with the font it brings along, which has no arrows that
   // go both ways and no stopwatch. One name in the catalog holds the first
   // and the line under every timed exercise the second. The app draws them
@@ -292,8 +394,12 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await expect(said(page, '⏱ 1:00 · per side').first(), 'and so is the line of an exercise that is timed').toBeAttached();
   await shot('1-arrows');
   await tap(page, tab(page, 'Gym'));
-  await expect(tab(page, 'Série B'), 'a category comes back on the sub-group it was left on').toHaveAttribute('aria-selected', 'true');
-  expect.soft(await settledTiles(page), 'and that sub-group where it stood').toEqual(groupB);
+  await expect(tab(page, 'Série H'), 'a category comes back on the sub-group it was left on').toHaveAttribute('aria-selected', 'true');
+  expect.soft(await settledTiles(page), 'and that sub-group where it stood').toEqual(groupH);
+  expect.soft(await restingLeftOf(page, 'Série H'), 'under its second bar as that was left').toBe(keptAt);
+  await overTheBar();
+  await page.mouse.wheel(-4000, 0);
+  await expect.poll(() => leftOf(page, 'All groups'), { message: 'the bar is pushed back to its start' }).toBe(barStart);
   await tap(page, tab(page, 'All groups'));
   await expect(tab(page, 'All groups')).toHaveAttribute('aria-selected', 'true');
   expect.soft(await settledTiles(page), 'and all sub-groups where they were scrolled to').toEqual(left);
@@ -313,6 +419,11 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await tap(page, button(page, 'Quick-log ' + second));
   await expect(said(page, `Logged · ${second} ✓`), 'the message says what was done').toHaveCount(1);
   await expect.soft(said(page, `Logged · ${second} ✓`), 'where a screen reader hears it').toHaveAttribute('aria-live', 'polite');
+  // The message floats above the tab bar, where the classic app's does. It slides up by 8 as it appears.
+  await agree(async () => {
+    const box = await said(page, `Logged · ${second} ✓`).boundingBox(), under = box ? page.viewportSize().height - box.y - box.height : null;
+    return [under !== null && Math.abs(under - classicMessage) <= 9, `${under}, and in the classic app ${classicMessage}`];
+  }, 'the words of the message end as far above the bottom edge as the classic app\'s');
   await expect(button(page, 'Undo today’s set of ' + second), 'and the tick is on').toHaveCount(1);
   let logged = await lengthOf(page, 'exv2.data.log');
   expect.soft(logged, 'the sets are in the app\'s own data').toBeGreaterThan(sets);
@@ -358,6 +469,12 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   const background = async () => (await drawn(page, { x: 2, y: 400, width: 1, height: 1 })).at(0, 0);
   expect.soft(await background(), 'nothing chosen, on a light device: light').toEqual(isNear(LIGHT));
   expect.soft(await worn()).toEqual({ bar: 'rgb(246, 246, 241)', kept: null, stored: null });
+  // Nothing chosen means as the device says, and a device changes its mind in the evening, with the app open.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(background, { message: 'nothing chosen, and the device goes dark: dark' }).toEqual(isNear(DARK));
+  expect.soft(await worn(), 'the shell\'s bar goes with it, and nothing is stored').toEqual({ bar: 'rgb(27, 28, 22)', kept: null, stored: null });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect.poll(background, { message: 'and light again with the device' }).toEqual(isNear(LIGHT));
   for (let i = 0; i < 3 && (await worn()).stored !== 'dark'; i++) {
     await tap(page, button(page, 'Toggle theme'));
     await expect(page.getByText(/^Theme: /), 'each tap says which theme it is now').toHaveCount(1);
@@ -376,6 +493,12 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await shot('3-dark');
 
   // ————— the Diagnostics screen, and the scroll test it starts —————
+  // The test is started from somewhere else: another category, and another
+  // screen. It is a test of the grid of every exercise, and goes there by itself.
+  await tap(page, tab(page, 'Calisthenics'));
+  await expect(tab(page, 'Calisthenics')).toHaveAttribute('aria-selected', 'true');
+  await tap(page, tab(page, 'History'));
+  await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
   await openPanel(page);
   await until(page, () => /Files of v2/.test(document.getElementById('panel').textContent));
   await expect(page.locator('#panel'), 'the screen wears the app\'s theme').toHaveCSS('background-color', 'rgb(27, 28, 22)');
@@ -386,6 +509,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await until(page, () => globalThis.__exv2.values.doing === 'scroll test');
   expect.soft(await page.evaluate(() => document.getElementById('panel').hidden), 'the screen steps aside for the app').toBe(true);
   expect.soft(await quiet(page), 'a test that is running is not to be interrupted').toBe(false);
+  await expect(tab(page, 'Exercises'), 'the test shows the Exercises screen').toHaveAttribute('aria-selected', 'true');
   await tap(page, tab(page, 'Routine'));
   await sleep(300);
   expect.soft(await tab(page, 'Exercises').getAttribute('aria-selected'), 'and takes no tap meanwhile').toBe('true');
@@ -434,33 +558,140 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
 });
 
 test('the grid has two tiles to a row on a phone, four on a tablet and five in a wide window, and its tab bar keeps clear of a phone\'s home bar', async ({ context, page, server, seen, tmp }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(240_000);
   const real = realBuild(tmp);
   await server.serve(real);
   await page.goto(server.v2);
   await started(page);
-  const tabs = async () => { const box = await tab(page, 'Exercises').boundingBox(); return { left: Math.round(box.x), under: Math.round(page.viewportSize().height - box.y - box.height) }; };
-  const edges = shown => ({ left: Math.min(...shown.map(tile => tile[1])), right: Math.max(...shown.map(tile => tile[1])) + 44 });
+  // The classic app in a second tab, at the same size. Its page is the model
+  // for where things stand. Only what no font decides is compared: the test
+  // machine writes the classic app in another font than a phone does.
+  const beside = await context.newPage();
+  await beside.goto(server.classic + '?classic=1');
+  await beside.waitForSelector('nav.tabbar');
+  const classicStands = () => beside.evaluate(() => {
+    const ticks = [...document.querySelectorAll('.qlog')].map(tick => tick.getBoundingClientRect()), button = document.querySelector('nav.tabbar button').getBoundingClientRect();
+    return { lefts: ticks.filter(tick => tick.top === ticks[0].top).map(tick => tick.left), top: ticks[0].top, tabsUnder: innerHeight - button.bottom, tabsHigh: button.height };
+  });
+  // The shell's bar stands above the app, so the app's page begins under it.
+  const appTop = await page.evaluate(() => document.getElementById('app').getBoundingClientRect().top);
+  const tabs = async () => {
+    const box = await tab(page, 'Exercises').boundingBox(), last = await tab(page, 'History').boundingBox();
+    return { left: box.x, right: last.x + last.width, top: box.y, under: page.viewportSize().height - box.y - box.height, high: box.height };
+  };
+  const about = (a, b, by = 1) => Math.abs(a - b) <= by;
   for (const [width, height, want] of [[390, 844, 2], [767, 900, 2], [768, 1024, 4], [1199, 900, 4], [1200, 900, 5], [1600, 1000, 5], [390, 844, 2]]) {
     await page.setViewportSize({ width, height });
-    await expect.poll(async () => columns(await tiles(page)), { message: `${width} wide: ${want} tiles to a row` }).toBe(want);
-    const shown = await settledTiles(page), edge = edges(shown);
+    await beside.setViewportSize({ width, height });
     // The page is 1180 wide at most and stands in the middle of a wider window.
-    const side = Math.max(0, (width - 1180) / 2), margin = width < 768 ? 18 : 32;
-    expect.soft(Math.abs(width - side - margin + 1 - edge.right), `${width} wide: the last tile of a row ends at the page's margin (${JSON.stringify(edge)})`).toBeLessThanOrEqual(1);
+    // Its margins, the room between two tiles and the tick's place in its tile are all in this.
+    await agree(async () => {
+      const model = await classicStands(), now = await tiles(page), row = now.filter(tile => tile[2] === now[0][2]).map(tile => tile[1]);
+      const same = model.lefts.length === want && row.length === want && row.every((left, i) => about(left, model.lefts[i]));
+      return [same, `${row.join(' ')}, and in the classic app ${model.lefts.map(left => left.toFixed(1)).join(' ')}`];
+    }, `${width} wide: ${want} tiles to a row, and each tick of the first row where the classic app's stands`);
+    await agree(async () => {
+      const model = await classicStands(), top = (await tiles(page))[0][2] - appTop;
+      return [about(top, model.top), `${top}, and in the classic app ${model.top}`];
+    }, `${width} wide: the first row begins as far under the bars as in the classic app`);
+    await agree(async () => {
+      const model = await classicStands(), bar = await tabs();
+      return [about(bar.under, model.tabsUnder) && about(bar.high, model.tabsHigh), `${bar.high} high and ${bar.under} above the edge, and in the classic app ${model.tabsHigh.toFixed(1)} and ${model.tabsUnder.toFixed(1)}`];
+    }, `${width} wide: the tab bar's buttons are as high as the classic app's, and as far above the edge`);
     const bar = await tabs();
-    expect.soft(Math.abs(bar.left + (await tab(page, 'History').boundingBox()).x + (await tab(page, 'History').boundingBox()).width - width), `${width} wide: the tab bar stands in the middle`).toBeLessThanOrEqual(2);
+    expect.soft(about(bar.left + bar.right, width, 2), `${width} wide: the tab bar stands in the middle`).toBe(true);
   }
+
+  // ————— a category with sub-groups —————
+  // Under the second bar and the head of the first sub-group, the first row
+  // begins where the classic app's begins.
+  await tap(page, tab(page, 'Gym'));
+  await expect(tab(page, 'All groups')).toHaveAttribute('aria-selected', 'true');
+  await beside.locator('.chip[data-cat="gym"]').click();
+  await expect(beside.locator('.group-head').first(), 'the classic app shows the gym exercises under the heads of their sub-groups').toBeVisible();
+  await agree(async () => {
+    const model = await classicStands(), top = ((await tiles(page))[0] || [])[2] - appTop;
+    return [about(top, model.top), `${top}, and in the classic app ${model.top}`];
+  }, 'among the gym exercises the first row begins as far under the two bars and the head of its sub-group as in the classic app');
+  await tap(page, tab(page, 'All'));
+  await expect(tab(page, 'All')).toHaveAttribute('aria-selected', 'true');
+  await beside.locator('.chip[data-cat="all"]').click();
+  await expect(beside.locator('.group-head')).toHaveCount(0);
+
+  // ————— a tap on the bar's rim —————
+  // The bar floats over the grid. A tap that lands on it, between its rim
+  // and its buttons, is the bar's own: the tick of the tile under it gets
+  // none of it. The grid is pushed until a tick lies under the rim.
+  const bar = await tabs();
+  const rim = bar.top - 3;                                         // six pixels of line and room lie above the buttons
+  await page.mouse.move(195, 400);
+  let under = null;
+  // Some way down first, so that the grid can be pushed either way. A tick
+  // takes a tap in a square of 44: the middle of the one that is nearest is
+  // brought to the rim, give or take 14.
+  for (let turn = 0, shown = await push(page, 400, (await settledTiles(page))[0][0]); turn < 12 && !under; turn++) {
+    const nearest = shown.filter(tile => tile[1] < 195).reduce((a, b) => (Math.abs(b[2] + 22 - rim) < Math.abs(a[2] + 22 - rim) ? b : a));
+    if (Math.abs(nearest[2] + 22 - rim) <= 14) under = nearest;
+    else shown = await push(page, nearest[2] + 22 - rim, nearest[0]);
+  }
+  expect(under, 'the grid was pushed until a tick lay under the bar\'s rim').not.toBeNull();
+  const onTheRim = { x: under[1] + 22, y: rim };
+  expect(onTheRim.x > bar.left - 6 && onTheRim.x < bar.right + 6 && onTheRim.y > bar.top - 6, 'that place is on the bar').toBe(true);
+  await expect(button(page, 'Quick-log ' + under[0])).toHaveCount(1);
+  await page.mouse.click(onTheRim.x, onTheRim.y);
+  // Taps are taken in turn: once the next ones have done their work, this one has been dealt with.
+  await tap(page, tab(page, 'Routine'));
+  await expect(tab(page, 'Routine')).toHaveAttribute('aria-selected', 'true');
+  await tap(page, tab(page, 'Exercises'));
+  await expect(tab(page, 'Exercises')).toHaveAttribute('aria-selected', 'true');
+  await expect(button(page, 'Quick-log ' + under[0]), 'a tap on the bar\'s rim does not reach the tick under it').toHaveCount(1);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'and nothing was logged').toBe(0);
+
+  // ————— the end of the grid —————
+  // Under the last row there is room, so that it can be pushed clear of the
+  // tab bar: as much as in the classic app, whose page is pushed to its end too.
+  const lastOfAll = await beside.locator('.gcard .g-name').last().textContent();
+  const underTheLastRow = async () => {
+    await page.mouse.move(195, 400);
+    await page.mouse.wheel(0, 100000);
+    await expect.poll(() => topOf(page, lastOfAll), { message: 'pushed far enough, the last tile of all comes onto the screen', timeout: 20000 }).not.toBeNull();
+    // Where the grid ends: pushed back a little and to its end again, the last tile stands where it stood.
+    let end = (await settledTiles(page)).find(tile => tile[0] === lastOfAll)[2];
+    for (let turn = 0, now = null; turn < 6 && now !== end; turn++) {
+      if (now !== null) end = now;
+      await push(page, -200, lastOfAll);
+      now = (await push(page, 100000, lastOfAll)).find(tile => tile[0] === lastOfAll)[2];
+    }
+    return page.viewportSize().height - Math.max(...(await linesOf(page)).map(tile => tile.bottom));
+  };
+  const underTheClassicLastRow = () => beside.evaluate(() => {
+    scrollTo(0, document.documentElement.scrollHeight);
+    return innerHeight - Math.max(...[...document.querySelectorAll('.g-meta')].map(line => line.getBoundingClientRect().bottom));
+  });
+  let room = await underTheLastRow(), classicRoom = await underTheClassicLastRow();
+  expect.soft(room, 'the last row ends above the tab bar').toBeGreaterThan(page.viewportSize().height - bar.top + 6);
+  expect.soft(about(room, classicRoom, 2), `as far above the bottom edge as in the classic app (${room}, and there ${classicRoom})`).toBe(true);
+
+  // ————— a phone's home bar —————
   // What a phone keeps of the bottom edge for its home bar. The page reaches
   // under it, so the tab bar moves up by itself: 14 above the edge without
   // one, and with one of 34 pixels 16 above the edge, as in the classic app.
   // The app asks again when the window changes, as it does when a phone is turned.
-  const before = await tabs();
-  expect.soft(before.under, 'no home bar: the tab bar\'s buttons end 20 above the edge').toBe(20);
-  const cdp = await context.newCDPSession(page);
-  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34, bottomMax: 34 } });
-  await page.setViewportSize({ width: 390, height: 843 });
+  expect.soft(bar.under, 'no home bar: the tab bar\'s buttons end 20 above the edge').toBe(20);
+  for (const tabOfTheBrowser of [page, beside]) {
+    const cdp = await context.newCDPSession(tabOfTheBrowser);
+    await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34, bottomMax: 34 } });
+    await tabOfTheBrowser.setViewportSize({ width: 390, height: 843 });
+  }
+  // The classic app measures the home bar once, when its page starts.
+  await beside.reload();
+  await beside.waitForSelector('nav.tabbar');
   await expect.poll(async () => (await tabs()).under, { message: 'a home bar of 34: the buttons end 22 above the edge' }).toBe(22);
+  await expect.poll(async () => (await classicStands()).tabsUnder, { message: 'as the classic app\'s do' }).toBeCloseTo(22, 0);
+  room = await underTheLastRow();
+  classicRoom = await underTheClassicLastRow();
+  expect.soft(room, 'with a home bar the room under the last row is larger by the home bar').toBeGreaterThan(150);
+  expect.soft(about(room, classicRoom, 2), `and still what the classic app leaves (${room}, and there ${classicRoom})`).toBe(true);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

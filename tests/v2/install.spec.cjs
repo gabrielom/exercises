@@ -123,6 +123,56 @@ test('offline start: with no network at all the app starts from the device', asy
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// The app has a theme: light, dark, or the device's own. What the shell draws
+// itself wears it as well: the bar above the app, the splash, the Diagnostics
+// screen. The app says which it is (Shell.look in platform/), and here the
+// test says it in the app's place.
+test('the theme the app names is worn by the bar and by the next start\'s splash, and any other word leaves it to the device', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const LIGHT = 'rgb(246, 246, 241)', DARK = 'rgb(27, 28, 22)';
+  const worn = () => page.evaluate(() => ({
+    theme: document.documentElement.getAttribute('data-theme'), kept: localStorage.getItem('exv2.look'),
+    bar: getComputedStyle(document.getElementById('bar')).backgroundColor, splash: getComputedStyle(document.getElementById('splash')).backgroundColor,
+    panel: getComputedStyle(document.getElementById('panel')).backgroundColor,
+    // What the browser tints its own bars with: one line for each look of the device.
+    browser: [...document.querySelectorAll('meta[name="theme-color"]')].map(meta => meta.content),
+  }));
+  const look = word => page.evaluate(word => globalThis.__exv2.look(word), word);
+  expect(await worn(), 'nothing chosen: as the device').toEqual({ theme: null, kept: null, bar: LIGHT, splash: LIGHT, panel: LIGHT, browser: ['#f6f6f1', '#1b1c16'] });
+  await look('dark');
+  expect(await worn(), 'dark, on a light device').toEqual({ theme: 'dark', kept: 'dark', bar: DARK, splash: DARK, panel: DARK, browser: ['#1b1c16', '#1b1c16'] });
+
+  // The next start wears it from its first moment. The stand-in says nothing
+  // about a theme, so what is worn after this start is what the shell kept.
+  await page.reload();
+  await started(page);
+  expect(await worn(), 'the next start').toEqual({ theme: 'dark', kept: 'dark', bar: DARK, splash: DARK, panel: DARK, browser: ['#1b1c16', '#1b1c16'] });
+
+  // The device goes dark and the app says light.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await look('light');
+  expect(await worn(), 'light, on a dark device').toEqual({ theme: 'light', kept: 'light', bar: LIGHT, splash: LIGHT, panel: LIGHT, browser: ['#f6f6f1', '#f6f6f1'] });
+
+  // Any other word is the device's own look, and nothing is kept for the next start.
+  for (const word of ['auto', '', 'Dark', 'sépia "9"', null]) {
+    await look('light');
+    await look(word);
+    expect(await worn(), 'the word ' + JSON.stringify(word)).toEqual({ theme: null, kept: null, bar: DARK, splash: DARK, panel: DARK, browser: ['#f6f6f1', '#1b1c16'] });
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
+  expect((await worn()).bar, 'and it follows the device from then on').toBe(LIGHT);
+
+  // While v2 is being taken off the device, nothing is written any more.
+  await page.evaluate(() => { globalThis.__exv2.removed = true; globalThis.__exv2.look('dark'); });
+  expect((await worn()).kept, 'no word is kept on the way out').toBeNull();
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('a first visit with no network says so and offers the classic app', async ({ page, server, context }) => {
   const A = server.build('A', 1000);
   await server.serve(A);

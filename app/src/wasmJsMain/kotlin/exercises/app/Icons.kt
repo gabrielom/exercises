@@ -47,6 +47,12 @@ internal object Icons {
      * have, so it is drawn.
      */
     val stopwatch = Icon(circle(12f, 13.5f, 7.5f) + "M12 13.5V9.5M12 6V3M9.5 3h5M18.3 7.2l1.2-1.2", lineWidth = 2.2f)
+
+    /**
+     * An arrow to the right over an arrow to the left, as one exercise has
+     * it in its name ("Lunge ⇄ Half-split Flow"). Not in the font either.
+     */
+    val toAndFro = Icon("M3 8h17M15.5 3.5 20 8l-4.5 4.5M21 16H4M8.5 11.5 4 16l4.5 4.5", lineWidth = 2.2f)
 }
 
 /** Draws [icon] to fill the square this is called in. */

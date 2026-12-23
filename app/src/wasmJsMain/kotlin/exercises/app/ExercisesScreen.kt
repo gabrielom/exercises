@@ -44,10 +44,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -150,10 +153,14 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
                     val cell = cells[index]
                     val tile = cell.tile
                     if (tile == null) {
-                        BasicText(
-                            cell.head.orEmpty().uppercase(),
-                            Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp).semantics { heading() },
-                            style = look.type.groupHead,
+                        // Drawn in capitals, and told to a screen reader as it is written.
+                        val head = cell.head.orEmpty()
+                        Words(
+                            head.uppercase(), look.type.groupHead,
+                            Modifier.padding(start = 2.dp, end = 2.dp, top = 8.dp).clearAndSetSemantics {
+                                heading()
+                                text = AnnotatedString(head)
+                            },
                         )
                     } else {
                         TileView(
@@ -186,14 +193,13 @@ private fun ChipRow(
                         .semantics { selected = chip.on }
                         .padding(start = gap / 2, end = gap / 2, top = top, bottom = bottom),
                 ) {
-                    BasicText(
-                        chip.label,
+                    Words(
+                        chip.label, if (chip.on) styleOn else style,
                         Modifier
                             .drawBehind {
                                 if (chip.on) drawRect(rule, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
                             }
                             .padding(bottom = 6.dp),
-                        style = if (chip.on) styleOn else style,
                         maxLines = 1,
                     )
                 }
@@ -244,7 +250,8 @@ private fun TileView(
                 Modifier
                     .align(Alignment.TopEnd).offset(x = 1.dp, y = (-1).dp).size(44.dp)
                     .clickable(interactionSource = null, indication = null, role = Role.Button) { onTick(exercise) }
-                    .semantics { contentDescription = if (logged) "Undo today’s set" else "Quick-log this exercise" },
+                    // The classic app calls every tick "Quick-log this exercise". Here each says whose it is.
+                    .semantics { contentDescription = if (logged) "Undo today’s set of $name" else "Quick-log $name" },
                 contentAlignment = Alignment.Center,
             ) {
                 Box(
@@ -260,30 +267,15 @@ private fun TileView(
             }
         }
         Spacer(Modifier.height(5.dp))
-        BasicText(name, style = look.type.tileName)
+        Words(name, look.type.tileName)
         Spacer(Modifier.height(2.dp))
         Row(
             Modifier.defaultMinSize(minHeight = 17.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
         ) {
             if (weight != null) BasicText(weight, style = look.type.tileWeight, maxLines = 1)
-            // "3 × ⏱ 1:00 · per side": the font has no stopwatch, so one is drawn where it stands.
-            val clock = prescription.indexOf('⏱')
-            if (clock < 0) {
-                BasicText(prescription, Modifier.weight(1f, fill = false), style = look.type.tileMeta)
-            } else {
-                val before = prescription.substring(0, clock).trimEnd()
-                val after = prescription.substring(clock + 1).trimStart()
-                Row(
-                    Modifier.weight(1f, fill = false).semantics(mergeDescendants = true) { contentDescription = prescription },
-                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (before.isNotEmpty()) BasicText(before, style = look.type.tileMeta, maxLines = 1)
-                    Spacer(Modifier.size(11.dp).drawBehind { draw(Icons.stopwatch, c.muted) })
-                    BasicText(after, Modifier.weight(1f, fill = false), style = look.type.tileMeta)
-                }
-            }
+            // "3 × ⏱ 1:00 · per side": the stopwatch is one of the characters that the app draws.
+            Words(prescription, look.type.tileMeta, Modifier.weight(1f, fill = false))
         }
     }
 }

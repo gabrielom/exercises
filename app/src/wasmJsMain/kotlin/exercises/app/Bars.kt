@@ -114,7 +114,8 @@ internal fun ToastView(message: Message?, look: Look, modifier: Modifier, onOver
             .padding(horizontal = 16.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(drawn.text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = look.type.toast, maxLines = 1)
+        // The message names the exercise, so it is written as a tile's name is.
+        Words(drawn.text, look.type.toast, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, maxLines = 1)
         if (drawn.undo != null) {
             Spacer(Modifier.width(12.dp))
             BasicText(

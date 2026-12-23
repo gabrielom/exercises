@@ -41,6 +41,17 @@
         --accent-dark: #aec49f; --accent-soft: #2a3124; --track: #2c2e25;
       }
     }
+    /* The theme chosen in the app, where it is not left to the device (boot.js, "the look"). */
+    :root[data-theme="light"] {
+      --bg: #f6f6f1; --card: #fdfdf9; --ink: #26271f; --muted: #83857a; --line: #e3e4d8;
+      --accent-dark: #4c6a44; --accent-soft: #e8eee0; --track: #eceddf;
+      color-scheme: light;
+    }
+    :root[data-theme="dark"] {
+      --bg: #1b1c16; --card: #24251d; --ink: #f3f3ec; --muted: #9fa193; --line: #303128;
+      --accent-dark: #aec49f; --accent-soft: #2a3124; --track: #2c2e25;
+      color-scheme: dark;
+    }
     :root.app-windowed { --win-controls: 78px; }
     :root.app-native { --win-controls: 72px; }
     * { box-sizing: border-box; }

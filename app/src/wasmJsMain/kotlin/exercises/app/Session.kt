@@ -7,8 +7,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import exercises.core.App
 import exercises.core.Screens
 import exercises.core.ScrollMemory
+import exercises.core.json.JsonString
 import exercises.platform.Shell
 import kotlin.math.roundToInt
 
@@ -48,6 +50,22 @@ internal class Session(val app: App) {
     fun lookAtTheDay() {
         val now = app.store.today()
         if (now != today) today = now
+    }
+
+    private var dataReported = ""
+
+    /**
+     * For the Diagnostics screen: when the classic app's data was last taken
+     * into the preview's own, and what stands in the way of keeping it, if
+     * anything does.
+     */
+    fun reportData() {
+        val trouble = app.trouble()?.let { JsonString(it).toString() } ?: "null"
+        val now = "{\"followedAt\":${app.preview.followedAt() ?: "null"},\"trouble\":$trouble," +
+            "\"failedWrites\":${app.store.failedWrites.value.size}}"
+        if (now == dataReported) return
+        dataReported = now
+        Shell.report("data", now)
     }
 
     /** The grid that is on the screen, for the scroll test. */
@@ -95,6 +113,8 @@ internal class Session(val app: App) {
                     val now = withFrameNanos { it }
                     val seconds = (now - last) / 1_000_000_000.0
                     last = now
+                    // No frame for a second: the page was out of view, and what was counted says nothing.
+                    if (seconds > 1.0) return
                     gaps += seconds * 1000
                     grid.scrollBy(direction * speed * seconds.coerceAtMost(0.05).toFloat())
                     if (Shell.sinceStartMs() - started > 30_000) break

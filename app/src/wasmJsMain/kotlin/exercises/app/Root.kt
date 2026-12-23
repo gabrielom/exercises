@@ -61,7 +61,8 @@ internal fun Root(session: Session) {
     val app = session.app
     val where by app.screens.state.collectAsState()
     val revision by app.store.revision.collectAsState()
-    val writes by app.writes.collectAsState()
+    val writes by app.store.writes.collectAsState()
+    val failed by app.store.failedWrites.collectAsState()
     val message by app.toast.state.collectAsState()
 
     // "light" and "dark" are choices. Anything else that is stored follows the device.
@@ -85,6 +86,9 @@ internal fun Root(session: Session) {
         Shell.ready()
     }
     LaunchedEffect(session.thumbs) { session.thumbs.serve() }
+    // The shell's own bar wears the theme that is chosen here.
+    LaunchedEffect(theme) { Shell.look(theme) }
+    LaunchedEffect(failed.size) { session.reportData() }
     // From the first change on there is something to lose.
     LaunchedEffect(revision > 0) { if (revision > 0) Shell.persist() }
 

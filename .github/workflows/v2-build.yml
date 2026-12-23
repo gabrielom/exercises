@@ -24,6 +24,7 @@ on:
   push:
     paths:
       - 'shell/**'
+      - 'app/**'
       - 'spike/**'
       # The browser's side of the core's ports, and the core that its tests
       # run on top of it, are tried in both browsers here.
@@ -39,6 +40,9 @@ on:
       - 'kotlin-js-store/**'
       - 'tools/assemble-v2.mjs'
       - 'tools/budget.mjs'
+      # The texts the app writes, and what holds them to its font.
+      - 'tools/glyphs.mjs'
+      - 'js/data.js'
       - '.github/workflows/v2-build.yml'
   workflow_dispatch:
 
@@ -83,6 +87,14 @@ jobs:
             gradle/wrapper/gradle-wrapper.properties
             .github/workflows/v2-build.yml
 
+      # The app writes with the font it brings along. A character that font
+      # lacks would be a box on the screen, in a name that reads well in the
+      # classic app. Cheap, so it is asked before anything is built.
+      - name: Hold the app's texts to its font
+        run: |
+          node tools/glyphs.mjs | tee glyphs.txt
+          { echo '### What the app writes, and its font'; echo '```'; cat glyphs.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Count the library files Gradle has kept
         run: echo "KEPT=$(find ~/.gradle/caches/modules-2/files-2.1 -type f 2>/dev/null | wc -l)" >> "$GITHUB_ENV"
 
@@ -90,7 +102,7 @@ jobs:
         run: ./gradlew :spike:logic:jvmTest --stacktrace
 
       - name: Build both WebAssembly modules
-        run: ./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution --stacktrace
+        run: ./gradlew :spike:logic:wasmJsBrowserDistribution :app:wasmJsBrowserDistribution --stacktrace
 
       # Not part of v2/: a page's worth of Kotlin through which the browser
       # tests reach the platform module (tests/v2/platform.spec.cjs).
@@ -100,7 +112,7 @@ jobs:
       - name: List what the build produced
         if: always()
         run: |
-          for d in spike/logic/build/dist/wasmJs/productionExecutable spike/compose/build/dist/wasmJs/productionExecutable platform/probe/build/dist/wasmJs/productionExecutable; do
+          for d in spike/logic/build/dist/wasmJs/productionExecutable app/build/dist/wasmJs/productionExecutable platform/probe/build/dist/wasmJs/productionExecutable; do
             echo "== $d"
             if [ -d "$d" ]; then find "$d" -type f -printf '%10s  %P\n' | sort -k2; else echo "(missing)"; fi
           done

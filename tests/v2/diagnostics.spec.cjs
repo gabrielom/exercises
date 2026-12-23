@@ -1,5 +1,6 @@
-// The Diagnostics screen: what it shows, the report it copies, the gate's five
-// checks, and what it says about a visit that the system ended.
+// The Diagnostics screen: what it shows, the report it copies, the gate's
+// checks, what the app offers to do from it, and what it says about a visit
+// that the system ended.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -25,7 +26,7 @@ test('the screen shows the build, the storage, the start and the browser, and co
   const text = await panelText(page);
   for (const part of ['Diagnostics', 'BUILD', `2.0.0-testA · ${A.release.id}`, 'Made from', 'Newer build', 'none · checked',
     'STORAGE', 'This site keeps', 'Kept when the device runs short of space', 'Files of v2', '1 log entry',
-    'COPIES OF YOUR DATA', 'before 2.0.0-testA first ran', 'START', 'Splash painted', 'Usable screen', 'THE GATE', '0 of 5 pass',
+    'COPIES OF YOUR DATA', 'before 2.0.0-testA first ran', 'START', 'Splash painted', 'Usable screen', 'THE GATE', '0 of 3 pass', 'THE APP',
     'BROWSER', 'WebAssembly with garbage collection', 'Safari 27.2 float bug', 'THE HOST', 'release.json', 'app.mjs', 'CLASSIC AND V2']) {
     expect.soft(text, 'the screen has: ' + part).toContain(part);
   }
@@ -45,7 +46,7 @@ test('the screen shows the build, the storage, the start and the browser, and co
   await until(page, () => /compiled in \d+ ms/.test(document.getElementById('panel').textContent));
 
   const report = await copiedReport(page);
-  expect.soft(report, 'the report says what it is').toMatchObject({ report: 'exercises-v2-diagnostics', format: 2, note: 'Test phone, OS 1.0' });
+  expect.soft(report, 'the report says what it is').toMatchObject({ report: 'exercises-v2-diagnostics', format: 3, note: 'Test phone, OS 1.0' });
   expect.soft(report.release, 'which build').toMatchObject({ id: A.release.id, version: '2.0.0-testA', seq: 1000 });
   expect.soft(report.thisLaunch, 'how this launch went').toMatchObject({ kind: 'first install', failed: null, install: { first: true }, snapshot: { kept: true } });
   expect.soft(report.thisLaunch.marks.ready > 0 && report.launches.length === 1 && report.launches[0].readyMs === report.thisLaunch.marks.ready, 'with its times').toBe(true);
@@ -54,16 +55,18 @@ test('the screen shows the build, the storage, the start and the browser, and co
   expect.soft(report.features, 'what the browser can do').toMatchObject({ webAssemblyGc: true, webAssemblyExceptions: true, compileAllowed: true, serviceWorker: true, answeredByOwnWorker: true });
   expect.soft(report.update, 'the last look for a newer build').toMatchObject({ result: 'current', error: null });
   expect.soft(report.kept, 'what is kept on the device').toMatchObject({ files: (await storeOf(page)).files, copies: [{ release: A.release.id, keys: expect.any(Number), bytes: expect.any(Number) }] });
-  expect.soft(report.gate.checks.map(c => c.id), 'the five checks of the gate').toEqual(['offlineStart', 'scrolling', 'input', 'voiceover', 'tenMinutes']);
+  expect.soft(report.gate.checks.map(c => c.id), 'the three checks of the gate').toEqual(['offlineStart', 'scrolling', 'tenMinutes']);
   expect.soft(report.compileRuns.length, 'the compile timing that was run').toBe(1);
   if (withLogic) expect.soft(report.logicOnly.startMs > 0, 'the logic-only module\'s start').toBe(true);
   expect.soft(report.classic.storage, 'the classic app\'s data is counted').toMatchObject({ logEntries: 1 });
+  expect.soft(report.own, 'and so is v2\'s own copy of it, of which the stand-in keeps none').toEqual({ keys: 0, characters: 0, bytesAsStored: 0 });
   expect.soft(JSON.stringify(report).includes('secret-exercise'), 'and never copied').toBe(false);
   expect.soft(report.thirdPartyOrigins, 'no request to anyone else').toEqual([]);
   expect.soft(report.errors, 'no errors').toEqual([]);
-  // Everything milestone 0's report had is still there under the same names.
+  // Everything the reports of milestones 0 and 2 had is still there under the same names, but the marks of the gate.
   for (const key of ['at', 'note', 'device', 'features', 'release', 'waitingRelease', 'thisLaunch', 'launches', 'compileRuns', 'endedInView', 'app',
-    'tailCallBug', 'serverHeaders', 'logicOnly', 'classic', 'thirdPartyOrigins', 'launchInV2', 'errors']) {
+    'tailCallBug', 'serverHeaders', 'logicOnly', 'classic', 'thirdPartyOrigins', 'launchInV2', 'errors',
+    'gate', 'update', 'kept', 'frames', 'session', 'silent', 'stuck', 'renewed']) {
     expect.soft(key in report, 'the report still has "' + key + '"').toBe(true);
   }
 
@@ -76,7 +79,7 @@ test('the screen shows the build, the storage, the start and the browser, and co
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-test('the gate: three checks are measured, two are marked by a person', async ({ page, server, context }) => {
+test('the gate: three checks, each measured by the device', async ({ page, server, context }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
   // As the installed app: the gate asks for that.
@@ -87,44 +90,35 @@ test('the gate: three checks are measured, two are marked by a person', async ({
   await openPanel(page);
   const check = n => page.locator('#panel .row.check').nth(n - 1);
   const states = () => page.evaluate(() => [...document.querySelectorAll('#panel .row.check > span')].map(s => s.textContent));
-  expect(await states(), 'nothing has been tried yet').toEqual(['open', 'open', 'open', 'open', 'open']);
+  expect(await states(), 'nothing has been tried yet').toEqual(['open', 'open', 'open']);
   await expect(check(1)).toContainText('Turn on airplane mode');
-  await expect(check(2)).toContainText('Tap Scroll test');
+  await expect(check(2)).toContainText('Tap Scroll test below');
+  expect.soft(await page.locator('#panel [data-mark]').count(), 'no check is left for a person to mark').toBe(0);
 
-  // 2 and 3: what the app measures and reports.
-  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 94.9, p50: 8.3, p95: 17.1, max: 41 })));
+  // 2: what the app measures and reports.
+  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 94.9, p50: 8.3, p95: 17.1, max: 41, columns: 2 })));
   expect.soft((await states())[1], 'scrolling fails just under 95%').toBe('fails');
-  await page.evaluate(() => {
-    const shell = globalThis.__exv2;
-    shell.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41 }));
-    shell.report('text', JSON.stringify({ typed: 3 }));
-    shell.report('timer', JSON.stringify({ lateMs: 4, audioStarted: true, chimePlayed: true, wakeLock: 'held' }));
-  });
+  await expect(page.locator('#panel')).toContainText('0 of 3 pass, 1 fails');
+  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41, columns: 2 })));
   await expect(check(2)).toContainText('97.3% of 1200 frames');
   expect.soft((await states())[1], 'scrolling passes at 95% or more').toBe('passes');
-  expect.soft((await states())[2], 'the third check waits for a person to say that the number pad came up').toBe('open');
-  await check(3).getByRole('button', { name: 'Works' }).click();
-  expect.soft((await states())[2], 'and passes once it is marked').toBe('passes');
-  await expect(check(3)).toContainText('typing works · timer 4 ms late, chime played, screen kept on · number pad came up');
+  // A test that was cut short reports no frames, and is no result.
+  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 0 })));
+  expect.soft((await states())[1], 'a scroll test without frames leaves the check open').toBe('open');
+  await expect(check(2)).toContainText('Tap Scroll test below');
+  await page.evaluate(() => globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41, columns: 2 })));
 
-  // 4: VoiceOver, marked by hand. Tapping the same answer again takes it back.
-  await check(4).getByRole('button', { name: 'Does not' }).click();
-  expect.soft((await states())[3]).toBe('fails');
-  await expect(page.locator('#panel')).toContainText('2 of 5 pass, 1 fails');
-  await check(4).getByRole('button', { name: 'Does not' }).click();
-  expect.soft((await states())[3], 'a mark can be taken back').toBe('open');
-  await check(4).getByRole('button', { name: 'Works' }).click();
-  expect.soft((await states())[3]).toBe('passes');
-  expect.soft(await page.evaluate(() => JSON.parse(localStorage.getItem('exv2.diag.gate')).marks), 'the marks are kept on the device')
-    .toMatchObject({ keypad: { result: 'pass' }, voiceover: { result: 'pass', release: A.release.id } });
+  // What an earlier build left of the two checks that a person marked is read by nobody.
+  await page.evaluate(() => {
+    const gate = JSON.parse(localStorage.getItem('exv2.diag.gate'));
+    gate.marks = { keypad: { result: 'fail', at: '2026-12-19T10:00:00.000Z', release: 'an-earlier-build' }, voiceover: { result: 'fail', at: '2026-12-19T10:00:00.000Z', release: 'an-earlier-build' } };
+    localStorage.setItem('exv2.diag.gate', JSON.stringify(gate));
+    globalThis.__exv2.changed();
+  });
+  expect.soft(await states(), 'marks of an earlier build fail nothing').toEqual(['open', 'passes', 'open']);
 
-  // A timer whose chime stayed silent fails the third check whatever was marked.
-  await page.evaluate(() => globalThis.__exv2.report('timer', JSON.stringify({ lateMs: 4, chimePlayed: false, wakeLock: 'held' })));
-  expect.soft((await states())[2], 'a silent chime fails it').toBe('fails');
-  await page.evaluate(() => globalThis.__exv2.report('timer', JSON.stringify({ lateMs: 4, chimePlayed: true, wakeLock: 'held' })));
-
-  // 5: ten minutes on screen. The test cannot wait that long; it reads what a long visit would have left.
-  await expect(check(5)).toContainText('0 min');
+  // 3: ten minutes on screen. The test cannot wait that long; it reads what a long visit would have left.
+  await expect(check(3)).toContainText('0 min');
   const longest = ms => page.evaluate(([id, ms]) => {
     const gate = JSON.parse(localStorage.getItem('exv2.diag.gate'));
     gate.session = { release: id, ms, errors: 0, at: new Date().toISOString() };
@@ -132,11 +126,11 @@ test('the gate: three checks are measured, two are marked by a person', async ({
     globalThis.__exv2.changed();
   }, [A.release.id, ms]);
   await longest(10 * 60 * 1000 - 1000);
-  await expect(check(5)).toContainText('9 min 59 s so far');
-  expect.soft((await states())[4], 'a second short of ten minutes is not ten minutes').toBe('open');
+  await expect(check(3)).toContainText('9 min 59 s so far');
+  expect.soft((await states())[2], 'a second short of ten minutes is not ten minutes').toBe('open');
   await longest(10 * 60 * 1000 + 5000);
-  await expect(check(5)).toContainText('10 min 05 s so far');
-  expect.soft((await states())[4]).toBe('passes');
+  await expect(check(3)).toContainText('10 min 05 s so far');
+  expect.soft((await states())[2]).toBe('passes');
   await closePanel(page);
 
   // 1: a start with no network. The app has to be closed and opened for this
@@ -160,8 +154,8 @@ test('the gate: three checks are measured, two are marked by a person', async ({
   await openPanel(page);
   await expect(check(1)).toContainText(/1\. Starts with no network in 1 s or less\s*\d+ ms/);
   expect.soft(await page.evaluate(() => Object.keys(globalThis.__exv2.values)), 'this visit has measured nothing itself').toEqual(['standin']);
-  expect.soft(await states(), 'all five pass').toEqual(['passes', 'passes', 'passes', 'passes', 'passes']);
-  await expect(page.locator('#panel')).toContainText('5 of 5 pass.');
+  expect.soft(await states(), 'all three pass').toEqual(['passes', 'passes', 'passes']);
+  await expect(page.locator('#panel')).toContainText('3 of 3 pass.');
   expect.soft((await launches())[2], 'the launch is recorded as one with no network, from the installed app').toMatchObject({ kind: 'repeat', online: false, installed: true });
 });
 
@@ -199,15 +193,16 @@ test('what one visit measured is in the report of a later one, also with no netw
   await settled(page);
   const kept = () => page.evaluate(() => (JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured) || {});
 
-  // The pictures are reported one by one while they are decoded. Only the
-  // result of "Load all" is kept: a write for every picture would land in the
-  // middle of the scroll test.
-  await page.evaluate(() => globalThis.__exv2.report('figures', JSON.stringify({ listed: 122, decoded: 40, thumbnails: 122, decodeMs: 300, decodedBytes: 16384000, transparentCorners: 40 })));
+  // The app says how many pictures it holds whenever that has changed, also
+  // while the grid scrolls. That is the state of one visit and is not written
+  // down for the next: a write for every row of pictures would land in the
+  // middle of the scroll test. The scroll test's result is what is kept.
+  await page.evaluate(() => globalThis.__exv2.report('figures', JSON.stringify({ listed: 122, decoded: 40, held: 40, failed: 0, decodeMs: 300, decodedBytes: 16384000 })));
   await sleep(200);
-  expect.soft((await kept()).figures, 'pictures still being decoded are not written down').toBeUndefined();
-  const all = { listed: 122, decoded: 122, thumbnails: 122, failed: 0, decodeMs: 900, loadAllMs: 1200, decodedBytes: 49971200, transparentCorners: 122 };
-  await page.evaluate(v => globalThis.__exv2.report('figures', JSON.stringify(v)), all);
-  await until(page, () => !!(JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).figures);
+  expect.soft((await kept()).figures, 'the pictures that are held are not written down').toBeUndefined();
+  const scroll = { frames: 1200, seconds: 12.5, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41, columns: 2 };
+  await page.evaluate(v => globalThis.__exv2.report('scroll', JSON.stringify(v)), scroll);
+  await until(page, () => !!(JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).scroll);
 
   await openPanel(page);
   await until(page, () => /release\.json/.test(document.getElementById('panel').textContent));
@@ -218,7 +213,8 @@ test('what one visit measured is in the report of a later one, also with no netw
   await page.click('#runCompile');
   await until(page, () => /compiled in \d+ ms/.test(document.getElementById('panel').textContent));
   const first = await kept();
-  expect.soft(first.figures, 'the result of "Load all" is kept').toEqual(all);
+  expect.soft(first.scroll, 'the result of the scroll test is kept').toEqual(scroll);
+  expect.soft(first.figures, 'and the pictures of the moment are not').toBeUndefined();
   expect.soft(first.serverHeaders.answers['release.json'], 'and what the host answered').toMatchObject({ status: 200 });
   if (withLogic) expect.soft(first.logicOnly.startMs > 0, 'and the start of the logic-only module').toBe(true);
   await closePanel(page);
@@ -232,7 +228,9 @@ test('what one visit measured is in the report of a later one, also with no netw
   await openPanel(page);
   await until(page, () => /No network now/.test(document.getElementById('panel').textContent));
   let text = await panelText(page);
-  expect.soft(text, 'the screen still shows the pictures').toMatch(/Thumbnails decoded\s*122 of 122 · 900 ms · all in 1\.2 s/);
+  expect.soft(text, 'the screen still shows the scroll test').toMatch(/Scrolling\s*97\.3% of 1200 frames within 16\.7 ms · p95 15\.9 ms/);
+  expect.soft(text, 'in the gate as well').toMatch(/97\.3% of 1200 frames · 95 in 100 took 15\.9 ms or less/);
+  expect.soft(text, 'and says of the pictures only what this visit knows').toMatch(/Pictures\s*none decoded yet/);
   expect.soft(text, 'and what the host answered, and when it was asked').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
   if (withLogic) expect.soft(text, 'and the logic-only module\'s start').toMatch(/Logic-only start\s*\d+ ms/);
   expect.soft(text, 'and how long the compile took').toMatch(/tiny\.wasm\s*[\d.]+ k?B compiled in [\d.]+ ms/);
@@ -240,7 +238,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(report.compileRuns.length, 'which the report carries too').toBe(1);
   expect.soft(report.serverHeaders, 'this visit could not ask the host').toEqual({ offline: true });
   expect.soft(report.gate.measured, 'the report carries what the earlier visit measured').toMatchObject({
-    release: A.release.id, figures: all, serverHeaders: { answers: { 'release.json': { status: 200 } } },
+    release: A.release.id, scroll, serverHeaders: { answers: { 'release.json': { status: 200 } } },
   });
   if (withLogic) expect.soft(report.gate.measured.logicOnly.startMs > 0, 'the logic-only module included').toBe(true);
 
@@ -281,16 +279,16 @@ test('what one visit measured is in the report of a later one, also with no netw
   await openPanel(page);
   await until(page, () => /Offline|No network now/.test(document.getElementById('panel').textContent));
   text = await panelText(page);
-  expect.soft(text, 'and starts with nothing measured').toMatch(/Figures\s*tap Load all/);
+  expect.soft(text, 'and starts with nothing measured').toMatch(/Scrolling\s*tap Scroll test/);
   expect.soft(text, 'and with nothing the host told the older build').toMatch(/THE HOST\s+Offline\s*not asked/);
   if (withLogic) expect.soft(text, 'and with the logic-only module not run').toMatch(/Logic-only module \(option B\)\s*not run/);
   expect.soft(text, 'and with no compile timed').toMatch(/Compile both modules again\s*not run/);
-  expect.soft((await copiedReport(page)).gate.checks.map(c => c.state), 'its gate is open').toEqual(['open', 'open', 'open', 'open', 'open']);
+  expect.soft((await copiedReport(page)).gate.checks.map(c => c.state), 'its gate is open').toEqual(['open', 'open', 'open']);
   await closePanel(page);
   await page.evaluate(() => localStorage.setItem('test.offline', '0'));
   await openPanel(page);
   await until(page, () => (JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).release === globalThis.__exv2.release.id);
-  expect.soft(await kept(), 'what is kept from now on is its own, without the older build\'s pictures').toEqual({ release: B.release.id, at: expect.any(String), serverHeaders: expect.any(Object) });
+  expect.soft(await kept(), 'what is kept from now on is its own, without the older build\'s scroll test').toEqual({ release: B.release.id, at: expect.any(String), serverHeaders: expect.any(Object) });
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
@@ -316,6 +314,126 @@ test('frames are counted by the page while the app runs its scroll test', async 
   // The share it names is the share of the first two bars.
   const said = await page.evaluate(() => (document.getElementById('panel').innerText.match(/Counted by the page: \d+ frames, ([\d.]+)% within 16\.7 ms/) || [])[1]);
   expect.soft(Number(said), 'the share within 16.7 ms is what the first two bars hold').toBe(Math.round((1000 * (bars[0][1] + bars[1][1])) / counted) / 10);
+});
+
+// The app says what this screen may ask of it, by name (Shell.offer in
+// platform/). Here the test offers in the app's place.
+test('what the app offers is a button: the screen steps aside for it, and comes back when the app has said that it is through', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  await openPanel(page);
+  expect(await page.locator('#panel [data-offer]').count(), 'an app that offers nothing gets no button').toBe(0);
+  await page.evaluate(() => {
+    const shell = globalThis.__exv2;
+    globalThis.__asked = [];
+    shell.offers['Scroll test'] = Object.assign(() => { globalThis.__asked.push('scroll'); }, { ask: '', restart: false });
+    shell.offers['Break <b>it</b>'] = Object.assign(() => { throw new Error('the app could not do that'); }, { ask: '', restart: false });
+    shell.changed();
+  });
+  const hidden = () => page.evaluate(() => document.getElementById('panel').hidden);
+  const asked = () => page.evaluate(() => globalThis.__asked.splice(0));
+  expect.soft(await page.locator('#panel [data-offer]').allTextContents(), 'a button each, named as the app named it, and as text').toEqual(['Scroll test', 'Break <b>it</b>']);
+  await expect(page.locator('#panel .row.check').nth(1)).toContainText('Tap Scroll test below');
+
+  // What the app does, it does on its own screen, which lies under this one.
+  await page.getByRole('button', { name: 'Scroll test', exact: true }).click();
+  expect(await asked(), 'the app is asked once').toEqual(['scroll']);
+  expect(await hidden(), 'and the screen steps aside').toBe(true);
+  // Whatever else the app reports meanwhile does not bring the screen back.
+  await page.evaluate(() => globalThis.__exv2.report('figures', '{"listed":122,"decoded":8,"held":8,"failed":0,"decodeMs":30,"decodedBytes":3276800}'));
+  expect(await hidden(), 'the app has not begun yet').toBe(true);
+  await page.evaluate(() => globalThis.__exv2.report('doing', '"scroll test"'));
+  await page.evaluate(() => globalThis.__exv2.report('figures', '{"listed":122,"decoded":20,"held":20,"failed":0,"decodeMs":80,"decodedBytes":8192000}'));
+  expect(await hidden(), 'nor while the app is at it').toBe(true);
+  // A few frames pass, as they do while the app scrolls: the page counts them.
+  await page.evaluate(() => new Promise(resolve => {
+    let frames = 0;
+    const frame = () => (++frames < 6 ? requestAnimationFrame(frame) : resolve());
+    requestAnimationFrame(frame);
+  }));
+  await page.evaluate(() => {
+    globalThis.__exv2.report('scroll', JSON.stringify({ frames: 1200, seconds: 12.5, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41, columns: 2 }));
+    globalThis.__exv2.report('doing', '""');
+  });
+  expect(await hidden(), 'through: the screen is back').toBe(false);
+  const text = await panelText(page);
+  expect.soft(text, 'with what the app found').toMatch(/Scrolling\s*97\.3% of 1200 frames within 16\.7 ms · p95 15\.9 ms/);
+  expect.soft(text, 'and the pictures it holds').toMatch(/Pictures\s*20 decoded in 80 ms · 20 in memory, 8\.19 MB/);
+  expect.soft(text, 'and the frames the page counted itself meanwhile').toMatch(/FRAMES DURING THE SCROLL TEST/);
+
+  // Opened by hand while the app is at it, the screen stays when the app is through.
+  await page.getByRole('button', { name: 'Scroll test', exact: true }).click();
+  await page.evaluate(() => globalThis.__exv2.report('doing', '"scroll test"'));
+  await openPanel(page);
+  await page.evaluate(() => globalThis.__exv2.report('doing', '""'));
+  expect(await hidden(), 'and is not closed by the end of what it was not waiting for').toBe(false);
+  await asked();
+
+  // Something the app could not do: the screen does not stay away for it, and says what went wrong.
+  await page.getByRole('button', { name: 'Break <b>it</b>', exact: true }).click();
+  expect(await hidden(), 'the screen is there').toBe(false);
+  await expect(page.locator('#panel')).toContainText('the app could not do that');
+  expect.soft(seen.errors, 'and nothing was thrown at the page').toEqual([]);
+});
+
+test('what cannot be taken back is asked about first, done only while nothing is running, and followed by a new start where the app asks for one', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const offer = () => page.evaluate(() => {
+    const shell = globalThis.__exv2;
+    globalThis.__first = true;                                    // gone when the page has started anew
+    shell.offers['Replace it all'] = Object.assign(() => { localStorage.setItem('test.replaced', String(Number(localStorage.getItem('test.replaced') || 0) + 1)); },
+      { ask: 'Everything of v2 <b>goes</b>.', restart: true });
+    shell.changed();
+  });
+  await offer();
+  await openPanel(page);
+  const button = page.getByRole('button', { name: 'Replace it all', exact: true });
+  const done = () => page.evaluate(() => localStorage.getItem('test.replaced'));
+  const said = () => page.evaluate(() => { const note = document.getElementById('note'); const text = note.textContent; note.textContent = ''; return text; });
+  await expect(page.locator('#panel .actions', { has: page.locator('#removeV2') }).locator('[data-offer]'), 'it stands with what else cannot be taken back').toHaveText('Replace it all');
+
+  // An app that has not said whether anything is running is never started anew under it.
+  await button.click();
+  expect.soft(await said()).toBe('Something is running. Finish it first.');
+  expect.soft(await page.locator('#asking').count(), 'so there is nothing to ask yet').toBe(0);
+  await page.evaluate(() => { globalThis.__exv2.quiet = () => false; });
+  await button.click();
+  expect.soft(await said(), 'nor one that says something is').toBe('Something is running. Finish it first.');
+  expect(await done(), 'nothing was done').toBeNull();
+
+  // Nothing is running: the question comes first, in the app's words, as text.
+  await page.evaluate(() => { globalThis.__exv2.quiet = () => true; });
+  await button.click();
+  await expect(page.locator('#asking')).toHaveText('Replace it all? Everything of v2 <b>goes</b>.');
+  expect(await done(), 'asking is not doing').toBeNull();
+  await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect.soft(await page.locator('#asking').count(), 'Cancel takes the question away').toBe(0);
+  expect(await done(), 'and nothing was done').toBeNull();
+
+  // Something began between the question and the answer.
+  await button.click();
+  await page.evaluate(() => { globalThis.__exv2.quiet = () => false; });
+  await page.getByRole('button', { name: 'Go ahead', exact: true }).click();
+  expect.soft(await said()).toBe('Something is running. Finish it first.');
+  expect.soft(await page.locator('#asking').count(), 'the question is put again next time').toBe(0);
+  expect(await done(), 'nothing was done').toBeNull();
+
+  // Asked and answered: it is done once, and the page starts anew.
+  await page.evaluate(() => { globalThis.__exv2.quiet = () => true; });
+  await button.click();
+  await page.getByRole('button', { name: 'Go ahead', exact: true }).click();
+  await until(page, () => !globalThis.__first && !!globalThis.__exv2 && !!globalThis.__exv2.marks.ready);
+  await started(page);
+  expect(await done(), 'done once').toBe('1');
+  expect.soft(await page.evaluate(() => document.getElementById('panel').hidden), 'the new start shows the app').toBe(true);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
 // A phone that runs out of memory closes the page without a word. The next
@@ -361,8 +479,8 @@ test('a visit that the system ended is noticed at the next start', async ({ cont
   // is the subject of silent.spec.cjs. Here the visit is what is looked at.
   await settled(page);
   await page.evaluate(() => {
-    globalThis.__exv2.report('doing', '"load all"');
-    globalThis.__exv2.report('figures', '{"listed":122,"decoded":80}');
+    globalThis.__exv2.report('doing', '"scroll test"');
+    globalThis.__exv2.report('figures', '{"listed":122,"decoded":80,"held":60,"failed":0,"decodeMs":240,"decodedBytes":24576000}');
   });
   const cdp = await context.newCDPSession(page);
   const crashed = new Promise(resolve => page.once('crash', resolve));
@@ -375,11 +493,11 @@ test('a visit that the system ended is noticed at the next start', async ({ cont
   await started(page);
   await until(page, () => !!globalThis.__exv2.lastVisit);
   const last = await page.evaluate(() => globalThis.__exv2.lastVisit);
-  expect.soft(last.values, 'it is noticed at the next start, with what the page was doing').toMatchObject({ doing: 'load all', figures: { decoded: 80 }, standin: { label: 'A' } });
+  expect.soft(last.values, 'it is noticed at the next start, with what the page was doing').toMatchObject({ doing: 'scroll test', figures: { held: 60 }, standin: { label: 'A' } });
   await openPanel(page);
   const text = await panelText(page);
   expect.soft(text, 'the screen says so').toMatch(/VISITS THE SYSTEM ENDED/);
-  expect.soft(text).toMatch(/during load all · 80 of 122 figures decoded/);
+  expect.soft(text).toMatch(/during scroll test · 60 pictures in memory/);
   expect.soft(text, 'and the gate\'s last check fails').toMatch(/The system ended a visit while the app was on screen/);
   await page.close();
 
@@ -392,20 +510,24 @@ test('a visit that the system ended is noticed at the next start', async ({ cont
   expect.soft((await page.evaluate(() => globalThis.__exv2.lastVisit)) === null && (await endings(page)).length === 1, 'it is noticed once and kept for the report').toBe(true);
   expect.soft((await endings(page))[0].release, 'with the build that was running').toBe(A.release.id);
 
-  // What another build did is listed, and is not held against this one.
+  // What another build did is listed, and is not held against this one. The
+  // builds before this one ran the app the gate was measured with, which said
+  // how many pictures it had decoded and not how many it held.
   await page.evaluate(() => {
     const all = JSON.parse(localStorage.getItem('exv2.diag.endings'));
     all[0].release = 'an-earlier-build';
+    all[0].values = { doing: 'load all', figures: { listed: 122, decoded: 80, thumbnails: 122 } };
     localStorage.setItem('exv2.diag.endings', JSON.stringify(all));
   });
   await openPanel(page);
   const later = await panelText(page);
   expect.soft(later, 'an ended visit of another build is still listed').toMatch(/VISITS THE SYSTEM ENDED/);
+  expect.soft(later, 'in the words of what that build reported').toMatch(/during load all · 80 of 122 thumbnails decoded/);
   expect.soft(later, 'and does not fail this build\'s check').not.toMatch(/The system ended a visit while the app was on screen/);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-test('Remove v2 takes away everything of v2, and keeps the classic app\'s data and the copies of it', async ({ page, server }) => {
+test('Remove v2 takes away v2\'s files and settings, and keeps the data: the classic app\'s, the copies of it, and v2\'s own', async ({ page, server }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
   await page.goto(server.classic + '?classic=1');
@@ -418,21 +540,33 @@ test('Remove v2 takes away everything of v2, and keeps the classic app\'s data a
   await started(page);
   await settled(page);
   expect((await storeOf(page)).copies, 'v2 has made its copy of the data').toBe(1);
+  // What the app keeps of the data is its own: a set that was logged in v2
+  // is nowhere else, and the app's note of what it took in from the classic
+  // app lies among it. The stand-in keeps none, so the test puts some there,
+  // beside the theme that the app had the shell keep for the next start.
+  const own = { 'exv2.data.log': JSON.stringify([{ t: 2, d: '2026-12-02', ex: 'pull-up', mode: 'reps', v: 8 }]), 'exv2.data.preview': '{"format":1}', 'exv2.data.v': '1' };
+  await page.evaluate(own => {
+    for (const [key, text] of Object.entries(own)) localStorage.setItem(key, text);
+    globalThis.__exv2.look('dark');
+  }, own);
+  const ownNow = () => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('exv2.'))));
+  expect(Object.keys(await ownNow()), 'v2 keeps settings of its own beside the data').toEqual(expect.arrayContaining(['exv2.look', 'exv2.snapshot', 'exv2.diag.launches']));
   // What other apps of this site keep: the classic app's cache, and one more.
   await page.evaluate(async () => { await (await caches.open('another-app')).put('/exercises/another-app/file', new Response('kept')); });
   const others = () => page.evaluate(async () => (await caches.keys()).filter(k => !k.startsWith('exv2-')).sort());
   const othersBefore = await others();
   expect(othersBefore, 'another app has a cache on this site').toContain('another-app');
   await openPanel(page);
-  await expect(page.locator('#panel')).toContainText('The copies of your data stay on this device');
+  await expect(page.locator('#panel')).toContainText('What v2 holds of your data stays on this device, and so do the copies of your data, the classic app and its data.');
+  await expect(page.locator('#panel'), 'and the screen says how big it is, never what').toContainText(/v2's own copy of it\s*0\.\d kB/);
   await page.click('#removeV2');
   await page.waitForSelector('nav.tabbar');
   const left = await page.evaluate(async () => ({
     caches: (await caches.keys()).filter(k => k.startsWith('exv2-')),
-    keys: Object.keys(localStorage).filter(k => k.startsWith('exv2.')),
     workers: (await navigator.serviceWorker.getRegistrations()).map(r => r.scope).filter(s => s.endsWith('/v2/')),
   }));
-  expect.soft(left, 'nothing of v2 is left').toEqual({ caches: [], keys: [], workers: [] });
+  expect.soft(left, 'nothing of v2\'s files is left').toEqual({ caches: [], workers: [] });
+  expect.soft(await ownNow(), 'and of its keys only the app\'s own data, as it was').toEqual(own);
   expect.soft((await others()).filter(k => othersBefore.includes(k)), 'what other apps keep on this site is untouched').toEqual(othersBefore);
   expect.soft(await data(), 'the classic app\'s data is as it was').toBe(before);
   const copies = await copiesOf(page);
@@ -440,10 +574,15 @@ test('Remove v2 takes away everything of v2, and keeps the classic app\'s data a
   expect.soft(copies[0].keys['exercises.log'], 'with the data in it').toBe(log);
   expect.soft(page.url(), 'and the classic app is open').toBe(server.classic);
 
-  // Installed again, v2 finds the copy, and makes no second one of the same data.
+  // Installed again, v2 finds its data where it was. What is stored is no
+  // longer what the copy holds, so a second copy is made, and it holds the
+  // app's own data too.
   await page.goto(server.v2);
   await started(page);
   await settled(page);
-  expect.soft((await shellOf(page)).snapshot, 'installed again, it sees that the copy is already there').toMatchObject({ kept: false });
-  expect.soft((await storeOf(page)).copies).toBe(1);
+  expect.soft(await page.evaluate(() => document.documentElement.getAttribute('data-theme')), 'the theme was a setting, and went with the rest').toBeNull();
+  expect.soft(Object.fromEntries(Object.entries(await ownNow()).filter(([key]) => key.startsWith('exv2.data.'))), 'the data is there for the app that is installed again').toEqual(own);
+  const again = await copiesOf(page);
+  expect.soft(again.length, 'and is in the copy made before that build first ran').toBe(2);
+  expect.soft(again.map(copy => copy.keys['exv2.data.log']).filter(Boolean), 'the set that was logged in v2 included').toEqual([own['exv2.data.log']]);
 });

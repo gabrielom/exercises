@@ -2,6 +2,8 @@ package exercises.app
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
+import exercises.core.App
+import exercises.core.json.Js
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
@@ -9,15 +11,23 @@ import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Shell
 import exercises.platform.every
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalComposeUiApi::class)
 fun main() {
-    Shell.report("app.mainMs", Shell.sinceStartMs().toString())
+    val began = Shell.sinceStartMs()
+    Shell.report("app.mainMs", began.roundToInt().toString())
 
+    // Making the app is its start: what the classic app holds is taken into
+    // the preview's own data before anything reads it.
     val effects = BrowserEffects()
     val app = App(BrowserStorage(), BrowserClock(), BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
-    app.start()
+    Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app)
+    session.reportData()
+
+    // The shell's own bar wears the theme that is chosen here, from before the first frame.
+    Shell.look(Js.str(app.theme.current()))
 
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
@@ -25,8 +35,25 @@ fun main() {
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
     every(30_000) { session.lookAtTheDay() }
-    BrowserPage.onAwayAndBack(away = { }, back = { session.lookAtTheDay() })
-    every(250) { if (!app.quiet()) app.tick() }
+    BrowserPage.onAwayAndBack(
+        away = { app.away() },
+        back = {
+            // Time that passed is caught up on, and what the classic app logged meanwhile is taken in.
+            app.back()
+            session.lookAtTheDay()
+            session.reportData()
+        },
+    )
+    every(250) { if (app.running()) app.tick() }
+
+    // The one way to be rid of what was logged in the preview alone. The
+    // routine's engine has read where each série stands and would write that
+    // back, so the page starts anew after it, which the shell sees to.
+    Shell.offer(
+        "Replace v2's data with the classic app's",
+        ask = "Everything that was logged or changed in v2 alone is removed. v2 then starts again with the classic app's data as it is now.",
+        restart = true,
+    ) { app.preview.replace() }
 
     // The shell owns the page. Compose gets the one element the shell keeps
     // for the app, by its name, and asks the browser for nothing itself.

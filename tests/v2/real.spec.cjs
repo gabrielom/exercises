@@ -1,21 +1,31 @@
-// The real Compose build, in Chromium. It wraps the shell as it is now around
-// the app files committed in v2/, so it also runs where Compose cannot be
-// compiled.
+// The real app, in Chromium: the Compose build committed in v2/, with the
+// shell as it is now wrapped around it, so that it also runs where Compose
+// cannot be compiled.
 //
-// What it can say: the app starts under the page's content security policy,
-// asks nothing of any other site, draws, decodes the figures with their
-// transparency, scrolls, takes text, runs the timer, and gets its compiled code
-// back from Chromium at the next start. What it cannot say is how fast any of
-// that is on a phone: headless Chromium draws in software.
+// What it can say: the app starts under the page's content security policy
+// and asks nothing of any other site; it takes in what the classic app holds
+// and writes nothing there; its grid, its two bars of filters, its ticks, its
+// message, its theme and its tab bar do what a tap asks, as a screen reader is
+// told and as the pixels show; each view comes back where it was left; the
+// scroll test runs from the Diagnostics screen; and Chromium gets its compiled
+// code back at the next start. What it cannot say is how fast any of that is
+// on a phone: headless Chromium draws in software.
+//
+// The app is drawn on a canvas. What a test can ask about is what Compose
+// tells assistive technology, which it keeps as elements in a shadow root and
+// brings up to date a moment after each frame: Playwright's locators find
+// them, and a test waits for them. A tap goes to the canvas at the place such
+// an element says, as a finger's would.
 //
 // Only Chromium: the test browsers for WebKit have no graphics to draw the app with.
 
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, sleep, until } = require('./support.cjs');
+const zlib = require('node:zlib');
+const { test, expect, REPO, sleep, until, openPanel, closePanel, panelText } = require('./support.cjs');
 
-test.use({ deviceScaleFactor: 2 });
+test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
 test.skip(() => !fs.existsSync(path.join(REPO, 'v2', 'release.json')), 'there is no built app in v2/: build it, or pull the commit the "v2 build" workflow made');
 
@@ -31,21 +41,101 @@ const shellOf = page => page.evaluate(() => {
   const s = globalThis.__exv2;
   return { release: s.release && s.release.id, controlled: s.controlled, install: s.install, marks: s.marks, errors: s.errors, failed: s.failed || null, values: s.values };
 });
+const quiet = page => page.evaluate(() => globalThis.__exv2.quiet());
 
-// Compose mirrors its buttons into the page for assistive technology. Their
-// boxes say where on the canvas each one is drawn; the click itself goes to the
-// canvas, as a finger's would.
-async function press(page, name) {
-  const box = await page.getByRole('button', { name, exact: true }).boundingBox();
-  if (!box) throw new Error('no button named ' + name);
+// A tap where the app says the thing is.
+async function tap(page, locator) {
+  const box = await locator.first().boundingBox();
+  if (!box) throw new Error('nothing there to tap: ' + locator);
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 }
+const tab = (page, name) => page.getByRole('tab', { name, exact: true });
+const button = (page, name) => page.getByRole('button', { name, exact: true });
+const said = (page, words) => page.getByText(words, { exact: true });
+// Every tile has a tick, named for its exercise and for what a tap on it does.
+// A grid only holds the tiles that are on the screen or about to be.
+const ticks = page => page.getByRole('button', { name: /^(Quick-log|Undo today’s set of) / });
+// The tiles that are on the screen, in reading order: whose it is, and where
+// its tick stands. A grid that was scrolled keeps a row or two that have left
+// the screen, so what counts is what lies within the grid's own box.
+const tiles = page => page.getByRole('list').evaluate(grid => {
+  const view = grid.getBoundingClientRect();
+  return [...grid.querySelectorAll('[role="button"][aria-label]')].map(tick => {
+    const box = tick.getBoundingClientRect();
+    return box.bottom > view.top && box.top < view.bottom
+      ? [tick.getAttribute('aria-label').replace(/^(Quick-log|Undo today’s set of) /, ''), Math.round(box.left), Math.round(box.top)] : null;
+  }).filter(Boolean).sort((a, b) => a[2] - b[2] || a[1] - b[1]);
+});
+// The same answer twice in a row: what the app tells follows what it draws by a moment, and a grid that was pushed runs on for a while.
+async function settledTiles(page) {
+  let last = null;
+  for (let i = 0; i < 100; i++) {
+    const now = await tiles(page);
+    if (last && JSON.stringify(now) === JSON.stringify(last)) return now;
+    last = now;
+    await sleep(150);
+  }
+  throw new Error('the grid never came to rest');
+}
+const columns = shown => shown.filter(tile => tile[2] === shown[0][2]).length;
 
-test('the real app installs, draws, decodes, scrolls, takes text, runs the timer, and starts again with no network', async ({ context, page, server, seen, tmp }, info) => {
+// The picture a screen shows, as rows of pixels. Playwright hands over a PNG:
+// a header that says how wide and how high, the pixels deflated, each row
+// behind the number of the filter it was written with.
+function pixelsOf(png) {
+  let at = 8, width = 0, height = 0, channels = 0;
+  const parts = [];
+  while (at < png.length) {
+    const length = png.readUInt32BE(at), kind = png.toString('latin1', at + 4, at + 8), data = png.subarray(at + 8, at + 8 + length);
+    if (kind === 'IHDR') {
+      width = data.readUInt32BE(0);
+      height = data.readUInt32BE(4);
+      if (data[8] !== 8 || ![2, 6].includes(data[9]) || data[12] !== 0) throw new Error('a PNG of a kind this test does not read');
+      channels = data[9] === 6 ? 4 : 3;
+    }
+    if (kind === 'IDAT') parts.push(data);
+    at += 12 + length;
+  }
+  const raw = zlib.inflateSync(Buffer.concat(parts)), stride = width * channels, out = Buffer.alloc(height * stride);
+  for (let y = 0; y < height; y++) {
+    const filter = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
+    for (let i = 0; i < stride; i++) {
+      const left = i >= channels ? out[y * stride + i - channels] : 0, up = y ? out[(y - 1) * stride + i] : 0, upLeft = y && i >= channels ? out[(y - 1) * stride + i - channels] : 0;
+      const p = left + up - upLeft, pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upLeft);
+      const guess = [0, left, up, (left + up) >> 1, pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft][filter];
+      out[y * stride + i] = (line[i] + guess) & 255;
+    }
+  }
+  return { width, height, at: (x, y) => [...out.subarray(y * stride + x * channels, y * stride + x * channels + 3)] };
+}
+// A part of the page as it is drawn, one pixel of the picture to one of the page's own.
+const drawn = async (page, clip) => pixelsOf(await page.screenshot({ clip, scale: 'css' }));
+const LIGHT = [246, 246, 241], DARK = [27, 28, 22];                // the app's two backgrounds (css/style.css of the classic app)
+const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
+const isNear = colour => ({ asymmetricMatch: other => Array.isArray(other) && near(other, colour), toString: () => 'about ' + colour.join(' ') });
+
+// The classic app, with two exercises ticked today: the first tile and the third.
+async function classicWithTwoTicks(page, server) {
+  await page.goto(server.classic + '?classic=1');
+  await page.waitForSelector('nav.tabbar');
+  await page.locator('.qlog').nth(0).click();
+  await page.locator('.qlog').nth(2).click();
+  return page.evaluate(() => [...document.querySelectorAll('.gcard')].filter(card => card.querySelector('.qlog.logged')).map(card => card.querySelector('.g-name').textContent));
+}
+// Everything the classic app keeps, to the character.
+const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
+const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
+
+test('the real app installs, shows what the classic app holds, filters, ticks, changes its theme, measures its scrolling, and starts again with no network', async ({ context, page, server, seen, tmp }, info) => {
   test.setTimeout(300_000);
   const real = realBuild(tmp);
   await server.serve(real);
   const shot = async name => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+
+  const [first, third] = await classicWithTwoTicks(page, server);
+  const classic = await classicData(page);
+  const sets = await lengthOf(page, 'exercises.log');
+  expect(sets, 'the classic app logged the sets of two exercises').toBeGreaterThan(1);
 
   // ————— first install —————
   await page.goto(server.v2);
@@ -58,139 +148,183 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
   s = await shellOf(page);
   expect.soft(s.values['app.fontMs'] >= 0 && !s.values['app.fontError'], 'the bundled font loaded').toBe(true);
   expect.soft(s.values['app.density'], 'Compose draws at the screen\'s pixel density').toEqual({ compose: 2, devicePixelRatio: 2 });
-  // Compose fills in its accessibility tree a moment after the first frame.
-  await page.getByRole('button', { name: 'Scroll test', exact: true }).waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
-  const buttons = await page.getByRole('button').allTextContents();
-  expect.soft(['Timer 10 s', 'Load all', 'Scroll test'].every(b => buttons.includes(b)), 'its buttons are exposed to assistive technology: ' + buttons.join(' | ')).toBe(true);
-  await sleep(500);
+  expect.soft(Object.keys((real.release.thumbs || {}).files || {}).length, 'the build lists a thumbnail for every figure').toBe(Object.keys(real.release.figures.files).length);
+
+  // ————— the screen, as a screen reader is told —————
+  await expect(tab(page, 'All'), 'the first bar: every exercise').toHaveAttribute('aria-selected', 'true');
+  for (const name of ['Gym', 'Stretching', 'Calisthenics']) await expect.soft(tab(page, name)).toHaveAttribute('aria-selected', 'false');
+  await expect.soft(tab(page, 'Exercises'), 'the tab bar: this screen').toHaveAttribute('aria-selected', 'true');
+  for (const name of ['Routine', 'History']) await expect.soft(tab(page, name)).toHaveAttribute('aria-selected', 'false');
+  await expect.soft(button(page, 'Toggle theme')).toHaveCount(1);
+  let shown = await settledTiles(page);
+  expect.soft(columns(shown), 'a phone has two tiles to a row').toBe(2);
+  expect.soft(shown[0][0], 'in the classic app\'s order').toBe(first);
+
+  // ————— what the classic app holds is here, and stays its own —————
+  // The app's data is a copy of its own, brought up to the classic app's
+  // before the first frame. Nothing goes the other way.
+  await expect(button(page, 'Undo today’s set of ' + first), 'the classic app\'s two ticks are on').toHaveCount(1);
+  await expect(button(page, 'Undo today’s set of ' + third)).toHaveCount(1);
+  expect.soft(s.values.data, 'the app says when it took the classic app\'s data in, and that nothing stood in the way').toMatchObject({ followedAt: expect.any(Number), trouble: null, failedWrites: 0 });
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'set for set').toBe(sets);
+  const second = shown[1][0];
+  await expect(button(page, 'Quick-log ' + second), 'and the tile between them is not ticked').toHaveCount(1);
+  expect.soft(await quiet(page), 'with the grid on the screen and nothing running, a waiting build may start').toBe(true);
+
+  // ————— what is drawn —————
+  // The first tile's picture lies left of its tick and under the tick's top
+  // edge, 1.2 times as wide as high. A thumbnail has a transparent
+  // background: its corners are the page's own colour, and the figure is not.
+  const picture = async () => {
+    const tick = await ticks(page).first().boundingBox();
+    const width = Math.round(tick.x + tick.width - 1 - 18), height = Math.round(width / 1.2);
+    return { clip: { x: 18, y: Math.round(tick.y + 1), width, height }, tick };
+  };
+  const inked = async background => {
+    const { clip, tick } = await picture();
+    const image = await drawn(page, clip);
+    let other = 0, all = 0;
+    for (let y = 2; y < image.height - 2; y += 4) {
+      for (let x = 2; x < image.width - 2; x += 4) {
+        if (x > tick.x - clip.x - 4 && y < tick.height + 4) continue;       // the tick itself
+        all++;
+        if (!near(image.at(x, y), background)) other++;
+      }
+    }
+    return { share: Math.round((100 * other) / all), corners: [image.at(2, 2), image.at(2, image.height - 3), image.at(image.width - 3, image.height - 3)] };
+  };
+  await expect.poll(async () => (await inked(LIGHT)).share, { message: 'the first tile shows its figure', timeout: 20000 }).toBeGreaterThan(8);
+  const light = await inked(LIGHT);
+  expect.soft(light.share, 'which leaves most of its box to the page').toBeLessThan(70);
+  expect.soft(light.corners, 'on a transparent background').toEqual([isNear(LIGHT), isNear(LIGHT), isNear(LIGHT)]);
   await shot('1-started');
 
-  // ————— figures —————
-  await press(page, 'Load all');
-  await until(page, () => { const f = globalThis.__exv2.values.figures; return f && f.loadAllMs > 0; }, null, 120000);
-  const f = (await shellOf(page)).values.figures;
-  const figures = Object.keys(real.release.figures.files).length;
-  expect.soft(Object.keys((real.release.thumbs || {}).files || {}).length, 'the build lists a thumbnail for every figure').toBe(figures);
-  // The grid shows the thumbnails, 320 pixels square: a sixth of the memory the figures took (docs/rewrite/M0.md).
-  expect.soft(f, 'every exercise gets its picture in the grid, a thumbnail, with its transparent background')
-    .toMatchObject({ listed: figures, decoded: figures, thumbnails: figures, failed: 0, transparentCorners: figures, decodedBytes: figures * 320 * 320 * 4 });
-  await shot('2-figures');
-
-  // ————— scrolling —————
-  await press(page, 'Scroll test');
-  await until(page, () => !!globalThis.__exv2.values.scroll, null, 90000);
-  const sc = (await shellOf(page)).values.scroll;
-  expect.soft(sc.frames > 50 && sc.p50 > 0, 'the scroll test runs to the end of the grid and back: ' + JSON.stringify(sc)).toBe(true);
-
-  // ————— text —————
-  // The text field has no name of its own; it is left of the timer button.
-  const timer = await page.getByRole('button', { name: 'Timer 10 s', exact: true }).boundingBox();
-  await page.mouse.click(timer.x / 2, timer.y + timer.height / 2);
-  await page.keyboard.type('hello');
-  await until(page, () => (globalThis.__exv2.values.text || {}).typed === 5, null, 10000).catch(() => {});
-  expect.soft((await shellOf(page)).values.text, 'typing reaches the text field').toEqual({ typed: 5 });
-  await shot('3-typed');
-
-  // ————— timer —————
-  await press(page, 'Timer 10 s');
-  await until(page, () => !!globalThis.__exv2.values.timer, null, 20000);
-  const t = (await shellOf(page)).values.timer;
-  expect.soft(Math.abs(t.lateMs), 'the 10 second timer ends on time').toBeLessThanOrEqual(150);
-  expect.soft(t.audioStarted, 'sound was allowed to start from the tap').toBe(true);
-
-  // ————— one exercise —————
-  // The way the gate's fourth check goes with VoiceOver: every tile is a button
-  // named after its exercise, and the open exercise has a heading, a named
-  // figure, a field named "Reps", a button "Log set", and a line that says how
-  // many sets there are, in a place a screen reader announces.
-  const first = Object.keys(real.release.figures.files)[0].replace(/\.webp$/, '');
-  const title = first.replace(/-/g, ' ');
-  const quiet = () => page.evaluate(() => globalThis.__exv2.quiet());
-  const tile = page.getByRole('button', { name: title, exact: true });
-  expect.soft(await quiet(), 'with the grid on the screen and nothing running, a waiting build may start').toBe(true);
-  await press(page, title);
-  await until(page, () => !!globalThis.__exv2.values.figure, null, 20000);
-  expect.soft((await shellOf(page)).values.figure, 'the open exercise gets its figure at full size').toMatchObject({ width: 768, height: 768 });
-  expect.soft(await quiet(), 'an open exercise is not to be interrupted').toBe(false);
-  // Compose brings its accessibility tree up to date a moment after the frame.
-  const field = page.getByRole('textbox', { name: 'Reps', exact: true });
-  await field.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
-  expect.soft(await page.getByRole('heading', { name: title, exact: true }).count(), 'its name is a heading').toBe(1);
-  expect.soft(await page.getByRole('img', { name: 'Figure: ' + title, exact: true }).count(), 'its figure has a name').toBe(1);
-  expect.soft(await tile.count(), 'and the grid is not there meanwhile').toBe(0);
-  expect.soft(await page.getByText('No set yet', { exact: true }).getAttribute('aria-live', { timeout: 2000 }).catch(() => null), 'the count of sets is where a screen reader announces changes').toBe('polite');
-  await shot('4-exercise');
-
-  // Which keyboard a phone brings up is decided by the "inputmode" of the
-  // element that takes the typing. HTML knows "numeric" and "decimal" for a
-  // number pad, and a browser that reads anything else shows its letters.
-  const reps = await field.boundingBox();
-  const typing = () => page.evaluate(() => {
-    let e = document.activeElement;
-    while (e && e.shadowRoot && e.shadowRoot.activeElement) e = e.shadowRoot.activeElement;
-    return e && e.isContentEditable ? e.getAttribute('inputmode') || '' : null;
-  });
-  const intoTheField = async () => {
-    await page.mouse.click(reps.x + reps.width / 2, reps.y + reps.height / 2);
-    for (let i = 0; i < 80 && (await typing()) === null; i++) await sleep(60);
-  };
-  await intoTheField();
-  expect.soft(['numeric', 'decimal'], 'the field asks the phone for its number pad').toContain(await typing());
-  // A count of repetitions is digits and nothing else. The keys come in one
-  // breath, as they do from a number pad: a wrong one must not take the
-  // digits beside it along.
-  await page.keyboard.type('1x2.');
-  await expect.soft(field, 'the field holds the digits that were typed, where a screen reader reads them back').toHaveText('12', { timeout: 10000 });
-  await press(page, 'Log set');
-  const logged = () => page.evaluate(() => globalThis.__exv2.values.logged || null);
-  await until(page, () => !!globalThis.__exv2.values.logged, null, 10000).catch(() => {});
-  expect.soft(await logged(), 'a set is logged with the digits that were typed').toEqual({ sets: 1, ex: first, v: 12 });
-  const said = page.getByText('1 set logged', { exact: true });
-  await said.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
-  expect.soft(await said.getAttribute('aria-live', { timeout: 2000 }).catch(() => null), 'and the app says so where a screen reader hears it').toBe('polite');
-  expect.soft(await page.evaluate(() => typeof globalThis.__exv2.persisted), 'the first set asks the browser to keep this site\'s storage').toBe('boolean');
-
-  // Compose puts typed keys into a field at the next frame, and handles a tap
-  // the moment it arrives. So a tap that followed the keys within one frame
-  // found the field as it was before them: nothing was logged, or the first
-  // digit alone. No finger is that quick, but a phone that stalls for a moment
-  // hands over keys and tap together. Here they are sent with nothing between
-  // them, and each time the whole number has to be logged.
-  const cdp = await context.newCDPSession(page);
-  const logSet = await page.getByRole('button', { name: 'Log set', exact: true }).boundingBox();
-  const at = { x: logSet.x + logSet.width / 2, y: logSet.y + logSet.height / 2 };
-  const ROUNDS = 6;
-  for (let n = 2; n <= 1 + ROUNDS; n++) {
-    await intoTheField();
-    const sent = [];
-    for (const digit of '34') {
-      const key = { key: digit, code: 'Digit' + digit, windowsVirtualKeyCode: digit.charCodeAt(0) };
-      sent.push(cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', ...key, text: digit }), cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', ...key }));
-    }
-    sent.push(cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, button: 'left', buttons: 1, clickCount: 1 }));
-    sent.push(cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, button: 'left', clickCount: 1 }));
-    await Promise.all(sent);
-    await until(page, n => (globalThis.__exv2.values.logged || {}).sets >= n, n, 3000).catch(() => {});
-    await sleep(150);                                             // a digit that came too late would be in the field by now
-    expect.soft(await logged(), `typed and tapped in one breath, time ${n - 1}: the whole number is logged`).toEqual({ sets: n, ex: first, v: 34 });
-    await expect.soft(field, 'and nothing of it is left in the field').toHaveText('', { timeout: 3000 });
-    if ((await logged() || {}).sets !== n) break;                 // the rounds after a failed one would say nothing new
+  // ————— a category, its sub-groups, and the place each view was left at —————
+  await tap(page, tab(page, 'Gym'));
+  await expect(tab(page, 'Gym')).toHaveAttribute('aria-selected', 'true');
+  await expect(tab(page, 'All'), 'one of the first bar at a time').toHaveAttribute('aria-selected', 'false');
+  await expect(tab(page, 'All groups'), 'the second bar shows, on all of the category\'s sub-groups').toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Série A', exact: true }), 'each sub-group under its name, told as it is written').toHaveCount(1);
+  const top = await settledTiles(page);
+  await page.mouse.move(195, 520);
+  await page.mouse.wheel(0, 900);
+  await expect.poll(async () => (await tiles(page))[0][0], { message: 'the grid scrolls' }).not.toBe(top[0][0]);
+  const left = await settledTiles(page);
+  await tap(page, tab(page, 'Série B'));
+  await expect(tab(page, 'Série B')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading'), 'one sub-group alone has no heading').toHaveCount(0);
+  const groupB = await settledTiles(page);
+  expect.soft(groupB[0][2] > shown[0][2] && groupB[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
+  await tap(page, tab(page, 'Stretching'));
+  await expect(tab(page, 'Stretching')).toHaveAttribute('aria-selected', 'true');
+  await settledTiles(page);
+  // The app writes with the font it brings along, which has no arrows that
+  // go both ways and no stopwatch. One name in the catalog holds the first
+  // and the line under every timed exercise the second. The app draws them
+  // (`Words` in app/), and a screen reader is told both as they are written.
+  const arrows = 'Lunge ⇄ Half-split Flow';
+  await page.mouse.move(195, 520);
+  for (let turn = 0; turn < 40 && !(await said(page, arrows).count()); turn++) {
+    await page.mouse.wheel(0, 600);
+    await settledTiles(page);
   }
-  await press(page, 'Back');
-  await tile.waitFor({ state: 'attached', timeout: 10000 }).catch(() => {});
-  expect.soft(await tile.count(), 'Back leads to the grid again').toBe(1);
-  expect.soft(await quiet(), 'where nothing is running').toBe(true);
+  await expect(said(page, arrows), 'the name with the arrows is on its tile as it is written').toHaveCount(1);
+  await expect(button(page, 'Quick-log ' + arrows), 'and in what its tick is called').toHaveCount(1);
+  await expect(said(page, '⏱ 1:00 · per side').first(), 'and so is the line of an exercise that is timed').toBeAttached();
+  await shot('1-arrows');
+  await tap(page, tab(page, 'Gym'));
+  await expect(tab(page, 'Série B'), 'a category comes back on the sub-group it was left on').toHaveAttribute('aria-selected', 'true');
+  expect.soft(await settledTiles(page), 'and that sub-group where it stood').toEqual(groupB);
+  await tap(page, tab(page, 'All groups'));
+  await expect(tab(page, 'All groups')).toHaveAttribute('aria-selected', 'true');
+  expect.soft(await settledTiles(page), 'and all sub-groups where they were scrolled to').toEqual(left);
+  await tap(page, tab(page, 'Routine'));
+  await expect(tab(page, 'Routine')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'Routine', exact: true }), 'a screen that is not built yet says so').toHaveCount(1);
+  await expect(said(page, 'Not in the preview yet. It is in the classic app.')).toHaveCount(1);
+  await expect(ticks(page), 'and the grid is not there meanwhile').toHaveCount(0);
+  await tap(page, tab(page, 'Exercises'));
+  await expect(tab(page, 'Gym'), 'back on the Exercises screen, on the category it was left on').toHaveAttribute('aria-selected', 'true');
+  expect.soft(await settledTiles(page), 'and at the same place').toEqual(left);
+  await tap(page, tab(page, 'All'));
+  await expect(tab(page, 'All')).toHaveAttribute('aria-selected', 'true');
+  expect.soft(await settledTiles(page), 'as is the view the test began on').toEqual(shown);
 
-  // ————— the Diagnostics screen, with what the app measured —————
-  await page.click('#openPanel');
+  // ————— a tick —————
+  await tap(page, button(page, 'Quick-log ' + second));
+  await expect(said(page, `Logged · ${second} ✓`), 'the message says what was done').toHaveCount(1);
+  await expect.soft(said(page, `Logged · ${second} ✓`), 'where a screen reader hears it').toHaveAttribute('aria-live', 'polite');
+  await expect(button(page, 'Undo today’s set of ' + second), 'and the tick is on').toHaveCount(1);
+  const logged = await lengthOf(page, 'exv2.data.log');
+  expect.soft(logged, 'the sets are in the app\'s own data').toBeGreaterThan(sets);
+  expect.soft(await classicData(page), 'and the classic app\'s data is as it was, to the character').toBe(classic);
+  await until(page, () => typeof globalThis.__exv2.persisted === 'boolean');   // the first set asks the browser to keep this site's storage
+  await shot('2-ticked');
+  await expect(said(page, `Logged · ${second} ✓`), 'the message goes by itself').toHaveCount(0, { timeout: 10000 });
+  // A tap on a tick that is on takes today's sets back off.
+  await tap(page, button(page, 'Undo today’s set of ' + second));
+  await expect(said(page, `Removed · ${second}`)).toHaveCount(1);
+  await expect(button(page, 'Quick-log ' + second)).toHaveCount(1);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'the sets are gone again').toBe(sets);
+  await tap(page, button(page, 'Quick-log ' + second));
+  await expect(button(page, 'Undo today’s set of ' + second), 'ticked once more, for the start after this one').toHaveCount(1);
+
+  // ————— the theme —————
+  // Light, dark and the device's own, in turn. The shell's bar above the app
+  // wears what the app wears.
+  const worn = () => page.evaluate(() => ({
+    bar: getComputedStyle(document.getElementById('bar')).backgroundColor, kept: localStorage.getItem('exv2.look'),
+    stored: (JSON.parse(localStorage.getItem('exv2.data.settings') || '{}')).theme || null,
+  }));
+  const background = async () => (await drawn(page, { x: 2, y: 400, width: 1, height: 1 })).at(0, 0);
+  expect.soft(await background(), 'nothing chosen, on a light device: light').toEqual(isNear(LIGHT));
+  expect.soft(await worn()).toEqual({ bar: 'rgb(246, 246, 241)', kept: null, stored: null });
+  for (let i = 0; i < 3 && (await worn()).stored !== 'dark'; i++) {
+    await tap(page, button(page, 'Toggle theme'));
+    await expect(page.getByText(/^Theme: /), 'each tap says which theme it is now').toHaveCount(1);
+    await until(page, () => !!localStorage.getItem('exv2.data.settings'));
+    await sleep(100);
+    const now = (await worn()).stored;
+    await expect(said(page, 'Theme: ' + now)).toHaveCount(1);
+    if (now !== 'dark') await expect(said(page, 'Theme: ' + now)).toHaveCount(0, { timeout: 10000 });
+  }
+  await expect.poll(worn, { message: 'dark: stored in the app\'s own settings, and worn by the shell\'s bar' }).toEqual({ bar: 'rgb(27, 28, 22)', kept: 'dark', stored: 'dark' });
+  await expect.poll(background, { message: 'and drawn' }).toEqual(isNear(DARK));
+  const dark = await inked(DARK);
+  expect.soft(dark.share > 8 && dark.share < 70, 'the figure stands on the dark page as it stood on the light one: ' + dark.share + '%').toBe(true);
+  expect.soft(dark.corners, 'with nothing of a light background around it').toEqual([isNear(DARK), isNear(DARK), isNear(DARK)]);
+  expect.soft(await classicData(page), 'the classic app\'s theme is its own, and as it was').toBe(classic);
+  await shot('3-dark');
+
+  // ————— the Diagnostics screen, and the scroll test it starts —————
+  await openPanel(page);
   await until(page, () => /Files of v2/.test(document.getElementById('panel').textContent));
-  const panel = await page.evaluate(() => document.getElementById('panel').innerText);
+  await expect(page.locator('#panel'), 'the screen wears the app\'s theme').toHaveCSS('background-color', 'rgb(27, 28, 22)');
+  let panel = await panelText(page);
+  expect.soft(panel, 'the app\'s own copy of the data is counted, and when it last took the classic app\'s in').toMatch(/v2's own copy of it\s*[\d.]+ kB · the classic app's data last taken in /);
+  expect.soft(panel, 'the pictures the app holds').toMatch(/Pictures\s*\d+ decoded in \d+ ms · \d+ in memory, [\d.]+ MB/);
+  await page.locator('#panel').getByRole('button', { name: 'Scroll test', exact: true }).click();
+  await until(page, () => globalThis.__exv2.values.doing === 'scroll test');
+  expect.soft(await page.evaluate(() => document.getElementById('panel').hidden), 'the screen steps aside for the app').toBe(true);
+  expect.soft(await quiet(page), 'a test that is running is not to be interrupted').toBe(false);
+  await tap(page, tab(page, 'Routine'));
+  await sleep(300);
+  expect.soft(await tab(page, 'Exercises').getAttribute('aria-selected'), 'and takes no tap meanwhile').toBe('true');
+  await until(page, () => !document.getElementById('panel').hidden, null, 120000);
+  const sc = (await shellOf(page)).values.scroll;
+  expect.soft(sc.frames > 50 && sc.p50 > 0 && sc.columns === 2, 'the scroll test runs to the end of the grid and back: ' + JSON.stringify(sc)).toBe(true);
+  expect.soft(await quiet(page), 'after it nothing is running').toBe(true);
+  panel = await panelText(page);
   expect.soft(panel, 'the gate reads the app\'s scroll test').toMatch(/% of \d+ frames · 95 in 100 took/);
   expect.soft(panel, 'the page counted the frames of the scroll test itself').toMatch(/Counted by the page: \d+ frames/);
   expect.soft(panel, 'and names the compiled code it keeps').toMatch(/Compiled code kept for the next start\s*app\.wasm, skiko\.wasm/);
-  expect.soft(panel, 'the thumbnails and the set that was logged are in what the app measured').toMatch(/Thumbnails decoded\s*\d+ of \d+[\s\S]*Sets logged\s*7 · the last one 34 of ab iso hold/);
-  await shot('5-diagnostics');
-  await page.click('#closePanel');
+  const held = (await shellOf(page)).values.figures;
+  expect.soft(held.decoded >= Object.keys(real.release.figures.files).length && held.failed === 0, 'every exercise got its picture on the way: ' + JSON.stringify(held)).toBe(true);
+  expect.soft(held.held, 'and no more than a few screens of them are kept in memory').toBeLessThanOrEqual(60);
+  expect.soft(held.decodedBytes, 'at 320 pixels square').toBe(held.held * 320 * 320 * 4);
+  await shot('4-diagnostics');
+  await closePanel(page);
+  await expect(tab(page, 'All'), 'the test left the app on every exercise').toHaveAttribute('aria-selected', 'true');
 
   // ————— start again, from the device, with no network —————
   await until(page, () => !!globalThis.__exv2.figuresStored);
@@ -200,19 +334,88 @@ test('the real app installs, draws, decodes, scrolls, takes text, runs the timer
   await started(again);
   const o = await shellOf(again);
   expect.soft(o, 'with no network it starts from the device').toMatchObject({ failed: null, install: null, controlled: true });
+  expect.soft(await again.evaluate(() => document.documentElement.getAttribute('data-theme')), 'in the theme that was chosen').toBe('dark');
+  for (const name of [first, second, third]) await expect.soft(button(again, 'Undo today’s set of ' + name), 'with the tick of ' + name).toHaveCount(1);
+  expect.soft(await lengthOf(again, 'exv2.data.log'), 'what was logged in v2 is still there beside the classic app\'s sets').toBe(logged);
   // A report is copied at the end of a round on a device: after the app was
   // closed and opened again, in airplane mode. This visit has measured nothing
   // and cannot reach the host, and still shows what the first one found.
   await again.click('#openPanel');
   await until(again, () => /No network now/.test(document.getElementById('panel').textContent), null, 20000).catch(() => {});
   const later = await again.evaluate(() => document.getElementById('panel').innerText);
-  expect.soft(later, 'a later visit still shows the pictures, the scroll test, the timer and the sets')
-    .toMatch(/Thumbnails decoded\s*\d+ of \d+ · \d+ ms · all in [\d.]+ s[\s\S]*Scrolling\s*[\d.]+% of \d+ frames[\s\S]*Timer\s*-?[\d.]+ ms late[\s\S]*Sets logged\s*7 · the last one 34 of ab iso hold/);
+  expect.soft(later, 'a later visit still shows the scroll test').toMatch(/Scrolling\s*[\d.]+% of \d+ frames within 16\.7 ms/);
   expect.soft(later, 'and what the host answered while there was a network').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*app\.wasm/);
   await server.ctl('/__dead?on=0');
 
   s = await shellOf(page);
+  expect.soft(await classicData(page), 'through all of it the classic app\'s data stayed as it was').toBe(classic);
   expect.soft(s.errors.concat(o.errors), 'no errors in the shell, and the content security policy stopped nothing').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+  expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
+});
+
+test('the grid has two tiles to a row on a phone, four on a tablet and five in a wide window, and its tab bar keeps clear of a phone\'s home bar', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(180_000);
+  const real = realBuild(tmp);
+  await server.serve(real);
+  await page.goto(server.v2);
+  await started(page);
+  const tabs = async () => { const box = await tab(page, 'Exercises').boundingBox(); return { left: Math.round(box.x), under: Math.round(page.viewportSize().height - box.y - box.height) }; };
+  const edges = shown => ({ left: Math.min(...shown.map(tile => tile[1])), right: Math.max(...shown.map(tile => tile[1])) + 44 });
+  for (const [width, height, want] of [[390, 844, 2], [767, 900, 2], [768, 1024, 4], [1199, 900, 4], [1200, 900, 5], [1600, 1000, 5], [390, 844, 2]]) {
+    await page.setViewportSize({ width, height });
+    await expect.poll(async () => columns(await tiles(page)), { message: `${width} wide: ${want} tiles to a row` }).toBe(want);
+    const shown = await settledTiles(page), edge = edges(shown);
+    // The page is 1180 wide at most and stands in the middle of a wider window.
+    const side = Math.max(0, (width - 1180) / 2), margin = width < 768 ? 18 : 32;
+    expect.soft(Math.abs(width - side - margin + 1 - edge.right), `${width} wide: the last tile of a row ends at the page's margin (${JSON.stringify(edge)})`).toBeLessThanOrEqual(1);
+    const bar = await tabs();
+    expect.soft(Math.abs(bar.left + (await tab(page, 'History').boundingBox()).x + (await tab(page, 'History').boundingBox()).width - width), `${width} wide: the tab bar stands in the middle`).toBeLessThanOrEqual(2);
+  }
+  // What a phone keeps of the bottom edge for its home bar. The page reaches
+  // under it, so the tab bar moves up by itself: 14 above the edge without
+  // one, and with one of 34 pixels 16 above the edge, as in the classic app.
+  // The app asks again when the window changes, as it does when a phone is turned.
+  const before = await tabs();
+  expect.soft(before.under, 'no home bar: the tab bar\'s buttons end 20 above the edge').toBe(20);
+  const cdp = await context.newCDPSession(page);
+  await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 34, bottomMax: 34 } });
+  await page.setViewportSize({ width: 390, height: 843 });
+  await expect.poll(async () => (await tabs()).under, { message: 'a home bar of 34: the buttons end 22 above the edge' }).toBe(22);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('asked to, and after a question, the app puts the classic app\'s data in place of its own and starts anew', async ({ page, server, seen, tmp }) => {
+  test.setTimeout(180_000);
+  const real = realBuild(tmp);
+  await server.serve(real);
+  const [first, third] = await classicWithTwoTicks(page, server);
+  const classic = await classicData(page);
+  const sets = await lengthOf(page, 'exercises.log');
+  await page.goto(server.v2);
+  await started(page);
+  const second = (await settledTiles(page))[1][0];
+  await tap(page, button(page, 'Quick-log ' + second));
+  await expect(button(page, 'Undo today’s set of ' + second)).toHaveCount(1);
+  expect(await lengthOf(page, 'exv2.data.log'), 'a set that is in v2 alone').toBeGreaterThan(sets);
+  await expect(said(page, `Logged · ${second} ✓`)).toHaveCount(0, { timeout: 10000 });
+
+  await openPanel(page);
+  const replace = page.locator('#panel').getByRole('button', { name: 'Replace v2\'s data with the classic app\'s', exact: true });
+  await replace.click();
+  await expect(page.locator('#asking'), 'the question says what will be gone').toContainText('Everything that was logged or changed in v2 alone is removed.');
+  await page.locator('#panel').getByRole('button', { name: 'Cancel', exact: true }).click();
+  expect(await lengthOf(page, 'exv2.data.log'), 'Cancel leaves it all').toBeGreaterThan(sets);
+  await page.evaluate(() => { globalThis.__first = true; });
+  await replace.click();
+  await page.locator('#panel').getByRole('button', { name: 'Go ahead', exact: true }).click();
+  await until(page, () => !globalThis.__first && !!globalThis.__exv2 && !!globalThis.__exv2.marks.ready, null, 60000);
+  await started(page);
+  await expect(button(page, 'Quick-log ' + second), 'the app has started anew, without the set that was v2\'s alone').toHaveCount(1);
+  for (const name of [first, third]) await expect.soft(button(page, 'Undo today’s set of ' + name), 'and with the classic app\'s tick of ' + name).toHaveCount(1);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'set for set what the classic app holds').toBe(sets);
+  expect.soft((await shellOf(page)).values.data, 'taken in without trouble').toMatchObject({ followedAt: expect.any(Number), trouble: null, failedWrites: 0 });
+  expect.soft(await classicData(page), 'and the classic app\'s data is as it was').toBe(classic);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
   expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
 });
@@ -296,7 +499,7 @@ test('Chromium gets its compiled code back at the next start', async ({ playwrig
       whole = all ? whole + 1 : 0;
       if (i === 0) {
         // The scroll test gives V8 a reason to optimise the code it will then offer to keep.
-        await press(page, 'Scroll test');
+        await page.evaluate(() => globalThis.__exv2.offers['Scroll test']());
         await until(page, () => !!globalThis.__exv2.values.scroll, null, 90000);
       }
       const stay = all ? 1000 : i === 0 ? 8000 : 12000;

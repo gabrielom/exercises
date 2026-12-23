@@ -122,6 +122,45 @@ async function classicWithTwoTicks(page, server) {
   await page.locator('.qlog').nth(2).click();
   return page.evaluate(() => [...document.querySelectorAll('.gcard')].filter(card => card.querySelector('.qlog.logged')).map(card => card.querySelector('.g-name').textContent));
 }
+// Where the figure of a thumbnail stands in a box of the given size when it
+// is shown whole, as large as fits and in the middle: the edges of what the
+// file itself holds that is not transparent. What lies under the tick, in the
+// box's corner, is left out, as it is where the screen is read.
+const figureIn = (page, file, box) => page.evaluate(async ({ file, box }) => {
+  const image = new Image();
+  image.src = globalThis.__exv2.thumbBase + file;
+  await image.decode();
+  const canvas = document.createElement('canvas');
+  canvas.width = image.naturalWidth;
+  canvas.height = image.naturalHeight;
+  const context = canvas.getContext('2d');
+  context.drawImage(image, 0, 0);
+  const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+  const scale = Math.min(box.width / canvas.width, box.height / canvas.height);
+  const dx = (box.width - canvas.width * scale) / 2, dy = (box.height - canvas.height * scale) / 2;
+  const edges = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
+  for (let y = 0; y < canvas.height; y++) {
+    for (let x = 0; x < canvas.width; x++) {
+      if (data[(y * canvas.width + x) * 4 + 3] < 128) continue;
+      const sx = dx + x * scale, sy = dy + y * scale;
+      if (sx > box.tickLeft && sy < box.tickBottom) continue;
+      edges.left = Math.min(edges.left, sx); edges.right = Math.max(edges.right, sx);
+      edges.top = Math.min(edges.top, sy); edges.bottom = Math.max(edges.bottom, sy);
+    }
+  }
+  return { side: canvas.width, edges };
+}, { file, box });
+// The page goes out of view and comes back, as when a phone is locked and
+// woken or the app is left for another. A test browser's page is always in
+// view, so the page is told otherwise for a moment.
+const awayAndBack = page => page.evaluate(() => {
+  let state = 'hidden';
+  Object.defineProperty(document, 'visibilityState', { get: () => state, configurable: true });
+  document.dispatchEvent(new Event('visibilitychange'));
+  state = 'visible';
+  document.dispatchEvent(new Event('visibilitychange'));
+  delete document.visibilityState;
+});
 // Everything the classic app keeps, to the character.
 const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
 const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
@@ -133,7 +172,8 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   const shot = async name => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
 
   const [first, third] = await classicWithTwoTicks(page, server);
-  const classic = await classicData(page);
+  const firstId = await page.locator('.gcard').first().getAttribute('data-ex');
+  let classic = await classicData(page);
   const sets = await lengthOf(page, 'exercises.log');
   expect(sets, 'the classic app logged the sets of two exercises').toBeGreaterThan(1);
 
@@ -183,20 +223,39 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   const inked = async background => {
     const { clip, tick } = await picture();
     const image = await drawn(page, clip);
+    const tickLeft = tick.x - clip.x - 4, tickBottom = tick.height + 4;       // the tick itself is not the figure
+    const edges = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
     let other = 0, all = 0;
-    for (let y = 2; y < image.height - 2; y += 4) {
-      for (let x = 2; x < image.width - 2; x += 4) {
-        if (x > tick.x - clip.x - 4 && y < tick.height + 4) continue;       // the tick itself
+    for (let y = 0; y < image.height; y++) {
+      for (let x = 0; x < image.width; x++) {
+        if (x > tickLeft && y < tickBottom) continue;
+        const figure = !near(image.at(x, y), background);
+        if (figure) {
+          edges.left = Math.min(edges.left, x); edges.right = Math.max(edges.right, x);
+          edges.top = Math.min(edges.top, y); edges.bottom = Math.max(edges.bottom, y);
+        }
+        if (x % 4 !== 2 || y % 4 !== 2 || x < 2 || y < 2 || x >= image.width - 2 || y >= image.height - 2) continue;
         all++;
-        if (!near(image.at(x, y), background)) other++;
+        if (figure) other++;
       }
     }
-    return { share: Math.round((100 * other) / all), corners: [image.at(2, 2), image.at(2, image.height - 3), image.at(image.width - 3, image.height - 3)] };
+    return {
+      share: Math.round((100 * other) / all), edges, box: { width: clip.width, height: clip.height, tickLeft, tickBottom },
+      corners: [image.at(2, 2), image.at(2, image.height - 3), image.at(image.width - 3, image.height - 3)],
+    };
   };
   await expect.poll(async () => (await inked(LIGHT)).share, { message: 'the first tile shows its figure', timeout: 20000 }).toBeGreaterThan(8);
   const light = await inked(LIGHT);
   expect.soft(light.share, 'which leaves most of its box to the page').toBeLessThan(70);
   expect.soft(light.corners, 'on a transparent background').toEqual([isNear(LIGHT), isNear(LIGHT), isNear(LIGHT)]);
+  // "Figures are never cropped" (the roadmap's list of what must survive). The
+  // figure stands where its file puts it when the whole picture is shown as
+  // large as fits: cropped to fill the box, it would be a fifth larger.
+  const whole = await figureIn(page, firstId + '.webp', light.box);
+  expect.soft(whole.side, 'the small copy of the figure is 320 pixels square').toBe(320);
+  for (const edge of ['left', 'top', 'right', 'bottom']) {
+    expect.soft(Math.abs(light.edges[edge] - whole.edges[edge]), `the figure is shown whole: its ${edge} edge is at ${light.edges[edge]}, and the file puts it at ${whole.edges[edge].toFixed(1)}`).toBeLessThanOrEqual(3);
+  }
   await shot('1-started');
 
   // ————— a category, its sub-groups, and the place each view was left at —————
@@ -255,7 +314,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await expect(said(page, `Logged · ${second} ✓`), 'the message says what was done').toHaveCount(1);
   await expect.soft(said(page, `Logged · ${second} ✓`), 'where a screen reader hears it').toHaveAttribute('aria-live', 'polite');
   await expect(button(page, 'Undo today’s set of ' + second), 'and the tick is on').toHaveCount(1);
-  const logged = await lengthOf(page, 'exv2.data.log');
+  let logged = await lengthOf(page, 'exv2.data.log');
   expect.soft(logged, 'the sets are in the app\'s own data').toBeGreaterThan(sets);
   expect.soft(await classicData(page), 'and the classic app\'s data is as it was, to the character').toBe(classic);
   await until(page, () => typeof globalThis.__exv2.persisted === 'boolean');   // the first set asks the browser to keep this site's storage
@@ -268,6 +327,26 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   expect.soft(await lengthOf(page, 'exv2.data.log'), 'the sets are gone again').toBe(sets);
   await tap(page, button(page, 'Quick-log ' + second));
   await expect(button(page, 'Undo today’s set of ' + second), 'ticked once more, for the start after this one').toHaveCount(1);
+
+  // ————— back into view —————
+  // The classic app logs a set while this page is out of view: in another tab
+  // here, in the same installed app on a phone. When the page comes back, the
+  // app takes the classic app's data in again, and keeps what it logged itself.
+  const other = await context.newPage();
+  await other.goto(server.classic + '?classic=1');
+  await other.waitForSelector('nav.tabbar');
+  const fourth = await other.locator('.gcard .g-name').nth(3).textContent();
+  await other.locator('.qlog').nth(3).click();
+  await expect(other.locator('.qlog').nth(3)).toHaveClass(/logged/);
+  classic = await classicData(other);
+  await other.close();
+  await expect(button(page, 'Quick-log ' + fourth), 'the app has not looked yet').toHaveCount(1);
+  await awayAndBack(page);
+  await expect(button(page, 'Undo today’s set of ' + fourth), 'back in view, the set that the classic app logged meanwhile is ticked').toHaveCount(1);
+  await expect(button(page, 'Undo today’s set of ' + second), 'and the app\'s own tick stays').toHaveCount(1);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'its sets beside the app\'s own').toBeGreaterThan(logged);
+  logged = await lengthOf(page, 'exv2.data.log');
+  expect.soft(await classicData(page), 'and the classic app\'s data is what the classic app made of it').toBe(classic);
 
   // ————— the theme —————
   // Light, dark and the device's own, in turn. The shell's bar above the app
@@ -335,7 +414,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   const o = await shellOf(again);
   expect.soft(o, 'with no network it starts from the device').toMatchObject({ failed: null, install: null, controlled: true });
   expect.soft(await again.evaluate(() => document.documentElement.getAttribute('data-theme')), 'in the theme that was chosen').toBe('dark');
-  for (const name of [first, second, third]) await expect.soft(button(again, 'Undo today’s set of ' + name), 'with the tick of ' + name).toHaveCount(1);
+  for (const name of [first, second, third, fourth]) await expect.soft(button(again, 'Undo today’s set of ' + name), 'with the tick of ' + name).toHaveCount(1);
   expect.soft(await lengthOf(again, 'exv2.data.log'), 'what was logged in v2 is still there beside the classic app\'s sets').toBe(logged);
   // A report is copied at the end of a round on a device: after the app was
   // closed and opened again, in airplane mode. This visit has measured nothing
@@ -418,6 +497,39 @@ test('asked to, and after a question, the app puts the classic app\'s data in pl
   expect.soft(await classicData(page), 'and the classic app\'s data is as it was').toBe(classic);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
   expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
+});
+
+test('a tick is about today: after midnight the grid asks again, when the page comes back into view and when it stays open', async ({ page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  const real = realBuild(tmp);
+  await server.serve(real);
+  // Only the date that the page reads is set here. Its timers and its frames run as they always do.
+  await page.clock.setFixedTime(new Date(2026, 11, 23, 23, 59, 40));
+  await page.goto(server.v2);
+  await started(page);
+  const began = Date.now();
+  const name = (await settledTiles(page))[0][0];
+  await tap(page, button(page, 'Quick-log ' + name));
+  await expect(button(page, 'Undo today’s set of ' + name), 'logged late in the evening').toHaveCount(1);
+  const sets = await lengthOf(page, 'exv2.data.log');
+  expect(sets).toBeGreaterThan(0);
+
+  // The phone is woken on the next morning, with the app still open.
+  await page.clock.setFixedTime(new Date(2026, 11, 24, 7, 0, 0));
+  await awayAndBack(page);
+  await expect(button(page, 'Quick-log ' + name), 'back in view on the next day: yesterday\'s set is not today\'s').toHaveCount(1);
+  // The app also looks at the calendar by itself, every half minute. It had not yet, so coming back is what did it.
+  expect(Date.now() - began, 'the test was quick enough to tell the two apart').toBeLessThan(25_000);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'the set is still in the log, under its own day').toBe(sets);
+
+  // A page that stays in view over midnight, as on a desk.
+  await tap(page, button(page, 'Quick-log ' + name));
+  await expect(button(page, 'Undo today’s set of ' + name)).toHaveCount(1);
+  expect.soft(await lengthOf(page, 'exv2.data.log'), 'a set of the new day beside it').toBeGreaterThan(sets);
+  await page.clock.setFixedTime(new Date(2026, 11, 25, 0, 0, 20));
+  await expect(button(page, 'Quick-log ' + name), 'left open over midnight: within half a minute the tick is off').toHaveCount(1, { timeout: 60_000 });
+  expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
 // Chromium keeps compiled WebAssembly between starts only for a response that

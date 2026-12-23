@@ -235,18 +235,19 @@ Twenty-five more, learned in milestone 3:
   emptying the data, keeping a copy of it or putting a copy back does the
   same with the note. Kept beside the data, a note that outlived it would
   have left the app without the classic app's sets and without a word.
-
 - `app/` draws, and nothing else. What a screen shows and what a tap does
   comes from `App` in `core/`, and what is asked of the browser goes through
   `platform/`: a composable collects the core's values and calls the core's
   functions. A rule of the app that is written in a composable is held to the
   classic app by no case.
-- The same commit is the same build on every machine: a release's id is made
-  from its files. Kotlin writes the place of a source file into the code, as
-  a whole path unless it is told where to count from, which
-  `app/build.gradle.kts` does (`-Xklib-relative-path-base`).
-  `tools/assemble-v2.mjs` stops at a built file that holds the path of the
-  checkout, and says so.
+- The same commit is the same build on every machine, when it is built from
+  nothing: a release's id is made from its files. Kotlin writes the place of
+  a source file into the code, as a whole path unless it is told where to
+  count from, which `app/build.gradle.kts` does
+  (`-Xklib-relative-path-base`). `tools/assemble-v2.mjs` stops at a built
+  file that holds the path of the checkout, and says so. A build that
+  follows an edit can come out a few hundred bytes different from the same
+  source built from nothing, so its id says nothing about GitHub's.
 - The app writes with the font it brings along (`shell/fonts/`) and asks the
   device for no other. A character that font lacks is drawn as a box that
   says "no glyph", and the classic app, which writes with the device's font,

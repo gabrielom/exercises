@@ -10,7 +10,8 @@
 //   timers          setTimeout and setInterval that fire as that clock advances
 //   localStorage    a map, with an optional quota
 //   the page        elements that accept anything and remember what was assigned,
-//                   and a scroll position that only the app and the test move
+//                   a scroll position that only the app and the test move, and for
+//                   the player what the app changed on its page without drawing it again
 //   sound, haptics  recorded instead of played
 //   the gist        one text in memory instead of GitHub
 //
@@ -104,6 +105,10 @@ function surelyAbsent(html, selector) {
  * nothing for a class or id that the HTML does not have. The classic app
  * decides by that whether a screen is already drawn and can be updated in
  * place, or has to be drawn afresh.
+ *
+ * And it tells the page what is assigned to it and what it is called with
+ * (`Page.wrote`), which is how the changes that the app makes to a screen
+ * without drawing it again are kept.
  */
 function element(page, label) {
   const props = new Map();
@@ -126,6 +131,7 @@ function element(page, label) {
     },
     set(_, key, value) {
       props.set(key, value);
+      page.wrote(label, key, value);
       // The toast's Undo button is made on the spot. Its action is kept so that a test can press it.
       if (key === 'onclick' && label === '<button>') page.lastUndo = value;
       // The classic app says something by writing it into the toast. Every such message is kept,
@@ -138,7 +144,10 @@ function element(page, label) {
       props.delete(key);
       return true;
     },
-    apply: () => element(page, `${label}()`),
+    apply: (_, self, args) => {
+      page.wrote(label, '()', args);
+      return element(page, `${label}()`);
+    },
     construct: () => element(page, `new ${label}`),
   });
   page.labels.set(el, label);
@@ -153,6 +162,9 @@ class Page {
     this.loading = null;
     this.lastUndo = null;
     this.said = [];
+    // What the app has written into parts of the player's page since it last drew that page:
+    // [which part, what of it, the value], in the order it was written. See `wrote`.
+    this.inPlace = [];
     this.visibility = 'visible';
     this.ids = new Map();
     this.tabBar = element(this, '.tabbar');
@@ -177,16 +189,33 @@ class Page {
     for (const id of emptyIds) this.document.getElementById(id).innerHTML = '';
   }
 
+  /**
+   * The classic app draws its player as one piece of HTML and then changes a
+   * few spots of that page without drawing it again: the count of reps, the
+   * weight, the sets, the timer's length, the countdown and whether it is
+   * paused. Each such change is kept here until the page is drawn again, so
+   * that what stands on the page can be read (readPlayer in cases.mjs).
+   */
+  wrote(label, key, value) {
+    if (label === '#player' && key === 'innerHTML') this.inPlace = [];
+    else if (label.startsWith('#player ')) this.inPlace.push([label.slice('#player '.length), key, value]);
+  }
+
   listen(target, type, fn, options, file = this.loading) {
     const capture = options === true || !!options?.capture;
     this.listeners.push({ target, type, fn, capture, file });
   }
 
-  /** Calls what is listening, in the order it was added. `only` names the files to tell. */
+  /**
+   * Calls what is listening, in the order it was added. A listener that asked
+   * to hear an event on its way down hears it first, and what it stops goes
+   * no further. `only` names the files to tell.
+   */
   fire(target, type, event, only = null) {
-    for (const l of [...this.listeners]) {
-      if (l.target === target && l.type === type && !l.capture && (!only || only.includes(l.file))) l.fn(event);
-    }
+    const told = l => l.target === target && l.type === type && (!only || only.includes(l.file));
+    for (const l of [...this.listeners]) if (l.capture && told(l)) l.fn(event);
+    if (event.stopped) return;
+    for (const l of [...this.listeners]) if (!l.capture && told(l)) l.fn(event);
   }
 
   /** What one file sees as `document`: the same page, with its name on what it listens for. */
@@ -202,15 +231,23 @@ class Page {
   }
 }
 
-/** A click as a listener sees it. `hits` maps a selector to what `closest` finds for it. */
+/**
+ * A click as a listener sees it. `hits` maps a selector to what `closest`
+ * finds for it. Without `hits` the click lands on the element itself, which
+ * the classic app's player takes for a tap beside its card. Such a click is
+ * for a listener that asks nothing else of it: a stand-in element answers
+ * `closest` like any other question, with another stand-in.
+ */
 export function click(currentTarget, hits) {
-  return {
+  const event = {
     type: 'click',
-    target: { closest: selector => hits[selector] ?? null },
+    target: hits ? { closest: selector => hits[selector] ?? null } : currentTarget,
     currentTarget,
-    stopPropagation() {},
+    stopped: false,
+    stopPropagation() { event.stopped = true; },
     preventDefault() {},
   };
+  return event;
 }
 
 // ————— storage —————
@@ -304,7 +341,8 @@ export function loadClassic() {
   g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
   g.confirm = () => true;
-  g.prompt = () => { world.prompted = true; return world.promptAnswer; };
+  // What the app asks for, and what it offers to start from, are kept: [the question, the text].
+  g.prompt = (question, text) => { world.prompted = true; world.asked = [String(question), String(text)]; return world.promptAnswer; };
   g.btoa = btoa;
   g.atob = atob;
   g.fetch = async (url, options = {}) => world.request(String(url), options);
@@ -363,6 +401,7 @@ export function loadClassic() {
       this.pushed = [];
       this.promptAnswer = null;
       this.prompted = false;
+      this.asked = null;
       this.reloads = 0;
       this.timers = new Map();
       this.timerIds = 0;

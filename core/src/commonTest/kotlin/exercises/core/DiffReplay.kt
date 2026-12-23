@@ -42,8 +42,11 @@ internal object DiffText {
  * events, the same chimes and vibrations, the same answers. In a case on the
  * whole app it also has to stand where the classic app stands after every
  * step: the player, the routine, and the screens (tab, category, sub-group,
- * how far the page is scrolled, what is remembered of both). And it has to
- * have said what the classic app said in its toast, message for message.
+ * how far the page is scrolled, what is remembered of both). It has to have
+ * said what the classic app said in its toast, message for message. And
+ * while the player is open, the core's page of it has to show what the
+ * classic app's page shows: every word, every button, and what a screen
+ * reader is told for each.
  *
  * tools/diff/cases.mjs makes the cases and says what each step means.
  */
@@ -95,6 +98,15 @@ internal class DiffReplay(line: String) {
      */
     val kinds = HashMap<String, Int>()
 
+    /** At how many steps the player was open and its page was compared, and at how many of those it was the page after the last exercise. */
+    var pages = 0
+        private set
+    var closingPages = 0
+        private set
+
+    /** What the last long press on the weight asked, for the step to answer with. */
+    private var asked: WeightQuestion? = null
+
     /** Null if every step agreed with the classic app, else what differed first. */
     fun run(): String? {
         for ((key, value) in (case["initial"] as JsonObject).entries) storage.map[key] = (value as JsonString).value
@@ -127,6 +139,7 @@ internal class DiffReplay(line: String) {
 
         device.nextId = (op["newId"] as? JsonString)?.value
         said.clear()
+        asked = null
 
         // The ticks of the clock that fell before this step, in the order they came.
         (op["ticks"] as? JsonString)?.let { ticks(op, it.value) }
@@ -181,6 +194,15 @@ internal class DiffReplay(line: String) {
             if (r != text(op, "rs")) return "the routine stands at $r, the classic app's at ${text(op, "rs")}"
             val s = screensSummary()
             if (s != text(op, "gs")) return "the screens stand at $s, the classic app's at ${text(op, "gs")}"
+            val shown = player.state.value?.let { Json.stringify(playerPage(it.page)) }
+            val wanted = (op["pp"] as? JsonString)?.value
+            if (shown?.let(DiffText::short) != wanted) {
+                return "the player's page shows ${shown ?: "nothing, the player is closed"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, its player is closed"}"
+            }
+            if (shown != null) {
+                pages++
+                if (player.state.value?.page is ClosingPage) closingPages++
+            }
         }
         return null
     }
@@ -211,9 +233,9 @@ internal class DiffReplay(line: String) {
             when (tick[0]) {
                 'r' -> routine.tick()
                 'p' -> player.tick()
-                // The long press on the weight ran out. The screen buzzes and asks for a number, and what was typed goes to the player.
+                // The long press on the weight ran out. The device buzzes and the screen asks for a number, and what was typed goes to the player.
                 't' -> {
-                    fx.vibrate(listOf(20))
+                    asked = player.askForWeight()
                     (op["input"] as? JsonString)?.let { player.typeWeight(it.value) }
                 }
                 else -> error("no tick called $tick")
@@ -274,7 +296,9 @@ internal class DiffReplay(line: String) {
                 else -> storage.map.remove(text(op, "key"))
             }
             "zone" -> clock.offsetMinutes = number(op, "offset").toInt()
-            "advance", "sleep", "type" -> Unit   // time passed in the ticks above
+            "advance", "sleep" -> Unit   // time passed in the ticks above
+            // The long press was among those ticks. The step answers what it asked: the question, and the text to start from.
+            "type" -> return Json.stringify(asked?.let { JsonArray(listOf(JsonString(it.title), JsonString(it.text))) } ?: JsonNull)
 
             // ————— the whole app —————
             "rules" -> {
@@ -307,6 +331,9 @@ internal class DiffReplay(line: String) {
                 "tminus" -> player.shorterTimer()
                 "mode" -> player.setMode(text(op, "mode"))
                 "done" -> player.done()
+                "wtype" -> player.weightHint()
+                // The dimmed edge around the player.
+                "backdrop" -> player.close()
                 else -> error("the player has no button called $act")
             }
             "r" -> when (val act = text(op, "act")) {
@@ -416,6 +443,80 @@ internal class DiffReplay(line: String) {
     }
 
     private fun flag(on: Boolean): JsonNumber = JsonNumber(if (on) 1.0 else 0.0)
+
+    /**
+     * Everything on the player's page in the order it stands there, as
+     * readPlayer of tools/diff/cases.mjs reads it from the classic app's
+     * page: each thing a short list that begins with what it is.
+     */
+    private fun playerPage(page: PlayerPage): JsonArray {
+        val things = ArrayList<JsonValue>()
+        fun thing(vararg parts: Any) {
+            things += JsonArray(parts.map { if (it is String) JsonString(it) else if (it is Boolean) flag(it) else JsonNumber((it as Int).toDouble()) })
+        }
+        val w = PlayerWords
+        when (page) {
+            is ClosingPage -> {
+                thing("close", w.SAY_CLOSE)
+                thing("count", "")
+                thing("title", w.CLOSING_TITLE)
+                thing("line", page.line)
+                thing("back", w.BACK)
+            }
+            is ExercisePage -> {
+                val ex = page.exercise
+                thing("close", w.SAY_CLOSE)
+                thing("count", page.count)
+                thing("prev", w.SAY_PREVIOUS, page.previous)
+                thing("marks", page.marksLit, page.marks, page.marksClose)
+                thing("body", page.slide)
+                thing("zoom", w.SAY_FIGURE, Catalog.imageFor(ex.id))
+                thing("name", ex.name)
+                if (!ex.pt.isNullOrEmpty()) thing("pt", ex.pt)
+                if (!ex.cue.isNullOrEmpty()) thing("cue", ex.cue)
+                page.weight?.let {
+                    if (it.steppers) {
+                        thing("wminus", w.SAY_LESS_WEIGHT)
+                        thing("wtype", w.SAY_WEIGHT, it.text, " " + w.KG)
+                        thing("wplus", w.SAY_MORE_WEIGHT)
+                    } else {
+                        thing("kg", it.text, " " + w.KG)
+                    }
+                }
+                page.sets?.let {
+                    if (it.steppers) {
+                        thing("sminus", w.SAY_FEWER_SETS)
+                        thing("sets", it.text, " " + it.word)
+                        thing("splus", w.SAY_MORE_SETS)
+                    } else {
+                        thing("badge", it.text + " " + it.word)
+                    }
+                }
+                if (ex.side) thing("badge", w.PER_SIDE)
+                if (page.editing) thing("edit", w.SAY_FINISH_EDITING, w.OK, true) else thing("edit", w.SAY_EDIT, w.EDIT, false)
+                thing("seg", w.SAY_COUNTING)
+                thing("mode", "reps", w.REPS, page.counting == "reps")
+                thing("mode", "time", w.TIMER, page.counting == "time")
+                when (val c = page.counter) {
+                    is RepsCounter -> {
+                        if (c.steppers) thing("minus", w.SAY_FEWER_REPS)
+                        thing("reps", c.text, c.label)
+                        if (c.steppers) thing("plus", w.SAY_MORE_REPS)
+                    }
+                    is TimerLength -> {
+                        thing("tminus", w.SAY_SHORTER_TIMER)
+                        thing("length", c.text, c.label)
+                        thing("tplus", w.SAY_LONGER_TIMER)
+                    }
+                    is Countdown -> thing("pausetime", w.SAY_PAUSE, c.text, c.label, c.paused)
+                }
+                thing("done", page.done)
+                val next = page.next
+                if (next != null) thing("next", w.NEXT, next) else thing("next", w.LAST)
+            }
+        }
+        return JsonArray(things)
+    }
 
     /** The tab, the category and sub-group, where the view on screen stands, and what is remembered of other views and categories. */
     private fun screensSummary(): String {

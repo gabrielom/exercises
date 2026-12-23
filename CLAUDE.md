@@ -155,7 +155,7 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
-Sixteen more, learned in milestone 3:
+Twenty more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -206,14 +206,44 @@ Sixteen more, learned in milestone 3:
   it through `esc`.
 - Cases that agree can agree about less than they are for. The test of a
   family of screen cases says how many steps of each kind a case usually
-  holds (`assertTheScreenWasUsed`), and the generator refuses a case whose
-  page shows no screen after a start. Change those numbers together with the
-  generator, and never to get a run through.
+  holds (`assertTheScreenWasUsed`, and `assertThePlayerWasUsed` for the
+  player's), and the generator refuses a case whose page shows no screen
+  after a start. Change those numbers together with the generator, and never
+  to get a run through. A kind of step that is rare is held to five standard
+  deviations under its usual count and not to a share of it, and the rare
+  kinds are counted together as well (`assertItsShare`): a run with another
+  seed must not fail by chance.
 - A change to the stand-in page (`tools/diff/classic.mjs`) or to how a case
   taps is held to a real page before it is believed:
   `node tests/classic-harness.test.cjs`, in Chromium. What a case calls
   absent must not be on the page, and after every tap that draws, the page
   is compared with what the classic app's own functions would draw.
+- A page that the classic app changes in place is changed in place in
+  `core/` as well. The classic app draws its player when an exercise comes
+  on and after two of its buttons, and between two drawings it changes
+  single texts where they stand. So the core's page (`PlayerState.page`, a
+  `PlayerPage`) is what was stored at the last drawing and what was changed
+  since, and what is stored from outside shows at the next drawing. A screen
+  draws that page with the words of `PlayerWords` and reads nothing fresh
+  beside it. The page is the same object while nothing on it changes.
+- The player's page is read from the classic app twice: from the HTML and
+  the changes in place that the stand-in page kept (`readPlayer` in
+  `tools/diff/cases.mjs`), and from the elements of the real page
+  (`playerOnThePage` in `tests/classic-harness.test.cjs`). The core makes
+  the same list from its own page (`playerPage` in `DiffReplay.kt`). A
+  change to one of the three is a change to all three. The two readers stop
+  on anything they do not know: leave them strict.
+- A long press in a case is the whole of what a browser sends: the press,
+  half a second, the lift, and the click that the classic app swallows. The
+  core swallows nothing. A screen of v2 sends no tap after its own long
+  press: it asks `askForWeight` and hands what the keypad gave to
+  `typeWeight`, and nothing else of the player can be tapped in between,
+  because the classic app's question stops the page until it is answered.
+- What only a rare situation shows has a plain test of its own
+  (`PlayerPageTest`): a device that keeps nothing more, a stored value that
+  only reads like a number, a choice that arrives while the page stands. A
+  quick run holds 60 cases of the player and reaches such a thing a few
+  times or not at all, and three planted mistakes went through one that way.
 - The app without its screens is one object, `App` in `core/`: the store,
   the message, the rules, the two engines and what the screens show, each
   made once and in the order in which they need each other. A screen makes
@@ -269,10 +299,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 11,042 generated cases
+./gradlew :core:jvmTest                                   # all 12,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 

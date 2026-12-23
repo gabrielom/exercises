@@ -277,6 +277,8 @@ class CoreEdgesTest {
         // And every button is harmless while it is closed.
         player.done(); player.previous(); player.moreReps(); player.pauseOrResume(); player.toggleEditing()
         player.moreWeight(); player.moreSets(); player.longerTimer(); player.setMode("time"); player.tick(); player.close()
+        player.weightHint()
+        assertNull(player.askForWeight())
         assertFalse(player.typeWeight("50"))
         assertNull(player.state.value)
         assertTrue(rig.storage.map.isEmpty())

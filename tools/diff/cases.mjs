@@ -25,6 +25,8 @@
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
 // sub-group, how far the page is scrolled and what is remembered of both).
+// And it says what the app said meanwhile in the message at the foot of its
+// screen, word for word.
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -465,6 +467,8 @@ class Recording {
     }
     if (took.events) x.ev = took.events;
     if (took.effects.length) x.fx = took.effects;
+    // What the app said in its toast, every message of the step in the order it came.
+    if (took.said.length) x.say = took.said.map(t => this.text(t));
     if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
     if (ret !== undefined && ret !== null) x.ret = ret;
     if (this.app) {
@@ -1062,12 +1066,11 @@ export function readCells(html) {
   return cells;
 }
 
-/** What the last toast said, after `run` has made the classic app say something. */
+/** What the classic app said last in its toast while `run` ran, or an empty text if it said nothing. */
 function said(rec, run) {
-  const toast = rec.w.page.document.getElementById('toast');
-  toast.textContent = '';
+  const from = rec.w.page.said.length;
   run();
-  return String(toast.textContent);
+  return rec.w.page.said.slice(from).pop() ?? '';
 }
 
 /** Everything the Exercises screen shows: its two bars and every cell of the grid, read from the HTML the classic app makes. */

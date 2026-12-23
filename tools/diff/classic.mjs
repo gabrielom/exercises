@@ -128,6 +128,9 @@ function element(page, label) {
       props.set(key, value);
       // The toast's Undo button is made on the spot. Its action is kept so that a test can press it.
       if (key === 'onclick' && label === '<button>') page.lastUndo = value;
+      // The classic app says something by writing it into the toast. Every such message is kept,
+      // also one that the next takes the place of at once.
+      if (key === 'textContent' && label === '#toast') page.said.push(String(value));
       return true;
     },
     has: () => true,
@@ -149,6 +152,7 @@ class Page {
     this.listeners = [];
     this.loading = null;
     this.lastUndo = null;
+    this.said = [];
     this.visibility = 'visible';
     this.ids = new Map();
     this.tabBar = element(this, '.tabbar');
@@ -551,7 +555,10 @@ export function loadClassic() {
         ticks: this.ticks,
         randoms: this.randoms,
         errors: this.errors,
+        // Everything the app said in its toast, in the order it said it.
+        said: this.page ? this.page.said : [],
       };
+      if (this.page) this.page.said = [];
       this.events = [];
       this.effects = [];
       this.ticks = [];

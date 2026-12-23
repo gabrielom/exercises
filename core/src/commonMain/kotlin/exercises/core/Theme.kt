@@ -13,7 +13,7 @@ import exercises.core.json.JsonValue
  * app stops at settings that are no object, at its start already. Here they
  * count as none.
  */
-class Theme(private val store: Store) {
+class Theme(private val store: Store, private val toast: Toast) {
     companion object {
         /** Follow the device. Also what it is while nothing is stored. */
         const val AUTO = "auto"
@@ -38,9 +38,10 @@ class Theme(private val store: Store) {
     }
 
     /**
-     * The button: from auto to light, to dark, and to auto again. Returns
-     * what it is now. Where something else was stored, that is taken out and
-     * null comes back.
+     * The button: from auto to light, to dark, and to auto again. Says what
+     * it is now, and returns it. Where something else was stored, that is
+     * taken out and null comes back, and the message is the classic app's
+     * for it: "Theme: undefined".
      */
     fun next(): String? {
         val next = when (Js.str(current())) {
@@ -50,6 +51,7 @@ class Theme(private val store: Store) {
             else -> null
         }
         set(next)
+        toast.say("Theme: ${next ?: "undefined"}")
         return next
     }
 }

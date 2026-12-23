@@ -7,12 +7,16 @@
 // test calls the ports through it. Where the classic app does the same thing,
 // its own code runs beside it in the same page and the two are compared.
 //
+// What the app says to the shell and asks of it is tried against the shell
+// itself: the same program is then the app of a real release, assembled like
+// any other, and runs in v2's own page under shell/boot.js.
+//
 // The probe is built by Gradle and needs no Compose:
 //   ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, sleep, until } = require('./support.cjs');
+const { test, expect, REPO, sleep, until, settled, checkForUpdate } = require('./support.cjs');
 
 const PROBE = path.join(REPO, 'platform', 'probe', 'build', 'dist', 'wasmJs', 'productionExecutable', 'probe.mjs');
 // On a machine of one's own the probe may not be built yet. On GitHub it has
@@ -868,6 +872,363 @@ test('the screen: a browser without a wake lock, or one that throws when asked, 
   await run(page, 'wake.acquire');
   expect(await run(page, 'wake.state')).toBe('refused (TypeError)');
   await run(page, 'wake.release');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— files —————
+
+// What JavaScript makes of a file: how many bytes, how many different ones,
+// and the probe's fingerprint of them (FNV-1a, 32 bits).
+const fileInPage = (page, url) => page.evaluate(async url => {
+  const bytes = new Uint8Array(await (await fetch(url)).arrayBuffer());
+  let h = 0x811c9dc5;
+  for (const b of bytes) { h ^= b; h = Math.imul(h, 16777619); }
+  return { answer: `=${bytes.length} ${(h >>> 0).toString(16)}`, size: bytes.length, values: new Set(bytes).size };
+}, url);
+// The same file through the module. Its answer comes later: the test waits for the answer, not for a time.
+async function fileThroughModule(page, url) {
+  const ticket = await run(page, 'files.fetch', url);
+  await until(page, ticket => globalThis.__probe.run('files.result', ticket) !== '', ticket);
+  return run(page, 'files.result', ticket);
+}
+
+test('files: the bytes of a thumbnail, a figure and a font arrive as they are', async ({ page, server, seen }) => {
+  await open(page, server);
+  const files = ['../../img/thumb/ab-machine.webp', '../../img/gen/calf-press.webp', '../../shell/fonts/Inter-SemiBold.otf'];
+  const inPage = [];
+  for (const url of files) {
+    inPage.push(await fileInPage(page, url));
+    expect(inPage.at(-1).size, url).toBeGreaterThan(1000);
+    expect(await fileThroughModule(page, url), url).toBe(inPage.at(-1).answer);
+  }
+  expect(inPage.some(file => file.values === 256), 'one of them holds every value a byte can have').toBe(true);
+  // Asked for all at once, each is answered for itself.
+  const tickets = await page.evaluate(files => files.map(url => globalThis.__probe.run('files.fetch', url)), [...files].reverse());
+  await until(page, tickets => tickets.every(ticket => globalThis.__probe.run('files.result', ticket) !== ''), tickets);
+  expect(await page.evaluate(tickets => tickets.map(ticket => globalThis.__probe.run('files.result', ticket)), tickets)).toEqual(inPage.map(file => file.answer).reverse());
+  expect(await run(page, 'files.failed'), 'nothing failed').toBe('0');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('files: one that is not there, is refused or cannot be reached is counted, and nothing is thrown', async ({ page, server, seen }) => {
+  await open(page, server);
+  // Three files that this window has not had yet: one it has, the browser hands over again without asking.
+  const [there, refusedOne, unreachable] = ['ab-machine', 'ankle-cars', 'ab-iso-hold'].map(name => `../../img/thumb/${name}.webp`);
+  expect(await fileThroughModule(page, '../../img/thumb/no-such-figure.webp')).toBe('!HTTP 404 for ../../img/thumb/no-such-figure.webp');
+  await server.ctl('/__refuse?path=ankle-cars.webp');
+  expect(await fileThroughModule(page, refusedOne), 'the server refuses it').toBe('!HTTP 503 for ' + refusedOne);
+  await server.ctl('/__refuse?path=');
+  // No answer at all. What the browser calls that is its own affair: it is kept as the browser said it.
+  await server.ctl('/__dead?on=1');
+  const dead = await fileThroughModule(page, unreachable);
+  await server.ctl('/__dead?on=0');
+  expect(dead, 'the server cannot be reached').toMatch(/^!(?!HTTP )\S.* for \.\.\/\.\.\/img\/thumb\/ab-iso-hold\.webp$/);
+  expect(await run(page, 'files.failed')).toBe('3');
+  // And the next one arrives whole, as do the two that did not come before.
+  for (const url of [there, refusedOne, unreachable]) expect(await fileThroughModule(page, url), url).toBe((await fileInPage(page, url)).answer);
+  expect(await run(page, 'files.failed')).toBe('3');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— the edge of the screen, and keys on their way —————
+
+// The classic app's function that measures what a device keeps of the bottom
+// edge, as it stands in its source.
+function classicSafeBottom() {
+  const found = /^function safeBottom\(\) \{\n[\s\S]*?\n\}$/m.exec(fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8'));
+  if (!found) throw new Error('js/app.js has no function safeBottom() any more: read how it measures the edge now, and bring platform/ and this test in step');
+  return found[0];
+}
+// Chromium can be told to keep a part of the screen's edges, as a phone does. WebKit's test browser cannot.
+async function keepBottom(context, page, pixels) {
+  const session = await context.newCDPSession(page);
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: pixels, bottomMax: pixels } });
+  await session.detach();
+}
+
+test('the page: what a device keeps of the bottom edge is measured as the classic app measures it', async ({ page, context, server, seen, browserName }) => {
+  await open(page, server);
+  const classic = () => page.evaluate(`(${classicSafeBottom()})()`);
+  const children = () => page.evaluate(() => document.body.childElementCount);
+  const before = await children();
+  expect(await run(page, 'page.safeBottom'), 'a build machine\'s screen keeps nothing').toBe('0');
+  expect(await classic()).toBe(0);
+  if (browserName === 'chromium') {
+    // A phone held upright, the same phone on its side, and a screen that keeps nothing again.
+    for (const pixels of [34, 21, 0]) {
+      await keepBottom(context, page, pixels);
+      expect(await classic(), `the classic app's own function, with ${pixels} pixels kept`).toBe(pixels);
+      expect(await run(page, 'page.safeBottom')).toBe(String(pixels));
+    }
+  }
+  expect(await children(), 'what was put on the page to measure is taken off again').toBe(before);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: how fine the screen is and whether motion is to be kept down are asked of the browser each time', async ({ browser, server, seen }) => {
+  for (const [ratio, reduced] of [[3, true], [1, false], [2, false]]) {
+    const { context, page } = await another(browser, { deviceScaleFactor: ratio, reducedMotion: reduced ? 'reduce' : 'no-preference' }, seen.errors);
+    await open(page, server);
+    expect(await page.evaluate(() => [devicePixelRatio, matchMedia('(prefers-reduced-motion: reduce)').matches]), 'the browser was set up as meant').toEqual([ratio, reduced]);
+    expect(Number(await run(page, 'page.pixelRatio'))).toBe(ratio);
+    expect(await run(page, 'page.reducedMotion')).toBe(String(reduced));
+    // The person changes the setting while the page is open: the next asking has it.
+    await page.emulateMedia({ reducedMotion: reduced ? 'no-preference' : 'reduce' });
+    expect(await run(page, 'page.reducedMotion')).toBe(String(!reduced));
+    await context.close();
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: a browser that cannot say how fine its screen is or what the person asked for is taken as a plain one', async ({ page, server, seen }) => {
+  // Both belong to the window itself, which is the one object a page keeps for as long as it lives.
+  await page.addInitScript(() => {
+    const real = globalThis.matchMedia;
+    Object.defineProperty(globalThis, 'devicePixelRatio', { get: () => globalThis.__ratio, configurable: true });
+    globalThis.matchMedia = function (query) {
+      if (globalThis.__media === 'throws') throw new TypeError('no media here');
+      return globalThis.__media === 'odd' ? { matches: 'yes' } : globalThis.__media === 'reduce' ? { matches: true } : real.call(this, query);
+    };
+  });
+  await open(page, server);
+  for (const ratio of [undefined, null, 0, -2, NaN, 'fine']) {
+    await page.evaluate(ratio => { globalThis.__ratio = ratio; }, ratio);
+    expect(await page.evaluate(() => String(devicePixelRatio)), 'the browser says what the test stood in').toBe(String(ratio));
+    expect(Number(await run(page, 'page.pixelRatio')), String(ratio)).toBe(1);
+  }
+  await page.evaluate(() => { globalThis.__ratio = '2.5'; });
+  expect(Number(await run(page, 'page.pixelRatio')), 'a number that came as text').toBe(2.5);
+
+  await page.evaluate(() => { globalThis.__media = 'reduce'; });
+  expect(await run(page, 'page.reducedMotion'), 'the stand-in is the one that is asked').toBe('true');
+  for (const media of ['throws', 'odd']) {
+    await page.evaluate(media => { globalThis.__media = media; }, media);
+    expect(await run(page, 'page.reducedMotion'), media).toBe('false');
+  }
+  await page.evaluate(() => { globalThis.matchMedia = undefined; });
+  expect(await run(page, 'page.reducedMotion'), 'a browser that cannot be asked').toBe('false');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('what is put off until typed keys are in their field runs after the frames asked for before it', async ({ page, server, seen }) => {
+  await open(page, server);
+  const order = await page.evaluate(() => new Promise(done => {
+    globalThis.__order = [];
+    requestAnimationFrame(() => globalThis.__order.push('a frame asked for before'));
+    globalThis.__probe.run('input.after', 'what was put off');
+    globalThis.__order.push('the same turn');
+    requestAnimationFrame(() => { globalThis.__order.push('a frame asked for after'); done(globalThis.__order); });
+  }));
+  expect(order).toEqual(['the same turn', 'a frame asked for before', 'what was put off', 'a frame asked for after']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— the shell, as the app talks to it —————
+
+// The file names the app has from the shell, 'figures' or 'thumbs'. The probe
+// says how many there are and then names them, and the two have to agree.
+async function names(page, list) {
+  const [count, ...found] = (await run(page, 'shell.' + list)).split('\n');
+  expect(found.length, `the app counts ${count} ${list}`).toBe(Number(count));
+  return found;
+}
+
+test('the shell: on a page without one every question has an answer and nothing is thrown', async ({ page, server, seen }) => {
+  await open(page, server);
+  const none = () => page.evaluate(() => !('__exv2' in globalThis));
+  expect(await none(), 'the test page has no shell').toBe(true);
+  expect(await run(page, 'shell.ready')).toBe('');
+  expect(await run(page, 'shell.report', 'grid', '{"tiles":122}')).toBe('');
+  expect(await names(page, 'figures'), 'no figure and no thumbnail').toEqual([]);
+  expect(await names(page, 'thumbs')).toEqual([]);
+  expect(await run(page, 'shell.figureBase'), 'where the figures are when nobody says').toBe('../img/gen/');
+  expect(await run(page, 'shell.thumbBase')).toBe('../img/thumb/');
+  expect(await run(page, 'shell.font', '400')).toBe('');
+  expect(await run(page, 'shell.quiet', 'yes')).toBe('');
+  expect(await run(page, 'shell.persist')).toBe('');
+  expect(await run(page, 'shell.offer', 'scroll')).toBe('');
+  expect(await run(page, 'shell.asked')).toBe('');
+  expect(await run(page, 'shell.look', 'dark')).toBe('');
+  expect(await page.evaluate(() => document.documentElement.getAttributeNames()), 'the app puts no look on the page itself').toEqual(['lang']);
+  expect(await none(), 'and the app makes no shell of its own').toBe(true);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the shell: what the app says reaches it as said, what it offers can be asked for, and its question gets a plain yes or no', async ({ page, server, seen }) => {
+  await open(page, server);
+  // A shell that writes down what it is told, with what the real one never holds:
+  // lists that are empty, a place that is empty, names with a space and an accent.
+  await page.evaluate(() => {
+    const told = globalThis.__told = { ready: 0, changed: 0, persist: 0, reports: [], looks: [] };
+    globalThis.__exv2 = {
+      ready() { told.ready++; },
+      report(key, json) { told.reports.push([key, json]); },
+      persist() { told.persist++; return Promise.resolve(true); },
+      changed() { told.changed++; },
+      look(theme) { told.looks.push(theme); },
+      figures: ['a.webp', 'two words.webp', 'elevação.webp'], figureBase: 'figures/', thumbs: [], thumbBase: '',
+      fonts: { 400: 'https://example.test/regular.otf' }, quiet: null,
+    };
+  });
+  const told = () => page.evaluate(() => JSON.parse(JSON.stringify(globalThis.__told)));
+
+  await run(page, 'shell.ready');
+  await run(page, 'shell.persist');
+  expect(await told()).toMatchObject({ ready: 1, persist: 1, changed: 0 });
+
+  // A key and a value go over as they are: quotes, a line break, a figure outside the basic plane.
+  const odd = '{"note":"say \\"hi\\"\\n🏋️ é"}';
+  await run(page, 'shell.report', 'a key · with "marks"', odd);
+  await run(page, 'shell.report', 'plain', 'no JSON at all');
+  expect((await told()).reports).toEqual([['a key · with "marks"', odd], ['plain', 'no JSON at all']]);
+
+  expect(await names(page, 'figures')).toEqual(['a.webp', 'two words.webp', 'elevação.webp']);
+  expect(await run(page, 'shell.figureBase')).toBe('figures/');
+  expect(await names(page, 'thumbs'), 'a build from before there were thumbnails').toEqual([]);
+  expect(await run(page, 'shell.thumbBase'), 'a place that is empty is no place').toBe('../img/thumb/');
+  expect(await run(page, 'shell.font', '400')).toBe('https://example.test/regular.otf');
+  expect(await run(page, 'shell.font', '600'), 'a weight the build has no font for').toBe('');
+
+  // The theme chosen in the app, word for word: which words are a choice is the shell's to say.
+  for (const theme of ['dark', 'light', 'auto', '', 'sépia "9"']) await run(page, 'shell.look', theme);
+  expect((await told()).looks).toEqual(['dark', 'light', 'auto', '', 'sépia "9"']);
+  // A shell from before the app could say it is told nothing, and nothing breaks.
+  await page.evaluate(() => { globalThis.__look = globalThis.__exv2.look; globalThis.__exv2.look = undefined; });
+  expect(await run(page, 'shell.look', 'dark')).toBe('');
+  await page.evaluate(() => { globalThis.__exv2.look = globalThis.__look; });
+  expect((await told()).looks.length, 'nothing more was told').toBe(5);
+
+  // The question the shell asks before it starts a newer build under the app.
+  const quiet = () => page.evaluate(() => { try { return globalThis.__exv2.quiet(); } catch { return 'it broke'; } });
+  expect(await page.evaluate(() => globalThis.__exv2.quiet), 'until the app has said, there is nothing to ask').toBe(null);
+  await run(page, 'shell.quiet', 'yes');
+  expect(await quiet(), 'true itself, which is what the shell asks for').toBe(true);
+  await run(page, 'shell.quiet.now', 'no');
+  expect(await quiet(), 'the same question, asked again later').toBe(false);
+  await run(page, 'shell.quiet.now', 'whatever');
+  expect(await quiet(), 'an answer that breaks is for the shell to catch').toBe('it broke');
+  await run(page, 'shell.quiet.now', 'yes');
+  expect(await quiet(), 'and the next one is an answer again').toBe(true);
+
+  // What the Diagnostics screen may ask the app to do.
+  await run(page, 'shell.offer', 'scroll');
+  await run(page, 'shell.offer', 'other');
+  expect(await page.evaluate(() => Object.keys(globalThis.__exv2.offers).map(name => name + ' ' + typeof globalThis.__exv2.offers[name]))).toEqual(['scroll function', 'other function']);
+  expect((await told()).changed, 'the shell is told each time that there is something new to show').toBe(2);
+  await page.evaluate(() => { globalThis.__exv2.offers.scroll(); globalThis.__exv2.offers.other(); globalThis.__exv2.offers.scroll(); });
+  expect(await run(page, 'shell.asked')).toBe('scroll other scroll');
+  // Offered again under the same name, the new one takes the old one's place.
+  await run(page, 'shell.offer', 'scroll', 'the second');
+  await page.evaluate(() => globalThis.__exv2.offers.scroll());
+  expect(await run(page, 'shell.asked')).toBe('the second');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// The probe as the app of a real release: its files as Gradle built them,
+// behind a start module of the name the shell loads. The label is written
+// into that module, so that one such build is not the other.
+function probeApp(tmp, label) {
+  const app = path.join(tmp, 'probe-app-' + label);
+  if (!fs.existsSync(app)) {
+    fs.cpSync(path.dirname(PROBE), app, { recursive: true });
+    fs.writeFileSync(path.join(app, 'app.mjs'), `import "./probe.mjs";\nglobalThis.__probe.label = ${JSON.stringify(label)};\n`);
+  }
+  return app;
+}
+// A window in which the shell has loaded that app, and the app has not yet said that it has drawn.
+async function loaded(page, label) {
+  await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
+}
+const splashShows = page => page.evaluate(() => !document.getElementById('splash').hidden);
+
+test('in a real release: the app reads from the shell what the build holds, and says when it has drawn', async ({ page, context, server, seen, browserName }) => {
+  const A = server.build('A', 1000, { app: probeApp });
+  await server.serve(A);
+  await page.goto(server.v2);
+  await loaded(page, 'A');
+  expect(await splashShows(page), 'loaded, and nothing drawn yet: the splash stays').toBe(true);
+  expect(await page.evaluate(() => 'ready' in globalThis.__exv2.marks)).toBe(false);
+  const before = Number(await run(page, 'shell.since'));
+  await run(page, 'shell.ready');
+  await until(page, () => document.getElementById('splash').hidden);
+  // The app's stopwatch is on the clock of the shell's own marks.
+  const mark = await page.evaluate(() => globalThis.__exv2.marks.ready);
+  const after = Number(await run(page, 'shell.since'));
+  expect(before, 'the app drew before the shell noted it').toBeLessThan(mark + 1);
+  expect(mark).toBeLessThan(after + 1);
+
+  const release = A.release;
+  expect(await names(page, 'figures'), 'the figures as the release lists them').toEqual(Object.keys(release.figures.files));
+  expect(await names(page, 'thumbs')).toEqual(Object.keys(release.thumbs.files));
+  expect(release.thumbs.files, 'and the release lists them all').toHaveProperty(['calf-press.webp']);
+  expect(await run(page, 'shell.figureBase')).toBe(release.figures.base);
+  expect(await run(page, 'shell.thumbBase')).toBe(release.thumbs.base);
+  // Asked for where the shell says they are, a figure and its thumbnail are the files the release lists.
+  const name = Object.keys(release.thumbs.files)[7];
+  const size = answer => Number(/^=(\d+) /.exec(answer)?.[1] ?? NaN);
+  expect(size(await fileThroughModule(page, (await run(page, 'shell.thumbBase')) + name)), 'a thumbnail').toBe(release.thumbs.files[name].size);
+  expect(size(await fileThroughModule(page, (await run(page, 'shell.figureBase')) + name)), 'its figure').toBe(release.figures.files[name].size);
+  for (const weight of ['400', '600']) {
+    const url = await run(page, 'shell.font', weight);
+    expect(url, 'the font of weight ' + weight).toBe(new URL(release.fonts[weight], server.v2).href);
+    expect(size(await fileThroughModule(page, url)), 'arrives whole').toBe(release.files[release.fonts[weight]].size);
+  }
+  expect(await run(page, 'shell.font', '500')).toBe('');
+
+  // What the app reports is what the Diagnostics screen has to show.
+  await run(page, 'shell.report', 'grid', '{"tiles":122,"note":"é"}');
+  await run(page, 'shell.report', 'plain', 'no JSON at all');
+  expect(await page.evaluate(() => [globalThis.__exv2.values.grid, globalThis.__exv2.values.plain])).toEqual([{ tiles: 122, note: 'é' }, 'no JSON at all']);
+
+  await run(page, 'shell.persist');
+  await until(page, () => typeof globalThis.__exv2.persisted === 'boolean');
+
+  await run(page, 'shell.offer', 'scroll');
+  await page.evaluate(() => globalThis.__exv2.offers.scroll());
+  expect(await run(page, 'shell.asked')).toBe('scroll');
+
+  // On v2's own page, which reaches under the edges a phone keeps.
+  expect(await run(page, 'page.safeBottom')).toBe('0');
+  if (browserName === 'chromium') {
+    await keepBottom(context, page, 34);
+    expect(await run(page, 'page.safeBottom')).toBe('34');
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom').trim()), 'which is what the shell\'s own styles count with').toBe('34px');
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('in a real release: asked to start a waiting build now, the shell asks the app first, and an answer that breaks is a no', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000, { app: probeApp }), B = server.build('B', 2000, { app: probeApp });
+  await server.serve(A);
+  await page.goto(server.v2);
+  await loaded(page, 'A');
+  await run(page, 'shell.ready');
+  await settled(page);
+  await server.serve(B);
+  await checkForUpdate(page);
+  await until(page, () => !!globalThis.__exv2.waiting);
+
+  // The note is emptied before each asking, so that the words are this asking's.
+  const askNow = async () => {
+    await page.evaluate(() => { document.getElementById('note').textContent = ''; });
+    await page.click('#applyUpdate');
+  };
+  const refused = why => expect(page.locator('#note'), why).toHaveText('Something is running. Finish it first.');
+
+  await run(page, 'shell.quiet', 'no');
+  await askNow();
+  await refused('the app says something is running');
+  await run(page, 'shell.quiet.now', 'whatever');
+  await askNow();
+  await refused('the app\'s answer breaks, which is no yes');
+  expect(await page.evaluate(() => [globalThis.__probe.label, globalThis.__exv2.release.id]), 'the page is the one it was').toEqual(['A', A.release.id]);
+  expect(Number(await run(page, 'clock.now')), 'and the app goes on answering').toBeGreaterThan(0);
+
+  await run(page, 'shell.quiet.now', 'yes');
+  await page.click('#applyUpdate');
+  await loaded(page, 'B');
+  await run(page, 'shell.ready');
+  await until(page, id => !!globalThis.__exv2.release && globalThis.__exv2.release.id === id && document.getElementById('splash').hidden, B.release.id);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

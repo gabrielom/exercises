@@ -148,8 +148,9 @@ class SpeedTest {
 
         fun gridOn(store: Store, screens: Screens): Grid {
             val fx = RecordingEffects()
-            val rules = Rules(store, fx)
-            return Grid(screens, store, rules, PlayerEngine(store, rules, clock, fx.effects))
+            val toast = Toast()
+            val rules = Rules(store, fx, toast)
+            return Grid(screens, store, rules, PlayerEngine(store, rules, clock, fx.effects, toast))
         }
         fun tiles(grid: Grid): Int = grid.cells().count { it is Tile }
 
@@ -173,6 +174,56 @@ class SpeedTest {
         println(
             "speed of the grid on $sets sets: all $all tiles at the first drawing after a start ${ms(first)} ms, " +
                 "at every drawing after it ${ms(again)} ms, the $few tiles of one sub-group ${ms(group)} ms",
+        )
+    }
+
+    /**
+     * The preview's start on the same log: what it costs to take in the
+     * classic app's data ([Preview.follow]) before the first frame. A first
+     * start brings all of it. A start at which the classic app's data stands
+     * as before only looks at it. A start after the classic app logged one
+     * more set merges its log with the preview's, which here holds a set of
+     * its own.
+     */
+    @Test fun howLongThePreviewTakesToFollowALargeLog() {
+        val clock = FakeClock(start + sets * apart + 60_000, offsetMinutes = -180)
+        val device = FakeDevice("Mac")
+        val entries = List(sets) { entry(it) }
+        val logText = Json.stringify(JsonArray(entries))
+        val classic = MemoryStorage()
+        classic.map["exercises.log"] = logText
+        classic.map["exercises.v"] = "1"
+        fun copyOf(storage: MemoryStorage) = MemoryStorage().also { it.map.putAll(storage.map) }
+        fun store(on: MemoryStorage) = Store(on, clock, device, Preview.DATA_PREFIX)
+        fun follow(on: MemoryStorage): Boolean = store(on).let { Preview(on, it, clock).follow() }
+
+        var brought = false
+        val first = measure(ready = { copyOf(classic) }) { brought = follow(it) }
+        assertTrue(brought, "a first start took nothing in")
+
+        val settled = copyOf(classic)
+        follow(settled)
+        assertEquals(logText, settled.map["exv2.data.log"])
+        val nothingNew = measure { brought = follow(settled) }
+        assertTrue(!brought, "a start with nothing new took something in")
+
+        // The preview's own set, and then one more in the classic app.
+        store(settled).logSet(JsonObject.build { put("ex", Catalog.exercises[5].id); put("mode", "reps"); put("v", 12) })
+        val oneMore = copyOf(settled)
+        oneMore.map["exercises.log"] = Json.stringify(JsonArray(entries + entry(sets + 40)))
+        var merged: MemoryStorage = oneMore
+        val merge = measure(ready = { copyOf(oneMore) }) { merged = it; brought = follow(it) }
+        assertTrue(brought, "one more set in the classic app was not taken in")
+        assertEquals(sets + 2, (Json.parse(merged.map.getValue("exv2.data.log")) as JsonArray).size)
+
+        var mark = ""
+        val marked = measure { mark = Preview.fingerprint(logText) }
+        assertEquals(16, mark.length)
+
+        println(
+            "speed of the preview on $sets sets: a first start takes the classic app's data in within ${ms(first)} ms, " +
+                "a start with nothing new looks at it in ${ms(nothingNew)} ms (the mark of the log alone ${ms(marked)} ms), " +
+                "a start after one more set in the classic app merges in ${ms(merge)} ms",
         )
     }
 }

@@ -12,7 +12,13 @@ import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.Files
+import exercises.platform.Shell
+import exercises.platform.afterPendingInput
 import exercises.platform.every
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlin.js.ExperimentalWasmJsInterop
 
 // For the tests only. It puts one function on the page, `__probe.run`, which
@@ -27,6 +33,22 @@ private fun jsExpose(run: (String, String, String) -> String): Unit = js(
         run: (what, a, b) => run(String(what), a === undefined ? '' : String(a), b === undefined ? '' : String(b)),
     })"""
 )
+
+/** Writes a word into the page's own list, `__order`, so that a test sees what ran before what. */
+private fun jsNote(word: String): Unit = js("void (globalThis.__order || (globalThis.__order = [])).push(word)")
+
+/**
+ * A number for a file's bytes that JavaScript can work out the same way
+ * (FNV-1a, 32 bits), with each byte counted from 0 to 255.
+ */
+private fun fingerprint(bytes: ByteArray): String {
+    var h = 0x811c9dc5.toInt()
+    for (b in bytes) {
+        h = h xor (b.toInt() and 0xff)
+        h *= 16777619
+    }
+    return h.toUInt().toString(16)
+}
 
 /** "660/0.14 880/0.2": pitch and length of each tone. */
 private fun notes(text: String): List<Note> = text.split(' ').filter { it.isNotEmpty() }.map {
@@ -46,6 +68,14 @@ fun main() {
     val page = ArrayList<String>()
     BrowserPage.onAwayAndBack({ page.add("away") }, { page.add("back") })
     var stopTicking: (() -> Unit)? = null
+    // What the app answers the shell when it asks whether nothing is running.
+    var quiet = "yes"
+    // The names of what the Diagnostics screen asked for, in order.
+    val asked = ArrayList<String>()
+    // Files that were asked for, by the number each asking was given: nothing
+    // yet, "=" with size and fingerprint, or "!" with what went wrong.
+    val files = ArrayList<String?>()
+    val scope = CoroutineScope(Dispatchers.Default)
 
     jsExpose { what, a, b ->
         try {
@@ -76,6 +106,53 @@ fun main() {
 
                 "page.inView" -> BrowserPage.inView().toString()
                 "page.told" -> page.joinToString(" ").also { page.clear() }
+                "page.safeBottom" -> BrowserPage.safeBottom().toString()
+                "page.pixelRatio" -> BrowserPage.pixelRatio().toString()
+                "page.reducedMotion" -> BrowserPage.reducedMotion().toString()
+                // Writes `a` into the page's `__order` once the frame callbacks asked for before it have run.
+                "input.after" -> { afterPendingInput { jsNote(a) }; "" }
+
+                // The shell, as the app talks to it.
+                "shell.ready" -> { Shell.ready(); "" }
+                "shell.report" -> { Shell.report(a, b); "" }
+                // How many names, then the names, each on a line of its own.
+                "shell.figures" -> Shell.figures().let { names -> (listOf(names.size.toString()) + names).joinToString("\n") }
+                "shell.figureBase" -> Shell.figureBase()
+                "shell.thumbs" -> Shell.thumbs().let { names -> (listOf(names.size.toString()) + names).joinToString("\n") }
+                "shell.thumbBase" -> Shell.thumbBase()
+                "shell.font" -> Shell.fontUrl(a.toInt())
+                // From now on the app answers "yes" or "no", and with anything else its answer breaks.
+                "shell.quiet" -> {
+                    quiet = a
+                    Shell.quiet {
+                        when (quiet) {
+                            "yes" -> true
+                            "no" -> false
+                            else -> throw IllegalStateException("asked at a bad moment")
+                        }
+                    }
+                    ""
+                }
+                // The same question again, without handing it to the shell anew.
+                "shell.quiet.now" -> { quiet = a; "" }
+                "shell.persist" -> { Shell.persist(); "" }
+                "shell.offer" -> { Shell.offer(a) { asked.add(if (b.isEmpty()) a else b) }; "" }
+                "shell.asked" -> asked.joinToString(" ").also { asked.clear() }
+                "shell.look" -> { Shell.look(a); "" }
+                "shell.since" -> Shell.sinceStartMs().toString()
+
+                // A file's bytes. The answer is a number to ask "files.result" with.
+                "files.fetch" -> {
+                    val ticket = files.size
+                    files.add(null)
+                    scope.launch {
+                        val bytes = Files.bytes(a)
+                        files[ticket] = if (bytes == null) "!" + Files.lastFailure else "=${bytes.size} ${fingerprint(bytes)}"
+                    }
+                    ticket.toString()
+                }
+                "files.result" -> files[a.toInt()] ?: ""
+                "files.failed" -> Files.failed.toString()
 
                 "tick.start" -> { stopTicking?.invoke(); ticks = 0; stopTicking = every(a.toInt()) { ticks++ }; "" }
                 "tick.stop" -> { stopTicking?.invoke(); stopTicking = null; "" }

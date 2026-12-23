@@ -48,9 +48,10 @@ Three more, learned in milestone 0:
   and one Cache Storage. Prefix every key and cache name (`exercises.`,
   `exercises-v<n>` for the classic; `exv2.`, `exv2-` for v2), and never delete
   what is not yours.
-- Until the cutover milestone v2 reads the classic's stored data for two
-  things only: its size, and the copy that `shell/snapshot.js` keeps on the
-  device. It writes nothing under `exercises.*`.
+- Until the cutover milestone v2 reads the classic's stored data for three
+  things only: its size, the copy that `shell/snapshot.js` keeps on the
+  device, and what the app takes into its own data at a start (`Preview` in
+  `core/`, from milestone 3). It writes nothing under `exercises.*`.
 
 Four more, learned in milestone 1:
 
@@ -80,13 +81,16 @@ Sixteen more, learned in milestone 2:
   `exv2-snapshots`, and the keys under `exv2.`. A device may hold what any
   earlier build left there. `exv2.data.` is set aside for the app's own data:
   the copy of the data takes those keys and the classic's, and nothing else.
+  The app's note of what it has taken in from the classic app
+  (`exv2.data.preview`) is one of those keys and a format as well.
 - On a start from the device, the first frame waits for the browser check,
   the worker's word on which build the page runs, the copy of the data (three
   seconds at most) and the app. Downloads, repairs and the look for a newer
   build come after it.
 - "Remove v2" deletes every key under `exv2.`, the app's own data included.
-  There is none yet. Before v2 first stores anything, it has to leave
-  `exv2.data.` alone or ask.
+  No build that is served stores any yet. The app does from its first start
+  (`App` in `core/`), so the pull request that first serves it makes
+  "Remove v2" leave `exv2.data.` alone or ask.
 - A waiting build starts by itself only while the app says nothing is running
   (`__exv2.quiet`). Whatever the app gains that must not be interrupted (a
   timer, a routine, a set half typed) has to make that false. This is rule 6.
@@ -151,7 +155,7 @@ Sixteen more, learned in milestone 2:
   the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
   typed in one breath, and typed and tapped with nothing in between.
 
-Twelve more, learned in milestone 3:
+Sixteen more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -167,6 +171,12 @@ Twelve more, learned in milestone 3:
 - Nothing in `platform/` throws at the core but `StorageException`. A device
   without sound, vibration or a wake lock keeps silent, and what the browser
   refused is there to be asked for (`refusal()`, `state()`, the counts).
+- The app talks to the shell through `Shell` in `platform/` and through
+  nothing else, and that is tested against the shell itself: the probe is
+  assembled as the app of a real release (`probeApp` in
+  `tests/v2/platform.spec.cjs`) and runs under `shell/boot.js`. A change to
+  what the shell puts on the page for the app (`__exv2` in `shell/boot.js`) is
+  a change to `Shell` in the same pull request.
 - Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
   The sound and the vibration in it are the page's. The say over the screen
   staying on is the engine's own, because the routine keeps running while the
@@ -183,7 +193,10 @@ Twelve more, learned in milestone 3:
   values that a screen collects (`Screens`, `Grid`, `Theme`), and is held to
   the classic app by cases that tap what the classic app draws and read what
   it shows (families G and H in `tools/diff/cases.mjs`). A screen gets its
-  family of cases before it gets its Compose.
+  family of cases before it gets its Compose. What the app says in the
+  message at the foot of the screen is the core's as well (`Toast`): the
+  words are said where the thing is done, every step of a whole-app case
+  compares them with the classic app's, and a screen only shows them.
 - What is stored is written on a screen as it is stored. The classic app's
   tile writes sets of `"3.0"` as "3.0 ×" and counts with them as JavaScript
   does. Write a stored value with `Js.str` and compare it with the `Js`
@@ -201,6 +214,24 @@ Twelve more, learned in milestone 3:
   `node tests/classic-harness.test.cjs`, in Chromium. What a case calls
   absent must not be on the page, and after every tap that draws, the page
   is compared with what the classic app's own functions would draw.
+- The app without its screens is one object, `App` in `core/`: the store,
+  the message, the rules, the two engines and what the screens show, each
+  made once and in the order in which they need each other. A screen makes
+  none of them. Whether a waiting build may start (`Shell.quiet`) is
+  `App.quiet()`, and whatever the app gains that must not be interrupted
+  goes in there.
+- Until the cutover the app's data is its own, under `exv2.data.`, and is
+  brought up to the classic app's at every start and whenever the page comes
+  back into view (`Preview`): merged by the rules of sync, so what was logged
+  in v2 stays. Nothing goes the other way. `Preview` reads the classic app's
+  keys and writes through the app's own store only, and every test of it
+  runs on storage that fails the test at the first write under `exercises.`
+  (`AppRig`): start a new test of the app from there.
+- What is noted to save work lies with the data it speaks of. The preview's
+  note of what it has taken in is one of the data's own keys, so that
+  emptying the data, keeping a copy of it or putting a copy back does the
+  same with the note. Kept beside the data, a note that outlived it would
+  have left the app without the classic app's sets and without a word.
 
 ## Building v2
 

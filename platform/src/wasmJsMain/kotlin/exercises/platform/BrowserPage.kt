@@ -29,7 +29,61 @@ object BrowserPage {
         jsOnAway(away)
         jsOnBackInView(back)
     }
+
+    /**
+     * How much of the bottom edge the device keeps for itself, in CSS pixels:
+     * the bar under a phone's screen that takes it home. The app's page
+     * reaches that edge, so what floats above it has to keep clear by this
+     * much. It changes when the device is turned.
+     *
+     * A page cannot read that number. It can give an element that height and
+     * measure the element, which is how the classic app does it.
+     */
+    fun safeBottom(): Int = jsSafeBottom()
+
+    /**
+     * How many of the screen's own pixels make one CSS pixel: 2 or 3 on a
+     * phone, 1 on a plain monitor, and something between where the page is
+     * zoomed.
+     */
+    fun pixelRatio(): Double = jsPixelRatio()
+
+    /**
+     * True where the person has asked the device to keep motion down. What
+     * moves on a screen for its own sake is then left out. It is asked each
+     * time: the setting can change while the page is open.
+     */
+    fun reducedMotion(): Boolean = jsReducedMotion()
 }
+
+/**
+ * Runs [block] once the keys the browser has already delivered are in their
+ * field.
+ *
+ * Compose for the web (1.13) does not put a typed key into its field when the
+ * key arrives. It gathers the keys and puts them in at the next animation
+ * frame, in a frame callback of its own, and it handles a tap the moment the
+ * tap arrives. A tap that follows the keys before that frame reads the field
+ * as it was before them. Nobody types and taps within a sixtieth of a second,
+ * but a page that stalls for a moment hands over both at once.
+ *
+ * A browser runs its frame callbacks in the order they were asked for. This
+ * one is asked for now, so it runs after the one that holds the keys.
+ */
+fun afterPendingInput(block: () -> Unit): Unit = jsAtNextFrame(block)
+
+private fun jsAtNextFrame(block: () -> Unit): Unit = js("void requestAnimationFrame(() => { block(); })")
+
+private fun jsSafeBottom(): Int = js(
+    """(() => {
+        const probe = globalThis.document.createElement('div');
+        probe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;visibility:hidden;height:env(safe-area-inset-bottom,0px)';
+        globalThis.document.body.appendChild(probe);
+        const height = probe.offsetHeight;
+        probe.remove();
+        return height | 0;
+    })()"""
+)
 
 internal fun jsInView(): Boolean = js("globalThis.document.visibilityState === 'visible'")
 
@@ -53,5 +107,22 @@ private fun jsOnAway(block: () -> Unit): Unit = js(
             if (globalThis.document.visibilityState !== 'visible') block();
         });
         globalThis.addEventListener('pagehide', () => { block(); });
+    })()"""
+)
+
+private fun jsPixelRatio(): Double = js(
+    """(() => {
+        const ratio = Number(globalThis.devicePixelRatio);
+        return ratio > 0 ? ratio : 1;
+    })()"""
+)
+
+private fun jsReducedMotion(): Boolean = js(
+    """(() => {
+        try {
+            return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
+        } catch (e) {
+            return false;
+        }
     })()"""
 )

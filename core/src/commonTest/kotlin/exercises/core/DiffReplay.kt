@@ -42,7 +42,8 @@ internal object DiffText {
  * events, the same chimes and vibrations, the same answers. In a case on the
  * whole app it also has to stand where the classic app stands after every
  * step: the player, the routine, and the screens (tab, category, sub-group,
- * how far the page is scrolled, what is remembered of both).
+ * how far the page is scrolled, what is remembered of both). And it has to
+ * have said what the classic app said in its toast, message for message.
  *
  * tools/diff/cases.mjs makes the cases and says what each step means.
  */
@@ -66,6 +67,9 @@ internal class DiffReplay(line: String) {
 
     private lateinit var store: Store
     private lateinit var sync: Sync
+
+    /** What the core said in this step, every message in the order it came. */
+    private val said = ArrayList<String>()
     private lateinit var rules: Rules
     private lateinit var player: PlayerEngine
     private lateinit var routine: RoutineEngine
@@ -122,6 +126,7 @@ internal class DiffReplay(line: String) {
         val revision = oldStore?.revision?.value ?: 0
 
         device.nextId = (op["newId"] as? JsonString)?.value
+        said.clear()
 
         // The ticks of the clock that fell before this step, in the order they came.
         (op["ticks"] as? JsonString)?.let { ticks(op, it.value) }
@@ -163,6 +168,12 @@ internal class DiffReplay(line: String) {
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
 
+        var wantSaid = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
+        // History's swipe to delete is made here by hand (see "del" below), and so is what History says of it.
+        if (name == "del") wantSaid = wantSaid.filterNot { it.startsWith("Deleted · ") }
+        val nowSaid = said.map(DiffText::short)
+        if (nowSaid != wantSaid) return "the core said $nowSaid, and the classic app said $wantSaid"
+
         if (wholeApp) {
             val p = playerSummary()
             if (p != text(op, "ps")) return "the player stands at $p, the classic app's at ${text(op, "ps")}"
@@ -179,14 +190,17 @@ internal class DiffReplay(line: String) {
         store.init()
         sync = Sync(store, clock)
         if (wholeApp) {
-            rules = Rules(store, fx)
-            player = PlayerEngine(store, rules, clock, fx.effects)
-            routine = RoutineEngine(store, clock, fx.effects)
+            // A page that is opened again says nothing of what the page before had to say.
+            val toast = Toast()
+            toast.heard = { said += it.text }
+            rules = Rules(store, fx, toast)
+            player = PlayerEngine(store, rules, clock, fx.effects, toast)
+            routine = RoutineEngine(store, clock, fx.effects, toast)
             // A page that is opened again remembers nothing of where it was.
             screens = Screens()
             scroll = ScrollMemory(screens, 0.0)
             grid = Grid(screens, store, rules, player)
-            theme = Theme(store)
+            theme = Theme(store, toast)
         }
     }
 

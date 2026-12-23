@@ -104,24 +104,11 @@ const js_code = {
     'kotlin.wasm.internal.getJsFalse' : () => false,
     'kotlin.wasm.internal.kotlinUIntToJsNumberUnsafe' : (x) => x >>> 0,
     'kotlin.wasm.internal.kotlinULongToJsBigIntUnsafe' : (x) => x & 0xFFFFFFFFFFFFFFFFn,
-    'kotlin.wasm.internal.newJsArray' : () => [],
-    'kotlin.wasm.internal.jsArrayPush' : (array, element) => { array.push(element); },
     'kotlin.wasm.internal.getCachedJsObject_$external_fun' : (p0, p1) => getCachedJsObject(p0, p1),
     'kotlin.wasm.internal.utoa32_$external_fun' : (p0) => String(p0),
     'kotlin.wasm.internal.utoa64_$external_fun' : (p0) => String(p0),
     'kotlin.wasm.internal.itoa32_$external_fun' : (p0) => String(p0),
     'kotlin.wasm.internal.itoa64_$external_fun' : (p0) => String(p0),
-    'kotlin.js.jsCatch' : (f) => { 
-        let result = null;
-        try { 
-            f();
-        } catch (e) {
-           result = e;
-        }
-        return result;
-         },
-    'kotlin.js.__convertKotlinClosureToJsClosure_0' : (f, trampoline) => getCachedJsObject(f, () => trampoline(f, )),
-    'kotlin.js.jsThrow' : (e) => { throw e; },
     'kotlin.io.printlnImpl' : (message) => console.log(message),
     'kotlin.js.jsArrayGet' : (array, index) => array[index],
     'kotlin.js.jsArraySet' : (array, index, value) => { array[index] = value },
@@ -140,7 +127,6 @@ const js_code = {
     'kotlin.js.then_$external_fun' : (_this, p0) => _this.then(p0),
     'kotlin.js.__convertKotlinClosureToJsClosure_1' : (f, trampoline) => getCachedJsObject(f, (p0) => trampoline(f, p0)),
     'kotlin.js.then_$external_fun_1' : (_this, p0, p1) => _this.then(p0, p1),
-    'kotlin.js.catch_$external_fun' : (_this, p0) => _this.catch(p0),
     'kotlin.random.initialSeed' : () => ((Math.random() * Math.pow(2, 32)) | 0),
     'kotlin.wasm.internal.getJsClassName' : (jsKlass) => jsKlass.name,
     'kotlin.wasm.internal.instanceOf' : (ref, jsKlass) => ref instanceof jsKlass,
@@ -148,174 +134,10 @@ const js_code = {
     'kotlin.time.tryGetPerformance' : () => typeof globalThis !== 'undefined' && typeof globalThis.performance !== 'undefined' ? globalThis.performance : null,
     'kotlin.time.getPerformanceNow' : (performance) => performance.now(),
     'kotlin.time.dateNow' : () => Date.now(),
-    'org.khronos.webgl.getMethodImplForInt8Array' : (obj, index) => obj[index],
-    'org.khronos.webgl.Int8Array_$external_fun' : (p0, p1, p2, isDefault0, isDefault1) => new Int8Array(p0, isDefault0 ? undefined : p1, isDefault1 ? undefined : p2, ),
-    'org.khronos.webgl.length_$external_prop_getter' : (_this) => _this.length,
-    'org.khronos.webgl.getParameter_$external_fun' : (_this, p0) => _this.getParameter(p0),
-    'org.khronos.webgl.SAMPLES_$external_prop_getter' : (_this) => _this.SAMPLES,
-    'org.khronos.webgl.Companion_$external_object_getInstance' : () => WebGLRenderingContext,
-    'org.w3c.dom.clipboard.clipboardData_$external_prop_getter' : (_this) => _this.clipboardData,
-    'org.w3c.dom.clipboard.ClipboardEvent_$external_class_instanceof' : (x) => x instanceof ClipboardEvent,
-    'org.w3c.dom.css.cursor_$external_prop_setter' : (_this, v) => _this.cursor = v,
-    'org.w3c.dom.css.display_$external_prop_setter' : (_this, v) => _this.display = v,
-    'org.w3c.dom.css.fontSize_$external_prop_getter' : (_this) => _this.fontSize,
-    'org.w3c.dom.css.fontSize_$external_prop_setter' : (_this, v) => _this.fontSize = v,
-    'org.w3c.dom.css.height_$external_prop_setter' : (_this, v) => _this.height = v,
-    'org.w3c.dom.css.left_$external_prop_setter' : (_this, v) => _this.left = v,
-    'org.w3c.dom.css.opacity_$external_prop_setter' : (_this, v) => _this.opacity = v,
-    'org.w3c.dom.css.outline_$external_prop_setter' : (_this, v) => _this.outline = v,
-    'org.w3c.dom.css.position_$external_prop_setter' : (_this, v) => _this.position = v,
-    'org.w3c.dom.css.top_$external_prop_setter' : (_this, v) => _this.top = v,
-    'org.w3c.dom.css.whiteSpace_$external_prop_setter' : (_this, v) => _this.whiteSpace = v,
-    'org.w3c.dom.css.width_$external_prop_setter' : (_this, v) => _this.width = v,
-    'org.w3c.dom.css.setProperty_$external_fun' : (_this, p0, p1, p2, isDefault0) => _this.setProperty(p0, p1, isDefault0 ? undefined : p2, ),
-    'org.w3c.dom.css.style_$external_prop_getter' : (_this) => _this.style,
-    'org.w3c.dom.events.type_$external_prop_getter' : (_this) => _this.type,
-    'org.w3c.dom.events.target_$external_prop_getter' : (_this) => _this.target,
-    'org.w3c.dom.events.cancelable_$external_prop_getter' : (_this) => _this.cancelable,
-    'org.w3c.dom.events.timeStamp_$external_prop_getter' : (_this) => _this.timeStamp,
-    'org.w3c.dom.events.preventDefault_$external_fun' : (_this, ) => _this.preventDefault(),
-    'org.w3c.dom.events.Event_$external_class_instanceof' : (x) => x instanceof Event,
-    'org.w3c.dom.events.Event_$external_class_get' : () => Event,
-    'org.w3c.dom.events.key_$external_prop_getter' : (_this) => _this.key,
-    'org.w3c.dom.events.code_$external_prop_getter' : (_this) => _this.code,
-    'org.w3c.dom.events.ctrlKey_$external_prop_getter' : (_this) => _this.ctrlKey,
-    'org.w3c.dom.events.shiftKey_$external_prop_getter' : (_this) => _this.shiftKey,
-    'org.w3c.dom.events.altKey_$external_prop_getter' : (_this) => _this.altKey,
-    'org.w3c.dom.events.metaKey_$external_prop_getter' : (_this) => _this.metaKey,
-    'org.w3c.dom.events.isComposing_$external_prop_getter' : (_this) => _this.isComposing,
-    'org.w3c.dom.events.keyCode_$external_prop_getter' : (_this) => _this.keyCode,
-    'org.w3c.dom.events.KeyboardEvent_$external_class_instanceof' : (x) => x instanceof KeyboardEvent,
-    'org.w3c.dom.events.KeyboardEvent_$external_class_get' : () => KeyboardEvent,
-    'org.w3c.dom.events.deltaX_$external_prop_getter' : (_this) => _this.deltaX,
-    'org.w3c.dom.events.deltaY_$external_prop_getter' : (_this) => _this.deltaY,
-    'org.w3c.dom.events.deltaMode_$external_prop_getter' : (_this) => _this.deltaMode,
-    'org.w3c.dom.events.DOM_DELTA_PIXEL_$external_prop_getter' : (_this) => _this.DOM_DELTA_PIXEL,
-    'org.w3c.dom.events.DOM_DELTA_LINE_$external_prop_getter' : (_this) => _this.DOM_DELTA_LINE,
-    'org.w3c.dom.events.DOM_DELTA_PAGE_$external_prop_getter' : (_this) => _this.DOM_DELTA_PAGE,
-    'org.w3c.dom.events.Companion_$external_object_getInstance' : () => WheelEvent,
-    'org.w3c.dom.events.WheelEvent_$external_class_instanceof' : (x) => x instanceof WheelEvent,
-    'org.w3c.dom.events.WheelEvent_$external_class_get' : () => WheelEvent,
-    'org.w3c.dom.events.addEventListener_$external_fun' : (_this, p0, p1, p2) => _this.addEventListener(p0, p1, p2),
-    'org.w3c.dom.events.addEventListener_$external_fun_1' : (_this, p0, p1) => _this.addEventListener(p0, p1),
-    'org.w3c.dom.events.addEventListener_$external_fun_2' : (_this, p0, p1) => _this.addEventListener(p0, p1),
-    'org.w3c.dom.events.removeEventListener_$external_fun' : (_this, p0, p1) => _this.removeEventListener(p0, p1),
-    'org.w3c.dom.events.removeEventListener_$external_fun_1' : (_this, p0, p1) => _this.removeEventListener(p0, p1),
-    'org.w3c.dom.events.ctrlKey_$external_prop_getter_1' : (_this) => _this.ctrlKey,
-    'org.w3c.dom.events.shiftKey_$external_prop_getter_1' : (_this) => _this.shiftKey,
-    'org.w3c.dom.events.altKey_$external_prop_getter_1' : (_this) => _this.altKey,
-    'org.w3c.dom.events.metaKey_$external_prop_getter_1' : (_this) => _this.metaKey,
-    'org.w3c.dom.events.button_$external_prop_getter' : (_this) => _this.button,
-    'org.w3c.dom.events.buttons_$external_prop_getter' : (_this) => _this.buttons,
-    'org.w3c.dom.events.offsetX_$external_prop_getter' : (_this) => _this.offsetX,
-    'org.w3c.dom.events.offsetY_$external_prop_getter' : (_this) => _this.offsetY,
-    'org.w3c.dom.events.isComposing_$external_prop_getter_1' : (_this) => _this.isComposing,
-    'org.w3c.dom.events.InputEvent_$external_class_instanceof' : (x) => x instanceof InputEvent,
-    'org.w3c.dom.events.InputEvent_$external_class_get' : () => InputEvent,
-    'org.w3c.dom.events.data_$external_prop_getter' : (_this) => _this.data,
-    'org.w3c.dom.events.CompositionEvent_$external_class_instanceof' : (x) => x instanceof CompositionEvent,
-    'org.w3c.dom.events.CompositionEvent_$external_class_get' : () => CompositionEvent,
-    'org.w3c.dom.ShadowRootInit' : (mode) => ({ mode: mode }),
-    'org.w3c.dom.navigator_$external_prop_getter' : (_this) => _this.navigator,
-    'org.w3c.dom.innerWidth_$external_prop_getter' : (_this) => _this.innerWidth,
-    'org.w3c.dom.innerHeight_$external_prop_getter' : (_this) => _this.innerHeight,
-    'org.w3c.dom.devicePixelRatio_$external_prop_getter' : (_this) => _this.devicePixelRatio,
-    'org.w3c.dom.requestAnimationFrame_$external_fun' : (_this, p0) => _this.requestAnimationFrame(p0),
-    'org.w3c.dom.matchMedia_$external_fun' : (_this, p0) => _this.matchMedia(p0),
-    'org.w3c.dom.getComputedStyle_$external_fun' : (_this, p0, p1, isDefault0) => _this.getComputedStyle(p0, isDefault0 ? undefined : p1, ),
-    'org.w3c.dom.tabIndex_$external_prop_setter' : (_this, v) => _this.tabIndex = v,
-    'org.w3c.dom.click_$external_fun' : (_this, ) => _this.click(),
-    'org.w3c.dom.focus_$external_fun' : (_this, ) => _this.focus(),
-    'org.w3c.dom.blur_$external_fun' : (_this, ) => _this.blur(),
-    'org.w3c.dom.HTMLElement_$external_class_instanceof' : (x) => x instanceof HTMLElement,
-    'org.w3c.dom.HTMLElement_$external_class_get' : () => HTMLElement,
-    'org.w3c.dom.body_$external_prop_getter' : (_this) => _this.body,
-    'org.w3c.dom.activeElement_$external_prop_getter' : (_this) => _this.activeElement,
-    'org.w3c.dom.createElement_$external_fun' : (_this, p0, p1, isDefault0) => _this.createElement(p0, isDefault0 ? undefined : p1, ),
-    'org.w3c.dom.createTextNode_$external_fun' : (_this, p0) => _this.createTextNode(p0),
-    'org.w3c.dom.hasFocus_$external_fun' : (_this, ) => _this.hasFocus(),
-    'org.w3c.dom.getElementById_$external_fun' : (_this, p0) => _this.getElementById(p0),
-    'org.w3c.dom.id_$external_prop_setter' : (_this, v) => _this.id = v,
-    'org.w3c.dom.classList_$external_prop_getter' : (_this) => _this.classList,
-    'org.w3c.dom.shadowRoot_$external_prop_getter' : (_this) => _this.shadowRoot,
-    'org.w3c.dom.scrollTop_$external_prop_getter' : (_this) => _this.scrollTop,
-    'org.w3c.dom.scrollTop_$external_prop_setter' : (_this, v) => _this.scrollTop = v,
-    'org.w3c.dom.scrollLeft_$external_prop_getter' : (_this) => _this.scrollLeft,
-    'org.w3c.dom.scrollLeft_$external_prop_setter' : (_this, v) => _this.scrollLeft = v,
-    'org.w3c.dom.clientWidth_$external_prop_getter' : (_this) => _this.clientWidth,
-    'org.w3c.dom.clientHeight_$external_prop_getter' : (_this) => _this.clientHeight,
-    'org.w3c.dom.getAttribute_$external_fun' : (_this, p0) => _this.getAttribute(p0),
-    'org.w3c.dom.setAttribute_$external_fun' : (_this, p0, p1) => _this.setAttribute(p0, p1),
-    'org.w3c.dom.removeAttribute_$external_fun' : (_this, p0) => _this.removeAttribute(p0),
-    'org.w3c.dom.hasAttribute_$external_fun' : (_this, p0) => _this.hasAttribute(p0),
-    'org.w3c.dom.attachShadow_$external_fun' : (_this, p0) => _this.attachShadow(p0),
-    'org.w3c.dom.getBoundingClientRect_$external_fun' : (_this, ) => _this.getBoundingClientRect(),
-    'org.w3c.dom.isConnected_$external_prop_getter' : (_this) => _this.isConnected,
-    'org.w3c.dom.parentElement_$external_prop_getter' : (_this) => _this.parentElement,
-    'org.w3c.dom.firstChild_$external_prop_getter' : (_this) => _this.firstChild,
-    'org.w3c.dom.nextSibling_$external_prop_getter' : (_this) => _this.nextSibling,
-    'org.w3c.dom.textContent_$external_prop_getter' : (_this) => _this.textContent,
-    'org.w3c.dom.textContent_$external_prop_setter' : (_this, v) => _this.textContent = v,
-    'org.w3c.dom.insertBefore_$external_fun' : (_this, p0, p1) => _this.insertBefore(p0, p1),
-    'org.w3c.dom.appendChild_$external_fun' : (_this, p0) => _this.appendChild(p0),
-    'org.w3c.dom.removeChild_$external_fun' : (_this, p0) => _this.removeChild(p0),
-    'org.w3c.dom.dropEffect_$external_prop_setter' : (_this, v) => _this.dropEffect = v,
-    'org.w3c.dom.setDragImage_$external_fun' : (_this, p0, p1, p2) => _this.setDragImage(p0, p1, p2),
-    'org.w3c.dom.getData_$external_fun' : (_this, p0) => _this.getData(p0),
-    'org.w3c.dom.setData_$external_fun' : (_this, p0, p1) => _this.setData(p0, p1),
-    'org.w3c.dom.width_$external_prop_getter' : (_this) => _this.width,
-    'org.w3c.dom.width_$external_prop_setter' : (_this, v) => _this.width = v,
-    'org.w3c.dom.height_$external_prop_getter' : (_this) => _this.height,
-    'org.w3c.dom.height_$external_prop_setter' : (_this, v) => _this.height = v,
-    'org.w3c.dom.HTMLCanvasElement_$external_class_instanceof' : (x) => x instanceof HTMLCanvasElement,
-    'org.w3c.dom.HTMLCanvasElement_$external_class_get' : () => HTMLCanvasElement,
-    'org.w3c.dom.HTMLDivElement_$external_class_instanceof' : (x) => x instanceof HTMLDivElement,
-    'org.w3c.dom.HTMLDivElement_$external_class_get' : () => HTMLDivElement,
-    'org.w3c.dom.HTMLTextAreaElement_$external_class_instanceof' : (x) => x instanceof HTMLTextAreaElement,
-    'org.w3c.dom.HTMLTextAreaElement_$external_class_get' : () => HTMLTextAreaElement,
-    'org.w3c.dom.TouchEvent_$external_class_instanceof' : (x) => x instanceof TouchEvent,
-    'org.w3c.dom.TouchEvent_$external_class_get' : () => TouchEvent,
-    'org.w3c.dom.item_$external_fun' : (_this, p0) => _this.item(p0),
-    'org.w3c.dom.dataTransfer_$external_prop_getter' : (_this) => _this.dataTransfer,
-    'org.w3c.dom.DragEvent_$external_class_instanceof' : (x) => x instanceof DragEvent,
-    'org.w3c.dom.DragEvent_$external_class_get' : () => DragEvent,
-    'org.w3c.dom.matches_$external_prop_getter' : (_this) => _this.matches,
-    'org.w3c.dom.addListener_$external_fun' : (_this, p0) => _this.addListener(p0),
-    'org.w3c.dom.removeListener_$external_fun' : (_this, p0) => _this.removeListener(p0),
-    'org.w3c.dom.MediaQueryList_$external_class_instanceof' : (x) => x instanceof MediaQueryList,
-    'org.w3c.dom.MediaQueryList_$external_class_get' : () => MediaQueryList,
-    'org.w3c.dom.matches_$external_prop_getter_1' : (_this) => _this.matches,
-    'org.w3c.dom.MediaQueryListEvent_$external_class_instanceof' : (x) => x instanceof MediaQueryListEvent,
-    'org.w3c.dom.MediaQueryListEvent_$external_class_get' : () => MediaQueryListEvent,
-    'org.w3c.dom.add_$external_fun' : (_this, p0) => _this.add(...p0),
-    'org.w3c.dom.userAgent_$external_prop_getter' : (_this) => _this.userAgent,
-    'org.w3c.dom.language_$external_prop_getter' : (_this) => _this.language,
-    'org.w3c.dom.fetch_$external_fun' : (_this, p0, p1, isDefault0) => _this.fetch(p0, isDefault0 ? undefined : p1, ),
-    'org.w3c.dom.children_$external_prop_getter' : (_this) => _this.children,
-    'org.w3c.dom.firstElementChild_$external_prop_getter' : (_this) => _this.firstElementChild,
-    'org.w3c.dom.lastElementChild_$external_prop_getter' : (_this) => _this.lastElementChild,
-    'org.w3c.dom.top_$external_prop_getter' : (_this) => _this.top,
-    'org.w3c.dom.right_$external_prop_getter' : (_this) => _this.right,
-    'org.w3c.dom.bottom_$external_prop_getter' : (_this) => _this.bottom,
-    'org.w3c.dom.left_$external_prop_getter' : (_this) => _this.left,
-    'org.w3c.dom.nextElementSibling_$external_prop_getter' : (_this) => _this.nextElementSibling,
-    'org.w3c.dom.remove_$external_fun' : (_this, ) => _this.remove(),
-    'org.w3c.dom.Companion_$external_object_getInstance' : () => ({}),
-    'org.w3c.dom.pointerevents.pointerId_$external_prop_getter' : (_this) => _this.pointerId,
-    'org.w3c.dom.pointerevents.pressure_$external_prop_getter' : (_this) => _this.pressure,
-    'org.w3c.dom.pointerevents.PointerEvent_$external_class_instanceof' : (x) => x instanceof PointerEvent,
-    'org.w3c.dom.pointerevents.PointerEvent_$external_class_get' : () => PointerEvent,
-    'org.w3c.fetch.status_$external_prop_getter' : (_this) => _this.status,
-    'org.w3c.fetch.ok_$external_prop_getter' : (_this) => _this.ok,
-    'org.w3c.fetch.arrayBuffer_$external_fun' : (_this, ) => _this.arrayBuffer(),
-    'org.w3c.performance.now_$external_fun' : (_this, ) => _this.now(),
-    'org.w3c.performance.performance_$external_prop_getter' : (_this) => _this.performance,
-    'kotlinx.browser.window_$external_prop_getter' : () => window,
-    'kotlinx.browser.document_$external_prop_getter' : () => document,
-    'org.w3c.dom.length_$external_prop_getter' : (_this) => _this.length,
     'kotlinx.coroutines.tryGetProcess' : () => (typeof(process) !== 'undefined' && typeof(process.nextTick) === 'function') ? process : null,
     'kotlinx.coroutines.tryGetWindow' : () => (typeof(window) !== 'undefined' && window != null && typeof(window.addEventListener) === 'function') ? window : null,
     'kotlinx.coroutines.nextTick_$external_fun' : (_this, p0) => _this.nextTick(p0),
+    'kotlinx.coroutines.__convertKotlinClosureToJsClosure_0' : (f, trampoline) => getCachedJsObject(f, () => trampoline(f, )),
     'kotlinx.coroutines.createScheduleMessagePoster' : (process) => () => Promise.resolve(0).then(process),
     'kotlinx.coroutines.__callJsClosure_(()->Unit)' : (f, ) => f(),
     'kotlinx.coroutines.createRescheduleMessagePoster' : (window) => () => window.postMessage('dispatchCoroutine', '*'),
@@ -345,59 +167,317 @@ const js_code = {
                 setTimeout(function () { throw error }, 0);
             }
          },
-    'spike.platform.shellReport' : (key, json) => globalThis.__exv2 && globalThis.__exv2.report && globalThis.__exv2.report(key, json),
-    'spike.platform.nowMs' : () => performance.now(),
-    'spike.platform.shellQuiet' : (isQuiet) => void (globalThis.__exv2 && (globalThis.__exv2.quiet = isQuiet)),
-    'spike.platform.pixelRatio' : () => globalThis.devicePixelRatio || 1,
-    'spike.platform.shellReady' : () => globalThis.__exv2 && globalThis.__exv2.ready && globalThis.__exv2.ready(),
-    'spike.platform.shellPersist' : () => void (globalThis.__exv2 && globalThis.__exv2.persist && globalThis.__exv2.persist()),
-    'spike.platform.primeAudio' : () => (() => {
+    'exercises.platform.jsNow' : () => Date.now(),
+    'exercises.platform.jsLocalDay' : (ms) => (() => {
+            const d = new Date(ms), two = n => String(n).padStart(2, '0');
+            return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+        })(),
+    'exercises.platform.jsEvery' : (ms, block) => setInterval(() => { block(); }, ms),
+    'exercises.platform.jsStop' : (id) => clearInterval(id),
+    'exercises.platform.jsNewContext' : () => (() => {
             try {
                 const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
-                if (!AC) return false;
-                const ctx = globalThis.__exv2audio || (globalThis.__exv2audio = new AC());
-                if (ctx.state === 'suspended') ctx.resume();
-                return true;
-            } catch (e) { return false; }
+                return AC ? new AC() : null;
+            } catch (e) { return null; }
         })(),
-    'spike.platform.chime' : () => (() => {
+    'exercises.platform.jsOnEveryGesture' : (block) => (() => {
+            for (const kind of ['pointerdown', 'pointerup', 'touchend', 'keydown']) {
+                globalThis.addEventListener(kind, () => { block(); }, { capture: true, passive: true });
+            }
+        })(),
+    'exercises.platform.jsWake' : (ctx) => (() => {
             try {
-                const ctx = globalThis.__exv2audio;
-                if (!ctx) return false;
-                const t = ctx.currentTime;
-                for (const [freq, at] of [[880, 0], [1320, 0.18]]) {
-                    const osc = ctx.createOscillator(), gain = ctx.createGain();
-                    osc.type = 'sine';
-                    osc.frequency.value = freq;
-                    gain.gain.setValueAtTime(0.0001, t + at);
-                    gain.gain.exponentialRampToValueAtTime(0.25, t + at + 0.02);
-                    gain.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.5);
-                    osc.connect(gain);
-                    gain.connect(ctx.destination);
-                    osc.start(t + at);
-                    osc.stop(t + at + 0.55);
-                }
-                return ctx.state === 'running';
-            } catch (e) { return false; }
+                if (ctx.state !== 'running' && ctx.state !== 'closed') { const woken = ctx.resume(); if (woken && woken.catch) woken.catch(() => {}); }
+            } catch (e) { /* no sound */ }
         })(),
-    'spike.platform.releaseWakeLock' : () => (() => {
-            const lock = globalThis.__exv2lock;
-            globalThis.__exv2lock = null;
-            if (lock) lock.release().catch(() => {});
+    'exercises.platform.jsState' : (ctx) => String(ctx.state || 'none'),
+    'exercises.platform.jsTime' : (ctx) => (() => {
+            try { const t = ctx.currentTime; return typeof t === 'number' && t >= 0 ? t : -1; } catch (e) { return -1; }
         })(),
-    'spike.platform.afterPendingInput' : (block) => void requestAnimationFrame(() => { block(); }),
-    'spike.platform.jsFontUrl' : (weight) => ((globalThis.__exv2 && globalThis.__exv2.fonts) || {})[weight] || '',
-    'spike.platform.jsFigureNames' : () => ((globalThis.__exv2 && globalThis.__exv2.figures) || []).join('|'),
-    'spike.platform.jsFigureBase' : () => (globalThis.__exv2 && globalThis.__exv2.figureBase) || '../img/gen/',
-    'spike.platform.jsThumbBase' : () => (globalThis.__exv2 && globalThis.__exv2.thumbBase) || '../img/thumb/',
-    'spike.platform.jsThumbNames' : () => ((globalThis.__exv2 && globalThis.__exv2.thumbs) || []).join('|'),
-    'spike.platform.jsRequestWakeLock' : () => (async () => {
+    'exercises.platform.jsTone' : (ctx, hertz, seconds, at) => (() => {
             try {
-                if (!('wakeLock' in navigator)) return 'unsupported';
-                globalThis.__exv2lock = await navigator.wakeLock.request('screen');
-                return 'held';
-            } catch (e) { return 'refused (' + ((e && e.name) || 'error') + ')'; }
+                const osc = ctx.createOscillator();
+                const gain = ctx.createGain();
+                osc.frequency.value = hertz;
+                osc.type = 'sine';
+                gain.gain.setValueAtTime(0.0001, at);
+                gain.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
+                osc.connect(gain).connect(ctx.destination);
+                osc.start(at);
+                osc.stop(at + seconds + 0.02);
+                return { osc, gain };
+            } catch (e) { return null; }
         })(),
+    'exercises.platform.jsLater' : (ms, block) => void setTimeout(() => { block(); }, ms),
+    'exercises.platform.jsSilence' : (tone) => (() => {
+            try { tone.gain.disconnect(); } catch (e) { /* gone already */ }
+            try { tone.osc.stop(); } catch (e) { /* gone already */ }
+            try { tone.osc.disconnect(); } catch (e) { /* gone already */ }
+        })(),
+    'exercises.platform.jsRestart' : (ctx) => (() => {
+            const start = () => {
+                try { const woken = ctx.resume(); if (woken && woken.catch) woken.catch(() => {}); } catch (e) { /* no sound */ }
+            };
+            try {
+                const stopped = ctx.suspend();
+                if (stopped && stopped.then) stopped.then(start, start); else start();
+            } catch (e) { start(); }
+        })(),
+    'exercises.platform.jsVibrate' : (pattern) => (() => {
+            try {
+                if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
+            } catch (e) { /* not allowed here */ }
+        })(),
+    'exercises.platform.jsGiveBack' : (lock) => (() => {
+            try { const gone = lock.release(); if (gone && gone.catch) gone.catch(() => {}); } catch (e) { /* gone already */ }
+        })(),
+    'exercises.platform.jsReleased' : (lock) => lock.released === true,
+    'exercises.platform.jsSupported' : () => !!(globalThis.navigator.wakeLock && globalThis.navigator.wakeLock.request),
+    'exercises.platform.jsAsk' : (granted, refused) => (() => {
+            try {
+                globalThis.navigator.wakeLock.request('screen').then(
+                    lock => { granted(lock); },
+                    e => { refused(String((e && e.name) || e)); },
+                );
+            } catch (e) { refused(String((e && e.name) || e)); }
+        })(),
+    'exercises.platform.jsOnTakenBack' : (lock, block) => (() => {
+            try { lock.addEventListener('release', () => { block(); }, { once: true }); } catch (e) { /* no such event here */ }
+        })(),
+    'exercises.platform.jsOnBackInView' : (block) => (() => {
+            const look = () => { if (globalThis.document.visibilityState === 'visible') block(); };
+            globalThis.document.addEventListener('visibilitychange', look);
+            globalThis.addEventListener('pageshow', e => { if (e && e.persisted) look(); });
+        })(),
+    'exercises.platform.jsInView' : () => globalThis.document.visibilityState === 'visible',
+    'exercises.platform.jsOnAway' : (block) => (() => {
+            globalThis.document.addEventListener('visibilitychange', () => {
+                if (globalThis.document.visibilityState !== 'visible') block();
+            });
+            globalThis.addEventListener('pagehide', () => { block(); });
+        })(),
+    'exercises.platform.jsSafeBottom' : () => (() => {
+            const probe = globalThis.document.createElement('div');
+            probe.style.cssText = 'position:fixed;left:0;bottom:0;width:0;visibility:hidden;height:env(safe-area-inset-bottom,0px)';
+            globalThis.document.body.appendChild(probe);
+            const height = probe.offsetHeight;
+            probe.remove();
+            return height | 0;
+        })(),
+    'exercises.platform.jsPixelRatio' : () => (() => {
+            const ratio = Number(globalThis.devicePixelRatio);
+            return ratio > 0 ? ratio : 1;
+        })(),
+    'exercises.platform.jsReducedMotion' : () => (() => {
+            try {
+                return globalThis.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
+            } catch (e) {
+                return false;
+            }
+        })(),
+    'exercises.platform.jsRead' : (key) => (() => {
+            try {
+                const value = globalThis.localStorage.getItem(key);
+                return value === null ? '' : '=' + value;
+            } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsWrite' : (key, value) => (() => {
+            try {
+                globalThis.localStorage.setItem(key, value);
+                return '';
+            } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsRemove' : (key) => (() => {
+            try {
+                globalThis.localStorage.removeItem(key);
+                return '';
+            } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsFetch' : (url) => (async () => {
+            try {
+                const response = await fetch(url);
+                if (!response.ok) return 'HTTP ' + response.status;
+                return new Int8Array(await response.arrayBuffer());
+            } catch (e) {
+                return String((e && e.message) || e) || 'no answer';
+            }
+        })(),
+    'exercises.platform.jsIsText' : (value) => typeof value === 'string',
+    'exercises.platform.jsText' : (value) => String(value),
+    'exercises.platform.jsLength' : (bytes) => bytes.length,
+    'exercises.platform.jsByteAt' : (bytes, i) => bytes[i],
+    'exercises.platform.jsReady' : () => void (globalThis.__exv2 && typeof globalThis.__exv2.ready === 'function' && globalThis.__exv2.ready()),
+    'exercises.platform.jsReport' : (key, json) => void (globalThis.__exv2 && typeof globalThis.__exv2.report === 'function' && globalThis.__exv2.report(key, json)),
+    'exercises.platform.jsNames' : (list) => (() => {
+            const names = globalThis.__exv2 && globalThis.__exv2[list];
+            return Array.isArray(names) ? names.map(String).join('|') : '';
+        })(),
+    'exercises.platform.jsText_1' : (name, otherwise) => (() => {
+            const text = globalThis.__exv2 && globalThis.__exv2[name];
+            return typeof text === 'string' && text ? text : otherwise;
+        })(),
+    'exercises.platform.jsFontUrl' : (weight) => (() => {
+            const fonts = globalThis.__exv2 && globalThis.__exv2.fonts;
+            const url = fonts && fonts[weight];
+            return typeof url === 'string' ? url : '';
+        })(),
+    'exercises.platform.jsQuiet' : (isQuiet) => void (globalThis.__exv2 && (globalThis.__exv2.quiet = () => isQuiet() === true)),
+    'exercises.platform.jsPersist' : () => void (globalThis.__exv2 && typeof globalThis.__exv2.persist === 'function' && globalThis.__exv2.persist()),
+    'exercises.platform.jsOffer' : (name, ask, restart, run) => void (globalThis.__exv2 && ((globalThis.__exv2.offers = globalThis.__exv2.offers || {})[name] = Object.assign(() => { run(); }, { ask: ask, restart: restart === true }),
+            typeof globalThis.__exv2.changed === 'function' && globalThis.__exv2.changed())),
+    'exercises.platform.jsLook' : (theme) => void (globalThis.__exv2 && typeof globalThis.__exv2.look === 'function' && globalThis.__exv2.look(theme)),
+    'exercises.platform.jsSinceStart' : () => performance.now(),
+    'org.khronos.webgl.getMethodImplForInt8Array' : (obj, index) => obj[index],
+    'org.khronos.webgl.Int8Array_$external_fun' : (p0, p1, p2, isDefault0, isDefault1) => new Int8Array(p0, isDefault0 ? undefined : p1, isDefault1 ? undefined : p2, ),
+    'org.khronos.webgl.length_$external_prop_getter' : (_this) => _this.length,
+    'org.khronos.webgl.getParameter_$external_fun' : (_this, p0) => _this.getParameter(p0),
+    'org.khronos.webgl.SAMPLES_$external_prop_getter' : (_this) => _this.SAMPLES,
+    'org.khronos.webgl.Companion_$external_object_getInstance' : () => WebGLRenderingContext,
+    'org.w3c.dom.css.cursor_$external_prop_setter' : (_this, v) => _this.cursor = v,
+    'org.w3c.dom.css.display_$external_prop_setter' : (_this, v) => _this.display = v,
+    'org.w3c.dom.css.fontSize_$external_prop_getter' : (_this) => _this.fontSize,
+    'org.w3c.dom.css.fontSize_$external_prop_setter' : (_this, v) => _this.fontSize = v,
+    'org.w3c.dom.css.height_$external_prop_setter' : (_this, v) => _this.height = v,
+    'org.w3c.dom.css.left_$external_prop_setter' : (_this, v) => _this.left = v,
+    'org.w3c.dom.css.opacity_$external_prop_setter' : (_this, v) => _this.opacity = v,
+    'org.w3c.dom.css.outline_$external_prop_setter' : (_this, v) => _this.outline = v,
+    'org.w3c.dom.css.position_$external_prop_setter' : (_this, v) => _this.position = v,
+    'org.w3c.dom.css.top_$external_prop_setter' : (_this, v) => _this.top = v,
+    'org.w3c.dom.css.whiteSpace_$external_prop_setter' : (_this, v) => _this.whiteSpace = v,
+    'org.w3c.dom.css.width_$external_prop_setter' : (_this, v) => _this.width = v,
+    'org.w3c.dom.css.setProperty_$external_fun' : (_this, p0, p1, p2, isDefault0) => _this.setProperty(p0, p1, isDefault0 ? undefined : p2, ),
+    'org.w3c.dom.css.style_$external_prop_getter' : (_this) => _this.style,
+    'org.w3c.dom.events.type_$external_prop_getter' : (_this) => _this.type,
+    'org.w3c.dom.events.target_$external_prop_getter' : (_this) => _this.target,
+    'org.w3c.dom.events.cancelable_$external_prop_getter' : (_this) => _this.cancelable,
+    'org.w3c.dom.events.timeStamp_$external_prop_getter' : (_this) => _this.timeStamp,
+    'org.w3c.dom.events.preventDefault_$external_fun' : (_this, ) => _this.preventDefault(),
+    'org.w3c.dom.events.Event_$external_class_instanceof' : (x) => x instanceof Event,
+    'org.w3c.dom.events.Event_$external_class_get' : () => Event,
+    'org.w3c.dom.events.key_$external_prop_getter' : (_this) => _this.key,
+    'org.w3c.dom.events.code_$external_prop_getter' : (_this) => _this.code,
+    'org.w3c.dom.events.ctrlKey_$external_prop_getter' : (_this) => _this.ctrlKey,
+    'org.w3c.dom.events.shiftKey_$external_prop_getter' : (_this) => _this.shiftKey,
+    'org.w3c.dom.events.altKey_$external_prop_getter' : (_this) => _this.altKey,
+    'org.w3c.dom.events.metaKey_$external_prop_getter' : (_this) => _this.metaKey,
+    'org.w3c.dom.events.KeyboardEvent_$external_class_instanceof' : (x) => x instanceof KeyboardEvent,
+    'org.w3c.dom.events.KeyboardEvent_$external_class_get' : () => KeyboardEvent,
+    'org.w3c.dom.events.deltaX_$external_prop_getter' : (_this) => _this.deltaX,
+    'org.w3c.dom.events.deltaY_$external_prop_getter' : (_this) => _this.deltaY,
+    'org.w3c.dom.events.deltaMode_$external_prop_getter' : (_this) => _this.deltaMode,
+    'org.w3c.dom.events.DOM_DELTA_PIXEL_$external_prop_getter' : (_this) => _this.DOM_DELTA_PIXEL,
+    'org.w3c.dom.events.DOM_DELTA_LINE_$external_prop_getter' : (_this) => _this.DOM_DELTA_LINE,
+    'org.w3c.dom.events.DOM_DELTA_PAGE_$external_prop_getter' : (_this) => _this.DOM_DELTA_PAGE,
+    'org.w3c.dom.events.Companion_$external_object_getInstance' : () => WheelEvent,
+    'org.w3c.dom.events.WheelEvent_$external_class_instanceof' : (x) => x instanceof WheelEvent,
+    'org.w3c.dom.events.WheelEvent_$external_class_get' : () => WheelEvent,
+    'org.w3c.dom.events.addEventListener_$external_fun' : (_this, p0, p1, p2) => _this.addEventListener(p0, p1, p2),
+    'org.w3c.dom.events.addEventListener_$external_fun_1' : (_this, p0, p1) => _this.addEventListener(p0, p1),
+    'org.w3c.dom.events.removeEventListener_$external_fun' : (_this, p0, p1) => _this.removeEventListener(p0, p1),
+    'org.w3c.dom.events.ctrlKey_$external_prop_getter_1' : (_this) => _this.ctrlKey,
+    'org.w3c.dom.events.shiftKey_$external_prop_getter_1' : (_this) => _this.shiftKey,
+    'org.w3c.dom.events.altKey_$external_prop_getter_1' : (_this) => _this.altKey,
+    'org.w3c.dom.events.metaKey_$external_prop_getter_1' : (_this) => _this.metaKey,
+    'org.w3c.dom.events.button_$external_prop_getter' : (_this) => _this.button,
+    'org.w3c.dom.events.buttons_$external_prop_getter' : (_this) => _this.buttons,
+    'org.w3c.dom.events.offsetX_$external_prop_getter' : (_this) => _this.offsetX,
+    'org.w3c.dom.events.offsetY_$external_prop_getter' : (_this) => _this.offsetY,
+    'org.w3c.dom.ShadowRootInit' : (mode) => ({ mode: mode }),
+    'org.w3c.dom.navigator_$external_prop_getter' : (_this) => _this.navigator,
+    'org.w3c.dom.innerWidth_$external_prop_getter' : (_this) => _this.innerWidth,
+    'org.w3c.dom.innerHeight_$external_prop_getter' : (_this) => _this.innerHeight,
+    'org.w3c.dom.devicePixelRatio_$external_prop_getter' : (_this) => _this.devicePixelRatio,
+    'org.w3c.dom.open_$external_fun' : (_this, p0, p1, p2, isDefault0, isDefault1, isDefault2) => _this.open(isDefault0 ? undefined : p0, isDefault1 ? undefined : p1, isDefault2 ? undefined : p2, ),
+    'org.w3c.dom.requestAnimationFrame_$external_fun' : (_this, p0) => _this.requestAnimationFrame(p0),
+    'org.w3c.dom.matchMedia_$external_fun' : (_this, p0) => _this.matchMedia(p0),
+    'org.w3c.dom.getComputedStyle_$external_fun' : (_this, p0, p1, isDefault0) => _this.getComputedStyle(p0, isDefault0 ? undefined : p1, ),
+    'org.w3c.dom.tabIndex_$external_prop_setter' : (_this, v) => _this.tabIndex = v,
+    'org.w3c.dom.click_$external_fun' : (_this, ) => _this.click(),
+    'org.w3c.dom.focus_$external_fun' : (_this, ) => _this.focus(),
+    'org.w3c.dom.HTMLElement_$external_class_instanceof' : (x) => x instanceof HTMLElement,
+    'org.w3c.dom.HTMLElement_$external_class_get' : () => HTMLElement,
+    'org.w3c.dom.readyState_$external_prop_getter' : (_this) => _this.readyState,
+    'org.w3c.dom.body_$external_prop_getter' : (_this) => _this.body,
+    'org.w3c.dom.activeElement_$external_prop_getter' : (_this) => _this.activeElement,
+    'org.w3c.dom.createElement_$external_fun' : (_this, p0, p1, isDefault0) => _this.createElement(p0, isDefault0 ? undefined : p1, ),
+    'org.w3c.dom.createTextNode_$external_fun' : (_this, p0) => _this.createTextNode(p0),
+    'org.w3c.dom.hasFocus_$external_fun' : (_this, ) => _this.hasFocus(),
+    'org.w3c.dom.getElementById_$external_fun' : (_this, p0) => _this.getElementById(p0),
+    'org.w3c.dom.id_$external_prop_setter' : (_this, v) => _this.id = v,
+    'org.w3c.dom.shadowRoot_$external_prop_getter' : (_this) => _this.shadowRoot,
+    'org.w3c.dom.scrollTop_$external_prop_getter' : (_this) => _this.scrollTop,
+    'org.w3c.dom.scrollTop_$external_prop_setter' : (_this, v) => _this.scrollTop = v,
+    'org.w3c.dom.scrollLeft_$external_prop_getter' : (_this) => _this.scrollLeft,
+    'org.w3c.dom.scrollLeft_$external_prop_setter' : (_this, v) => _this.scrollLeft = v,
+    'org.w3c.dom.clientWidth_$external_prop_getter' : (_this) => _this.clientWidth,
+    'org.w3c.dom.clientHeight_$external_prop_getter' : (_this) => _this.clientHeight,
+    'org.w3c.dom.getAttribute_$external_fun' : (_this, p0) => _this.getAttribute(p0),
+    'org.w3c.dom.setAttribute_$external_fun' : (_this, p0, p1) => _this.setAttribute(p0, p1),
+    'org.w3c.dom.removeAttribute_$external_fun' : (_this, p0) => _this.removeAttribute(p0),
+    'org.w3c.dom.hasAttribute_$external_fun' : (_this, p0) => _this.hasAttribute(p0),
+    'org.w3c.dom.attachShadow_$external_fun' : (_this, p0) => _this.attachShadow(p0),
+    'org.w3c.dom.getBoundingClientRect_$external_fun' : (_this, ) => _this.getBoundingClientRect(),
+    'org.w3c.dom.isConnected_$external_prop_getter' : (_this) => _this.isConnected,
+    'org.w3c.dom.parentElement_$external_prop_getter' : (_this) => _this.parentElement,
+    'org.w3c.dom.firstChild_$external_prop_getter' : (_this) => _this.firstChild,
+    'org.w3c.dom.nextSibling_$external_prop_getter' : (_this) => _this.nextSibling,
+    'org.w3c.dom.textContent_$external_prop_getter' : (_this) => _this.textContent,
+    'org.w3c.dom.textContent_$external_prop_setter' : (_this, v) => _this.textContent = v,
+    'org.w3c.dom.insertBefore_$external_fun' : (_this, p0, p1) => _this.insertBefore(p0, p1),
+    'org.w3c.dom.appendChild_$external_fun' : (_this, p0) => _this.appendChild(p0),
+    'org.w3c.dom.removeChild_$external_fun' : (_this, p0) => _this.removeChild(p0),
+    'org.w3c.dom.dropEffect_$external_prop_setter' : (_this, v) => _this.dropEffect = v,
+    'org.w3c.dom.setDragImage_$external_fun' : (_this, p0, p1, p2) => _this.setDragImage(p0, p1, p2),
+    'org.w3c.dom.setData_$external_fun' : (_this, p0, p1) => _this.setData(p0, p1),
+    'org.w3c.dom.width_$external_prop_getter' : (_this) => _this.width,
+    'org.w3c.dom.width_$external_prop_setter' : (_this, v) => _this.width = v,
+    'org.w3c.dom.height_$external_prop_getter' : (_this) => _this.height,
+    'org.w3c.dom.height_$external_prop_setter' : (_this, v) => _this.height = v,
+    'org.w3c.dom.HTMLCanvasElement_$external_class_instanceof' : (x) => x instanceof HTMLCanvasElement,
+    'org.w3c.dom.HTMLCanvasElement_$external_class_get' : () => HTMLCanvasElement,
+    'org.w3c.dom.HTMLDivElement_$external_class_instanceof' : (x) => x instanceof HTMLDivElement,
+    'org.w3c.dom.HTMLDivElement_$external_class_get' : () => HTMLDivElement,
+    'org.w3c.dom.HTMLTextAreaElement_$external_class_instanceof' : (x) => x instanceof HTMLTextAreaElement,
+    'org.w3c.dom.HTMLTextAreaElement_$external_class_get' : () => HTMLTextAreaElement,
+    'org.w3c.dom.TouchEvent_$external_class_instanceof' : (x) => x instanceof TouchEvent,
+    'org.w3c.dom.TouchEvent_$external_class_get' : () => TouchEvent,
+    'org.w3c.dom.item_$external_fun' : (_this, p0) => _this.item(p0),
+    'org.w3c.dom.dataTransfer_$external_prop_getter' : (_this) => _this.dataTransfer,
+    'org.w3c.dom.DragEvent_$external_class_instanceof' : (x) => x instanceof DragEvent,
+    'org.w3c.dom.DragEvent_$external_class_get' : () => DragEvent,
+    'org.w3c.dom.matches_$external_prop_getter' : (_this) => _this.matches,
+    'org.w3c.dom.addListener_$external_fun' : (_this, p0) => _this.addListener(p0),
+    'org.w3c.dom.removeListener_$external_fun' : (_this, p0) => _this.removeListener(p0),
+    'org.w3c.dom.MediaQueryList_$external_class_instanceof' : (x) => x instanceof MediaQueryList,
+    'org.w3c.dom.MediaQueryList_$external_class_get' : () => MediaQueryList,
+    'org.w3c.dom.matches_$external_prop_getter_1' : (_this) => _this.matches,
+    'org.w3c.dom.MediaQueryListEvent_$external_class_instanceof' : (x) => x instanceof MediaQueryListEvent,
+    'org.w3c.dom.MediaQueryListEvent_$external_class_get' : () => MediaQueryListEvent,
+    'org.w3c.dom.userAgent_$external_prop_getter' : (_this) => _this.userAgent,
+    'org.w3c.dom.language_$external_prop_getter' : (_this) => _this.language,
+    'org.w3c.dom.fetch_$external_fun' : (_this, p0, p1, isDefault0) => _this.fetch(p0, isDefault0 ? undefined : p1, ),
+    'org.w3c.dom.children_$external_prop_getter' : (_this) => _this.children,
+    'org.w3c.dom.firstElementChild_$external_prop_getter' : (_this) => _this.firstElementChild,
+    'org.w3c.dom.lastElementChild_$external_prop_getter' : (_this) => _this.lastElementChild,
+    'org.w3c.dom.Companion_$external_object_getInstance' : () => ({}),
+    'org.w3c.dom.top_$external_prop_getter' : (_this) => _this.top,
+    'org.w3c.dom.right_$external_prop_getter' : (_this) => _this.right,
+    'org.w3c.dom.bottom_$external_prop_getter' : (_this) => _this.bottom,
+    'org.w3c.dom.left_$external_prop_getter' : (_this) => _this.left,
+    'org.w3c.dom.nextElementSibling_$external_prop_getter' : (_this) => _this.nextElementSibling,
+    'org.w3c.dom.remove_$external_fun' : (_this, ) => _this.remove(),
+    'org.w3c.dom.Companion_$external_object_getInstance_1' : () => ({}),
+    'org.w3c.dom.pointerevents.pointerId_$external_prop_getter' : (_this) => _this.pointerId,
+    'org.w3c.dom.pointerevents.pressure_$external_prop_getter' : (_this) => _this.pressure,
+    'org.w3c.dom.pointerevents.PointerEvent_$external_class_instanceof' : (x) => x instanceof PointerEvent,
+    'org.w3c.dom.pointerevents.PointerEvent_$external_class_get' : () => PointerEvent,
+    'org.w3c.fetch.arrayBuffer_$external_fun' : (_this, ) => _this.arrayBuffer(),
+    'org.w3c.performance.now_$external_fun' : (_this, ) => _this.now(),
+    'org.w3c.performance.performance_$external_prop_getter' : (_this) => _this.performance,
+    'kotlinx.browser.window_$external_prop_getter' : () => window,
+    'kotlinx.browser.document_$external_prop_getter' : () => document,
+    'org.w3c.dom.length_$external_prop_getter' : (_this) => _this.length,
     'androidx.compose.runtime.internal.weakMap_js_code' : () => (new WeakMap()),
     'androidx.compose.runtime.internal.set_$external_fun' : (_this, p0, p1) => _this.set(p0, p1),
     'androidx.compose.runtime.internal.get_$external_fun' : (_this, p0) => _this.get(p0),
@@ -494,7 +574,6 @@ const js_code = {
     'androidx.compose.ui.text.intl.addLanguageChangeListener' : (listener) => { window.addEventListener('languagechange', listener) },
     'androidx.compose.ui.text.intl.getUserPreferredLanguagesAsArray' : () => window.navigator.languages,
     'androidx.compose.ui.text.intl._language_$external_prop_getter' : (_this) => _this.language,
-    'androidx.compose.ui.text.intl._region_$external_prop_getter' : (_this) => _this.region,
     'androidx.compose.ui.text.intl._baseName_$external_prop_getter' : (_this) => _this.baseName,
     'androidx.compose.ui.text.FinalizationRegistry_$external_fun' : (p0) => new FinalizationRegistry(p0),
     'androidx.compose.ui.text.register_$external_fun' : (_this, p0, p1) => _this.register(p0, p1),
@@ -503,9 +582,6 @@ const js_code = {
     'androidx.compose.ui.internal.weakMap_js_code' : () => (new WeakMap()),
     'androidx.compose.ui.internal.set_$external_fun' : (_this, p0, p1) => _this.set(p0, p1),
     'androidx.compose.ui.internal.get_$external_fun' : (_this, p0) => _this.get(p0),
-    'androidx.compose.ui.platform.createClipboardItemWithPlainText' : (text) => [new ClipboardItem({'text/plain': new Blob([text], { type: 'text/plain' })})],
-    'androidx.compose.ui.platform.emptyClipboardItems' : () => [new ClipboardItem({'text/plain': new Blob([''], { type: 'text/plain' })})],
-    'androidx.compose.ui.platform.invalidClipboardItems' : () => [],
     'androidx.compose.ui.platform.warn' : (text) => { console.warn(text) },
     'androidx.compose.ui.events.withSignal' : (signal) => ({signal: signal}),
     'androidx.compose.ui.events.withSignalAndPassive' : (signal, passive) => ({signal: signal, passive: passive}),
@@ -515,83 +591,12 @@ const js_code = {
     'androidx.compose.ui.internal.focusExt' : (element, _preventScroll) => element.focus({ preventScroll: _preventScroll }),
     'androidx.compose.ui.node.WeakRef_$external_fun' : (p0) => new WeakRef(p0),
     'androidx.compose.ui.node.deref_$external_fun' : (_this, ) => _this.deref(),
-    'androidx.compose.ui.platform.setBackingInputBox' : (container, left, top, width, height) => { 
-        container.style.setProperty("--compose-internal-web-backing-input-left", left);
-        container.style.setProperty("--compose-internal-web-backing-input-top", top);
-        container.style.setProperty("--compose-internal-web-backing-input-width", width);
-        container.style.setProperty("--compose-internal-web-backing-input-height", height)
-     },
     'androidx.compose.ui.platform.isVibrationSupported' : () => 
             typeof window !== 'undefined' &&
             window.navigator != null &&
             typeof window.navigator.vibrate === 'function'
         ,
     'androidx.compose.ui.platform.vibrate' : (pattern) => { window.navigator.vibrate(pattern) },
-    'androidx.compose.ui.platform.getSelectionRange' : (element) => {
-            var selection = window.getSelection();
-            if (selection == null) return null;
-            var root = element.getRootNode();
-            if (root == null) return null;
-
-            if (typeof selection.getComposedRanges === 'function') {
-                try {
-                    // The modern standard approach
-                    var composedRanges = selection.getComposedRanges({ shadowRoots: [root] });
-                    if (composedRanges.length > 0) {
-                        return composedRanges[0];
-                    }
-                    return null;
-                } catch (e) {
-                    // Fallback for early Safari 17 point-releases
-                    var composedRanges = selection.getComposedRanges(root);
-                    if (composedRanges.length > 0) {
-                        return composedRanges[0];
-                    }
-                    return null;
-                }
-            }
-
-            if (typeof root.getSelection === 'function') {
-                var rootSelection = root.getSelection();
-                if (rootSelection == null) return [0, 0];
-                if (rootSelection.rangeCount > 0) {
-                    return rootSelection.getRangeAt(0);
-                }
-                return null;
-            }
-
-            if (selection.rangeCount > 0) {
-                return selection.getRangeAt(0);
-            }
-            return null;
-        },
-    'androidx.compose.ui.platform.computeSelectionOffset' : (container, offset) => {          
-        // container.nodeType stands for textNodes                   
-        if (container.nodeType == 3) return offset;
-        var chars = 0;
-        var n = Math.min(offset, container.childNodes.length);
-        for (var i = 0; i < n; i++) {
-            var c = container.childNodes[i];
-            chars += (c.nodeType == 3)
-                ? c.nodeValue.length
-                : ((c.textContent && c.textContent.length) || 0);
-        }
-        return chars;
-        },
-    'androidx.compose.ui.platform.isTypedEvent' : (evt) => !evt.metaKey && !evt.ctrlKey && evt.key.charAt(0) === evt.key,
-    'androidx.compose.ui.platform.data_$external_prop_getter' : (_this) => _this.data,
-    'androidx.compose.ui.platform.inputType_$external_prop_getter' : (_this) => _this.inputType,
-    'androidx.compose.ui.platform.firstRange_$external_prop_getter' : (_this) => _this.firstRange,
-    'androidx.compose.ui.platform.firstRange_$external_prop_setter' : (_this, v) => _this.firstRange = v,
-    'androidx.compose.ui.platform.getTargetRanges_$external_fun' : (_this, ) => _this.getTargetRanges(),
-    'androidx.compose.ui.platform.startContainer_$external_prop_getter' : (_this) => _this.startContainer,
-    'androidx.compose.ui.platform.startOffset_$external_prop_getter' : (_this) => _this.startOffset,
-    'androidx.compose.ui.platform.endContainer_$external_prop_getter' : (_this) => _this.endContainer,
-    'androidx.compose.ui.platform.endOffset_$external_prop_getter' : (_this) => _this.endOffset,
-    'androidx.compose.ui.platform.activeElement_$external_prop_getter' : (_this) => _this.activeElement,
-    'androidx.compose.ui.platform.getRootNode_$external_fun' : (_this, ) => _this.getRootNode(),
-    'androidx.compose.ui.platform.setBaseAndExtent_$external_fun' : (_this, p0, p1, p2, p3) => _this.setBaseAndExtent(p0, p1, p2, p3),
-    'androidx.compose.ui.platform.getSelection_$external_fun' : (_this, ) => _this.getSelection(),
     'androidx.compose.ui.platform.getW3CClipboard' : () => window.navigator.clipboard,
     'androidx.compose.ui.platform.isSecureContext' : () => window.isSecureContext === true,
     'androidx.compose.ui.platform.isFullClipboardApiSupported' : () => Boolean(
@@ -602,13 +607,8 @@ const js_code = {
             )
         ,
     'androidx.compose.ui.platform.isFallbackWriteTextApiAvailable' : () => Boolean(window.navigator.clipboard && window.navigator.clipboard.writeText),
-    'androidx.compose.ui.platform.read_$external_fun' : (_this, ) => _this.read(),
-    'androidx.compose.ui.platform.write_$external_fun' : (_this, p0) => _this.write(p0),
-    'androidx.compose.ui.platform.writeText_$external_fun' : (_this, p0) => _this.writeText(p0),
     'androidx.compose.ui.platform.W3CTemporaryClipboard_$external_class_instanceof' : (x) => x instanceof Clipboard,
     'androidx.compose.ui.platform.W3CTemporaryClipboard_$external_class_get' : () => Clipboard,
-    'androidx.compose.ui.platform.types_$external_prop_getter' : (_this) => _this.types,
-    'androidx.compose.ui.platform.getType_$external_fun' : (_this, p0) => _this.getType(p0),
     'androidx.compose.ui.platform.isSchedulerApiSupported' : () => Boolean('scheduler' in window),
     'androidx.compose.ui.platform.schedulerPostTask' : (block) => scheduler.postTask(block, { priority: 'user-blocking',}),
     'androidx.compose.ui.platform.isIdleApiSupported' : () => Boolean('requestIdleCallback' in window),
@@ -796,11 +796,6 @@ const js_code = {
     'androidx.compose.ui.window.observe_$external_fun' : (_this, p0) => _this.observe(p0),
     'androidx.compose.ui.window.disconnect_$external_fun' : (_this, ) => _this.disconnect(),
     'androidx.compose.ui.window.isMatchMediaSupported' : () => window.matchMedia != undefined,
-    'androidx.compose.foundation.internal.isClipboardWriteSupported' : () => Boolean(window.navigator.clipboard && (window.navigator.clipboard.write || window.navigator.clipboard.writeText)),
-    'androidx.compose.foundation.internal.isClipboardReadSupported' : () => Boolean(window.navigator.clipboard && window.navigator.clipboard.read),
-    'androidx.compose.foundation.internal.getTextFromBlob' : (blob) => blob.text(),
-    'androidx.compose.foundation.internal.doesJsArrayContainValue' : (jsArray, value) => jsArray.includes(value),
-    'androidx.compose.foundation.text.EventListener' : (handler) => (event) => { handler(event) },
     'androidx.compose.foundation.gestures.legacyWheelDeltaX' : (event) => (event.wheelDeltaX == null) ? NaN : event.wheelDeltaX,
     'androidx.compose.foundation.gestures.legacyWheelDeltaY' : (event) => (event.wheelDeltaY == null) ? NaN : event.wheelDeltaY
 }

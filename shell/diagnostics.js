@@ -1,14 +1,14 @@
 // The Diagnostics screen: what this build is, what it keeps on the device, how
-// it started, and how far the device is through the gate that decides whether
-// the screens stay in Compose (roadmap, section 06). It is the shell's own HTML
-// and not part of the app, because it has to open when the app cannot start.
+// it started, and how the device does at the checks of the roadmap's gate
+// (section 06). It is the shell's own HTML and not part of the app, because it
+// has to open when the app cannot start.
 //
 // It shows what it gathers and copies it as one block of JSON. Nothing is sent
 // anywhere: the report leaves the device only when its owner pastes it
 // somewhere.
 //
-// It reads the classic app's stored data for one purpose, its size, and writes
-// nothing under the classic app's keys.
+// It reads the stored data, the classic app's and v2's own copy of it, for one
+// purpose, its size, and writes nothing under the keys of either.
 
 const SCOPE = new URL("./", location.href);
 const $ = id => document.getElementById(id);
@@ -29,7 +29,10 @@ const local = {            // filled in as the probes run
   kept: null,              // what v2 keeps on this device: files, compiled code, copies of the data
   frames: null,            // the page's own count of frames during the last scroll test
   notRemoved: "",          // why "Remove v2" removed nothing, if it did not
+  asking: null,            // the name of what the app offers and this screen is asking about before it is done
 };
+// What the app keeps of the data is its own, under these keys (Preview in core/).
+const DATA = "exv2.data.";
 
 const ls = {
   get(k, fallback = null) { try { const v = localStorage.getItem(k); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
@@ -47,6 +50,7 @@ export function attach(theShell, theTools) {
     watchFrames();
     keepMeasured();
     keepSilent();
+    backFromAside();
     if (!$("panel").hidden) render();
   });
   keepSilent();
@@ -68,7 +72,7 @@ export function open(theShell, theTools) {
   render();
   // The slow probes run once, the first time the screen is opened.
   if (!local.device) describeDevice().then(render);
-  if (!local.storage) { local.storage = classicStorage(); }
+  local.storage = storedData();
   if (!local.tailCall) { local.tailCall = { running: true }; setTimeout(() => { local.tailCall = tailCallProbe(); render(); }, 50); }
   // The host is asked again each time the screen is opened, until it has answered.
   if (!local.headers || !(local.headers.running || answered(local.headers))) {
@@ -379,9 +383,12 @@ async function logicTest() {
   return { startMs: round(performance.now() - t0), shows: target.textContent };
 }
 
-// ————— the classic app's stored data: how big, never what —————
-function classicStorage() {
-  const out = { keys: 0, characters: 0, bytesAsStored: 0, logEntries: null, logCharacters: null, otherSitesKeys: 0, quotaNote: "browsers allow about 5 MB per origin" };
+// ————— the stored data: how big, never what —————
+// The classic app's, and v2's own copy of it ("own"), which the app brings up
+// to the classic app's at every start.
+function storedData() {
+  const out = { keys: 0, characters: 0, bytesAsStored: 0, logEntries: null, logCharacters: null, otherSitesKeys: 0, quotaNote: "browsers allow about 5 MB per origin",
+    own: { keys: 0, characters: 0, bytesAsStored: 0 } };
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
@@ -393,9 +400,13 @@ function classicStorage() {
           out.logCharacters = v.length;
           try { out.logEntries = JSON.parse(v).length; } catch { /* leave it unknown */ }
         }
+      } else if (k.startsWith(DATA)) {
+        out.own.keys++;
+        out.own.characters += k.length + v.length;
       } else if (!k.startsWith("exv2.") && !k.startsWith("exdiag.")) out.otherSitesKeys++;
     }
     out.bytesAsStored = out.characters * 2;      // localStorage keeps UTF-16
+    out.own.bytesAsStored = out.own.characters * 2;
   } catch (e) { out.error = say(e); }
   return out;
 }
@@ -427,22 +438,23 @@ async function whatIsKept() {
 }
 
 // ————— the gate —————
-// Five checks on the installed app (roadmap, section 06). Three are measured
-// here. Two need a person: whether the number pad came up, and whether
-// VoiceOver can open an exercise and log a set. Each: { id, title, state, detail }
-// with state "pass", "fail" or "open".
+// The checks of the roadmap's gate (section 06) that a device measures by
+// itself: a start with no network, scrolling, and ten minutes on screen. Each:
+// { id, title, state, detail } with state "pass", "fail" or "open". The gate
+// had two more, which a person marked: whether the number pad came up, and
+// whether VoiceOver can log a set. They were left out of the round on the
+// devices, and the app has no field and no timer to try them on until its
+// player is there. A device may still hold the marks of an earlier build
+// (under "marks" in "exv2.diag.gate"). Nothing reads them.
 //
 // The first check asks for the app to be closed and opened again, and a report
 // is often copied in a later visit than the one that measured. So what was
-// measured is kept per build ("exv2.diag.gate"), beside the marks and the
-// longest visit: what the app reported (the scroll test, the timer, the
-// typing, the set that was logged, the pictures once "Load all" is through)
-// and what this screen found out itself (the logic-only module, the host's
-// answers, which a visit with no network cannot ask for).
-const MEASURED = ["scroll", "timer", "text", "logged", "figures"];
-// The pictures are reported one by one as they are decoded, also while the
-// grid scrolls. Only the result of "Load all" is worth a write.
-const settled = key => shell.values[key] !== undefined && (key !== "figures" || shell.values.figures.loadAllMs > 0);
+// measured is kept per build ("exv2.diag.gate"), beside the longest visit:
+// what the app reported of its scroll test, and what this screen found out
+// itself (the logic-only module, the host's answers, which a visit with no
+// network cannot ask for).
+const MEASURED = ["scroll"];
+const settled = key => shell.values[key] !== undefined;
 function keep(values) {
   if (!shell.release || shell.removed) return;
   const gate = ls.get("exv2.diag.gate", {});
@@ -489,7 +501,6 @@ function gateChecks() {
   const record = ls.get("exv2.diag.gate", {});
   // What this visit measured, and for the rest what an earlier visit of the same build did.
   const v = measured();
-  const marks = record.marks || {};
   const installed = !!(shell.installed || shell.native);
   const where = installed ? "" : " (in a browser tab: the gate asks for the installed app)";
   const checks = [];
@@ -511,36 +522,10 @@ function gateChecks() {
   checks.push({
     id: "scrolling", title: "Scrolling: 95% of frames within 16.7 ms",
     state: !s || !s.frames ? "open" : s.within16_7 >= 95 ? "pass" : "fail",
-    detail: !s || !s.frames ? "Tap Scroll test in the app." : `${s.within16_7}% of ${s.frames} frames · 95 in 100 took ${s.p95} ms or less` + where,
+    detail: !s || !s.frames ? "Tap Scroll test below." : `${s.within16_7}% of ${s.frames} frames · 95 in 100 took ${s.p95} ms or less` + where,
   });
 
-  // 3. Typing, the timer, its chime and the screen staying on.
-  // A set can only be logged with a number typed into its field.
-  const sets = (v.logged && v.logged.sets) || 0;
-  const t = v.timer, typed = (v.text && v.text.typed > 0) || sets > 0, pad = marks.keypad && marks.keypad.result;
-  const parts = [
-    typed ? "typing works" : "nothing typed yet",
-    !t ? "timer not run yet" : `timer ${t.lateMs} ms late, chime ${t.chimePlayed ? "played" : "silent"}, screen ${t.wakeLock === "held" ? "kept on" : "not kept on (" + t.wakeLock + ")"}`,
-    pad ? "number pad " + (pad === "pass" ? "came up" : "did not come up") : "number pad not marked",
-  ];
-  const works = typed && t && t.chimePlayed && t.wakeLock === "held" && Math.abs(t.lateMs) <= 250;
-  checks.push({
-    id: "input", title: "Number pad, timer, chime and the screen staying on",
-    state: (t && (!t.chimePlayed || t.wakeLock !== "held" || Math.abs(t.lateMs) > 250)) || pad === "fail" ? "fail" : works && pad === "pass" ? "pass" : "open",
-    detail: parts.join(" · ") + where, mark: "keypad", marked: pad || null,
-  });
-
-  // 4. VoiceOver.
-  const vo = marks.voiceover && marks.voiceover.result;
-  checks.push({
-    id: "voiceover", title: "VoiceOver can open an exercise and log a set",
-    state: vo || "open",
-    detail: (vo ? "marked " + (vo === "pass" ? "as working" : "as not working") + " on " + day(marks.voiceover.at) : "Try it with VoiceOver on, then mark it here.")
-      + (sets ? ` · ${count(sets, "set")} logged in this build` : ""),
-    mark: "voiceover", marked: vo || null,
-  });
-
-  // 5. Ten minutes on screen without a blank page or a crash.
+  // 3. Ten minutes on screen without a blank page or a crash.
   const now = inView.now();
   const best = record.session && r && record.session.release === r.id ? record.session.ms : 0;
   const longest = Math.max(now, best);
@@ -558,13 +543,53 @@ function gateChecks() {
   return checks;
 }
 
-function markGate(name, result) {
-  const gate = ls.get("exv2.diag.gate", {});
-  gate.marks = gate.marks || {};
-  if (gate.marks[name] && gate.marks[name].result === result) delete gate.marks[name];   // tapping the same answer again takes it back
-  else gate.marks[name] = { result, at: new Date().toISOString(), release: shell.release ? shell.release.id : null };
-  ls.set("exv2.diag.gate", gate);
+// ————— what the app offers to do —————
+// The app says what this screen may ask of it, by name (shell.offers): the
+// scroll test, for one. Each gets a button. What cannot be taken back comes
+// with a question, which is put first. What leaves the running app behind what
+// is stored asks for a new start afterwards, and is done only while the app
+// says that nothing is running: a new start must never take a timer along.
+// Anything else the app does on its own screen, which lies under this one. So
+// this screen steps aside, and comes back when the app has said that it is
+// doing something and then that it is through.
+let aside = null;
+function runOffer(name) {
+  const offer = shell.offers && shell.offers[name];
+  if (typeof offer !== "function") return;
+  if (offer.restart && !tools.isQuiet()) {
+    local.asking = null;
+    note("Something is running. Finish it first.");
+    return render();
+  }
+  if (offer.ask && local.asking !== name) {
+    local.asking = name;
+    return render();
+  }
+  local.asking = null;
+  if (offer.restart) {
+    try { offer(); } catch (e) { shell.errors.push(say(e)); }
+    return tools.restart();
+  }
+  aside = { began: false };
+  $("panel").hidden = true;
+  try { offer(); } catch (e) {
+    shell.errors.push(say(e));
+    aside = null;
+    $("panel").hidden = false;
+    render();
+  }
 }
+function backFromAside() {
+  if (!aside) return;
+  if (shell.values.doing) aside.began = true;
+  else if (aside.began) {
+    aside = null;
+    $("panel").hidden = false;
+  }
+}
+// The buttons for what the app offers: with a question to put first, or without one.
+const offerButtons = asking => Object.entries(shell.offers || {}).filter(([, offer]) => typeof offer === "function" && !!offer.ask === asking)
+  .map(([name]) => `<button class="btn" type="button" data-offer="${esc(name)}">${esc(name)}</button>`).join("");
 
 // ————— the report —————
 function resources() {
@@ -591,9 +616,14 @@ function report() {
   const res = resources();
   inView.keep();
   return {
-    // Format 1 was milestone 0's ("exercises-v2-m0"). Everything it had is still
-    // here under the same names; gate, update, kept, frames and session are new.
-    report: "exercises-v2-diagnostics", format: 2, at: new Date().toISOString(),
+    // Format 1 was milestone 0's ("exercises-v2-m0"). Format 2 (milestone 2)
+    // kept everything it had under the same names and added gate, update,
+    // kept, frames and session. Format 3 (milestone 3) is of the app itself
+    // and no longer of the app the gate was measured with: the gate has the
+    // three checks that a device measures and no marks, "app" holds what the
+    // app reports (its scroll test, the pictures it holds, its data), and
+    // "own" is the size of v2's own copy of the data.
+    report: "exercises-v2-diagnostics", format: 3, at: new Date().toISOString(),
     note: ls.get("exv2.diag.note", ""),
     device: local.device, features: local.features,
     release: r && { id: r.id, version: r.version, seq: r.seq, commit: r.commit, totals: r.totals },
@@ -612,7 +642,7 @@ function report() {
     compileRuns: ls.get("exv2.diag.compiles", []),
     endedInView: ls.get("exv2.diag.endings", []),     // visits the system ended, with what the app had last reported
     app: shell.values,
-    gate: { checks: gateChecks(), marks: ls.get("exv2.diag.gate", {}).marks || {}, measured: ls.get("exv2.diag.gate", {}).measured || null },
+    gate: { checks: gateChecks(), measured: ls.get("exv2.diag.gate", {}).measured || null },
     frames: local.frames,
     session: { inViewMs: inView.now(), errors: shell.errors.length },
     update: shell.update,
@@ -621,7 +651,8 @@ function report() {
     silent: shell.silent, stuck: shell.stuck, renewed: shell.renewed,
     kept: local.kept,
     tailCallBug: local.tailCall, serverHeaders: local.headers, logicOnly: local.logic,
-    classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage },
+    classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage && { ...local.storage, own: undefined } },
+    own: local.storage ? local.storage.own : null,
     thirdPartyOrigins: res.thirdPartyOrigins,
     launchInV2: ls.get("exv2.launch", null) === 1,
     errors: shell.errors,
@@ -629,11 +660,14 @@ function report() {
 }
 
 // ————— the screen —————
-// One line for a visit that the system ended: what was running, and how far the figures had got.
+// One line for a visit that the system ended: what was running, and how many
+// pictures the app held. (The app the gate was measured with, in the builds
+// before this one, said how many it had decoded.)
 function endedDoing(e) {
-  const v = e.values || {};
-  const figures = v.figures ? `${v.figures.decoded} of ${v.figures.listed} ${v.figures.thumbnails ? "thumbnails" : "figures"} decoded` : "no figures decoded";
-  return (v.doing ? "during " + v.doing : "nothing running") + " · " + figures;
+  const v = e.values || {}, f = v.figures;
+  const pictures = !f ? "no pictures decoded" : f.held !== undefined ? `${count(f.held, "picture")} in memory`
+    : `${f.decoded} of ${f.listed} ${f.thumbnails ? "thumbnails" : "figures"} decoded`;
+  return (v.doing ? "during " + v.doing : "nothing running") + " · " + pictures;
 }
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -661,9 +695,7 @@ function updateLine() {
 const STATE = { pass: "passes", fail: "fails", open: "open" };
 function gateCard(checks) {
   return checks.map((c, i) => `<div class="row check ${c.state === "pass" ? "good" : c.state === "fail" ? "bad" : ""}">
-      <b>${i + 1}. ${esc(c.title)}<small>${esc(c.detail)}</small>${c.mark ? `<span class="marks">
-        <button class="btn small ${c.marked === "pass" ? "primary" : ""}" type="button" data-mark="${c.mark}" data-result="pass" aria-pressed="${c.marked === "pass"}">Works</button>
-        <button class="btn small ${c.marked === "fail" ? "primary" : ""}" type="button" data-mark="${c.mark}" data-result="fail" aria-pressed="${c.marked === "fail"}">Does not</button></span>` : ""}</b>
+      <b>${i + 1}. ${esc(c.title)}<small>${esc(c.detail)}</small></b>
       <span>${STATE[c.state]}</span></div>`).join("");
 }
 
@@ -694,6 +726,8 @@ function render() {
   const [updateText, updateClass] = updateLine();
   const store = k && k.storage, snap = shell.snapshot;
   const quiet = shell.silent, again = shell.renewed;  // caches that do not answer, and the ones that were deleted for it
+  const data = shell.values.data;                     // what the app says of its own copy of the data
+  const asking = local.asking && shell.offers && typeof shell.offers[local.asking] === "function" ? shell.offers[local.asking] : null;
 
   let html = `<div class="inner">
     <header><h2>Diagnostics</h2><button class="btn" id="closePanel" type="button">Done</button></header>
@@ -733,12 +767,15 @@ function render() {
       ${!quiet.length && !shell.stuck && !again.length && v.silent ? row("The browser stopped answering once", `${day(v.silent.at)} · ${v.silent.stuck ? "for every cache of this address" : v.silent.caches.join(", ")}`
         + (v.silent.renewed && v.silent.renewed.length ? " · deleted and made anew" : "")) : ""}
       ${s ? row("Your data in the classic app", (s.logEntries == null ? "no log yet" : count(s.logEntries, "log entry", "log entries")) + ` · ${size(s.bytesAsStored)} of about 5 MB`) : ""}
+      ${s && s.own.keys ? row("v2's own copy of it", size(s.own.bytesAsStored) + (data && data.followedAt ? ` · the classic app's data last taken in ${day(data.followedAt)}` : "")) : ""}
+      ${data && data.trouble ? row("Keeping the data", data.trouble, "bad") : ""}
+      ${data && data.failedWrites ? row("Could not be stored", count(data.failedWrites, "key"), "bad") : ""}
     </div>
     ${store && store.persisted === false ? '<div class="actions"><button class="btn" id="askPersist" type="button">Ask the browser to keep it</button></div>' : ""}
     ${shell.stuck ? `<p id="silentNote"><b>The browser has stopped answering for everything kept at this address.</b> Your data is not in there and is not affected. Until the browser has been closed completely and opened again, v2 runs from the network and cannot start without one.</p>`
       : quiet.length ? `<p id="silentNote"><b>The browser has stopped answering for what is kept on this device</b> (${esc(quiet.join(", "))}). Your data is not in there and is not affected. ${unstored() ? "Until that is put right, v2 runs from the network and cannot start without one. " : ""}Closing the browser completely and opening it again puts this right.${unstored() ? " So does the next start with a connection: v2 then deletes what does not answer and fetches the files again." : ""}</p>` : ""}
     ${again.length ? `<p id="renewedNote"><b>The browser had stopped answering for what v2 keeps on this device</b> (${esc(again.join(", "))}), so v2 deleted it. ${!again.some(name => name !== "exv2-code") ? "" : shell.install ? "The files were fetched again. " : "The files could not be fetched again yet: open v2 once with a connection. "}${again.includes("exv2-code") ? "The copy that lets Chrome start faster comes back with the next build. " : ""}Your data was not in there.</p>` : ""}
-    <p>Only the size of your data is read here. v2 does not change the classic app's data.</p>
+    <p>Only the size of your data is read here. v2 keeps a copy of its own, takes in what the classic app has logged at every start, and does not change the classic app's data.</p>
 
     <h3>Copies of your data</h3>
     <div class="card">
@@ -764,21 +801,17 @@ function render() {
     </div>
 
     <h3>The gate</h3>
-    <p>Five checks on the installed app decide whether the screens stay as they are. ${passing} of 5 pass${failing ? `, ${failing} ${failing === 1 ? "fails" : "fail"}` : ""}.</p>
+    <p>Three checks on the installed app, from the roadmap's gate. ${passing} of ${checks.length} pass${failing ? `, ${failing} ${failing === 1 ? "fails" : "fail"}` : ""}.</p>
     <div class="card">${gateCard(checks)}</div>
 
-    <h3>The spike</h3>
-    <p>Tap <b>Load all</b>, then <b>Scroll test</b>, then <b>Timer 10 s</b>, and type a word in the field. Then open an exercise, type a number and tap <b>Log set</b>. Each fills in a line here, and the line stays when the app is closed and opened again.</p>
+    <h3>The app</h3>
+    <p>Tap <b>Scroll test</b>: the app scrolls through every exercise and back, and this screen comes back with what it took. The line stays when the app is closed and opened again.</p>
     <div class="card">
-      ${v.figures ? row(v.figures.thumbnails ? "Thumbnails decoded" : "Figures decoded", `${v.figures.decoded} of ${v.figures.listed} · ${v.figures.decodeMs} ms${v.figures.loadAllMs ? " · all in " + (v.figures.loadAllMs / 1000).toFixed(1) + " s" : ""}`)
-        + row("Held in memory", size(v.figures.decodedBytes))
-        + yes("Transparent backgrounds kept", v.figures.decoded > 0 && v.figures.transparentCorners === v.figures.decoded, `${v.figures.transparentCorners} of ${v.figures.decoded}`)
-        : row("Figures", "tap Load all")}
-      ${v.scroll ? row("Scrolling", `${v.scroll.within16_7}% of ${v.scroll.frames} frames within 16.7 ms · p95 ${v.scroll.p95} ms`, v.scroll.within16_7 >= 95 ? "good" : "bad") : row("Scrolling", "tap Scroll test")}
-      ${v.timer ? row("Timer", `${v.timer.lateMs} ms late · chime ${v.timer.chimePlayed ? "played" : "silent"} · wake lock ${v.timer.wakeLock}`, v.timer.chimePlayed && v.timer.wakeLock === "held" ? "good" : "") : row("Timer", "tap Timer 10 s")}
-      ${v.text ? row("Typed", v.text.typed + " characters") : row("Text field", "type a word")}
-      ${v.logged ? row("Sets logged", `${v.logged.sets} · the last one ${v.logged.v} of ${String(v.logged.ex).replace(/-/g, " ")}`) : row("An exercise", "open one and log a set")}
+      ${v.scroll && v.scroll.frames ? row("Scrolling", `${v.scroll.within16_7}% of ${v.scroll.frames} frames within 16.7 ms · p95 ${v.scroll.p95} ms`, v.scroll.within16_7 >= 95 ? "good" : "bad") : row("Scrolling", "tap Scroll test")}
+      ${v.figures && v.figures.held !== undefined ? row("Pictures", `${v.figures.decoded} decoded in ${v.figures.decodeMs} ms · ${v.figures.held} in memory, ${size(v.figures.decodedBytes)}`
+        + (v.figures.failed ? ` · ${v.figures.failed} could not be had` : ""), v.figures.failed ? "bad" : "") : row("Pictures", "none decoded yet")}
     </div>
+    ${offerButtons(false) ? `<div class="actions">${offerButtons(false)}</div>` : ""}
     ${local.frames ? `<h3>Frames during the scroll test</h3>
     <div class="card">${frameBars(local.frames)}</div>
     <p>Counted by the page: ${local.frames.frames} frames, ${local.frames.within16_7}% within 16.7 ms, the slowest ${local.frames.max} ms.</p>` : ""}
@@ -820,9 +853,12 @@ function render() {
     <p>Off: the app opens the classic version, and v2 is one tap away in its Settings. On: it opens here, and falls back to the classic by itself if v2 fails to start.</p>
     <div class="actions">
       <a class="btn" href="../?classic=1">Open the classic version</a>
+      ${offerButtons(true)}
       <button class="btn" id="removeV2" type="button">Remove v2 from this device</button>
     </div>
-    <p>Removing takes away v2's files and its settings. The copies of your data stay on this device, and so do the classic app and its data.</p>
+    ${asking ? `<p id="asking"><b>${esc(local.asking)}?</b> ${esc(asking.ask)}</p>
+    <div class="actions"><button class="btn primary" id="askYes" type="button">Go ahead</button><button class="btn" id="askNo" type="button">Cancel</button></div>` : ""}
+    <p>Removing takes away v2's files and its settings. What v2 holds of your data stays on this device, and so do the copies of your data, the classic app and its data.</p>
     ${local.notRemoved ? `<p id="notRemoved"><b>Nothing was removed.</b> ${esc(local.notRemoved)}</p>` : ""}
     ${shell.errors.length ? `<h3>Errors</h3><div class="card">${shell.errors.slice(-6).map(e => row("", e, "bad")).join("")}</div>` : ""}
   </div>`;
@@ -855,9 +891,9 @@ function render() {
     await whatIsKept();
     render();
   };
-  for (const button of panel.querySelectorAll("[data-mark]")) {
-    button.onclick = () => { markGate(button.dataset.mark, button.dataset.result); render(); };
-  }
+  for (const button of panel.querySelectorAll("[data-offer]")) button.onclick = () => runOffer(button.dataset.offer);
+  if ($("askYes")) $("askYes").onclick = () => runOffer(local.asking);
+  if ($("askNo")) $("askNo").onclick = () => { local.asking = null; render(); };
   $("runCompile").onclick = async () => { note("Compiling…"); local.compile = await compileTest(); render(); };
   $("runLogic").onclick = async () => {
     note("Loading…");
@@ -897,7 +933,9 @@ async function copyReport() {
 // Take v2 off this device: its worker, its caches (the files, the compiled
 // code) and its own settings. The classic app and its data are not touched.
 // Neither are the copies of the data (snapshot.js): whoever removes v2 because
-// a build went wrong is the one person who may need them.
+// a build went wrong is the one person who may need them. And neither is the
+// app's own data (exv2.data.): what was logged in v2 is nowhere else, and the
+// note of what was taken in from the classic app lies among it.
 //
 // A cache that does not answer is deleted like any other: asked by itself,
 // the browser does that at once (docs/rewrite/M2.md, "A cache that stops
@@ -925,7 +963,7 @@ async function removeV2() {
   // The first one answered, so the browser answers for these too.
   for (const k of ours.slice(1)) await tools.inTime(caches.delete(k), tools.PATIENCE);
   try {
-    for (const k of Object.keys(localStorage)) if (k.startsWith("exv2.")) localStorage.removeItem(k);
+    for (const k of Object.keys(localStorage)) if (k.startsWith("exv2.") && !k.startsWith(DATA)) localStorage.removeItem(k);
   } catch { /* private mode */ }
   location.href = "../?classic=1";
 }

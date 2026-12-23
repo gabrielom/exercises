@@ -1,6 +1,7 @@
 // Assembles v2/, the folder GitHub Pages serves the rewrite from, and writes
 // its release.json. Nothing in v2/ is edited by hand: the sources are shell/
-// (the hand-written page, start script and worker) and the two Kotlin builds.
+// (the hand-written page, start script and worker) and the two Kotlin builds
+// (the app in app/, and the logic-only module in spike/logic).
 //
 //   node tools/assemble-v2.mjs            after ./gradlew …wasmJsBrowserDistribution
 //   node tools/assemble-v2.mjs --prebuilt v2 --out /tmp/v2
@@ -234,6 +235,17 @@ function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } =
   if (skia && !files.includes("skiko.mjs") && !args.standin) throw new Error("the app does not import skiko.mjs: is this the Compose build?");
   for (const rel of files) {
     let bytes = read(path.join(source, rel));
+    // The same commit has to give the same files wherever it is built: a
+    // file's name is its content, and the build's id is made of the names.
+    // The Kotlin compiler writes the place of a source file into what it
+    // builds wherever a property of a private class is handed to a delegate,
+    // and left to itself it writes the whole path, which begins with wherever
+    // this checkout lies. A module is told to write it from the checkout's
+    // folder on (app/build.gradle.kts). One that was not stops here.
+    if (bytes.includes(ROOT + path.sep)) {
+      throw new Error(`${folder}/${rel} holds the path of this checkout (${ROOT}), so the same commit would be another build elsewhere. `
+        + "Its module needs -Xklib-relative-path-base, as app/build.gradle.kts has it.");
+    }
     if (skia && rel === "skiko.mjs") {
       const fixed = (prebuilt ? alreadyWithoutTailCalls : withoutTailCalls)(bytes.toString("utf8"));
       patchedWrappers = fixed.patched;
@@ -265,7 +277,7 @@ function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } =
 // else from where Gradle puts it.
 const from = (given, folder, built) => (given ? { source: inRoot(given), prebuilt: false }
   : PREBUILT ? { source: path.join(PREBUILT, folder), prebuilt: true } : { source: inRoot(built), prebuilt: false });
-const APP = from(args.app, "app", "spike/compose/build/dist/wasmJs/productionExecutable");
+const APP = from(args.app, "app", "app/build/dist/wasmJs/productionExecutable");
 if (!gatherBuild("app", "app.mjs", APP.source, { skia: true, prebuilt: APP.prebuilt })) throw new Error(`no app.mjs in ${APP.source}: build it first, or pass --app`);
 
 // The logic-only build (option B in miniature), as optional files.

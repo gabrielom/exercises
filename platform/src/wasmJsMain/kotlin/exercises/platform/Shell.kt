@@ -62,8 +62,14 @@ object Shell {
      * the scroll test of the gate, for one. A tap on the screen's button for
      * it calls [run]. Offered again under the same name, the new one takes
      * the old one's place.
+     *
+     * @param ask a question the screen puts to the person first, where what
+     *   is offered cannot be taken back. Empty for none.
+     * @param restart the shell starts the page anew once [run] has returned,
+     *   where what was done leaves the running app behind what is stored.
+     *   Such a thing is done only while the app says that nothing is running.
      */
-    fun offer(name: String, run: () -> Unit): Unit = jsOffer(name, run)
+    fun offer(name: String, ask: String = "", restart: Boolean = false, run: () -> Unit): Unit = jsOffer(name, ask, restart, run)
 
     /**
      * The theme chosen in the app, for what the shell draws itself: its bar
@@ -118,8 +124,8 @@ private fun jsQuiet(isQuiet: () -> Boolean): Unit =
 private fun jsPersist(): Unit =
     js("void (globalThis.__exv2 && typeof globalThis.__exv2.persist === 'function' && globalThis.__exv2.persist())")
 
-private fun jsOffer(name: String, run: () -> Unit): Unit = js(
-    """void (globalThis.__exv2 && ((globalThis.__exv2.offers = globalThis.__exv2.offers || {})[name] = () => { run(); },
+private fun jsOffer(name: String, ask: String, restart: Boolean, run: () -> Unit): Unit = js(
+    """void (globalThis.__exv2 && ((globalThis.__exv2.offers = globalThis.__exv2.offers || {})[name] = Object.assign(() => { run(); }, { ask: ask, restart: restart === true }),
         typeof globalThis.__exv2.changed === 'function' && globalThis.__exv2.changed()))"""
 )
 

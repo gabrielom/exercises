@@ -1121,6 +1121,15 @@ test('the shell: what the app says reaches it as said, what it offers can be ask
   await run(page, 'shell.offer', 'scroll', 'the second');
   await page.evaluate(() => globalThis.__exv2.offers.scroll());
   expect(await run(page, 'shell.asked')).toBe('the second');
+  // What cannot be taken back comes with a question for the screen to put first, and what leaves
+  // the running app behind what is stored with the wish for a new start. Neither is there unasked.
+  const wishes = name => page.evaluate(name => { const offer = globalThis.__exv2.offers[name]; return [offer.ask, offer.restart]; }, name);
+  expect(await wishes('scroll'), 'an offer as it was: no question, no new start').toEqual(['', false]);
+  await run(page, 'shell.offer.asking', 'replace', 'Replace it all? "é"');
+  expect(await wishes('replace')).toEqual(['Replace it all? "é"', true]);
+  expect(await run(page, 'shell.asked'), 'offering is not doing').toBe('');
+  await page.evaluate(() => globalThis.__exv2.offers.replace());
+  expect(await run(page, 'shell.asked')).toBe('replace');
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
@@ -1186,6 +1195,17 @@ test('in a real release: the app reads from the shell what the build holds, and 
   await run(page, 'shell.offer', 'scroll');
   await page.evaluate(() => globalThis.__exv2.offers.scroll());
   expect(await run(page, 'shell.asked')).toBe('scroll');
+
+  // The theme chosen in the app is what the shell's own bar wears, and what
+  // the next start's splash wears before the app is there to say it.
+  const look = () => page.evaluate(() => [document.documentElement.getAttribute('data-theme'), localStorage.getItem('exv2.look'),
+    getComputedStyle(document.getElementById('bar')).backgroundColor]);
+  await run(page, 'shell.look', 'dark');
+  expect(await look()).toEqual(['dark', 'dark', 'rgb(27, 28, 22)']);
+  await run(page, 'shell.look', 'light');
+  expect(await look()).toEqual(['light', 'light', 'rgb(246, 246, 241)']);
+  await run(page, 'shell.look', 'auto');
+  expect((await look()).slice(0, 2), 'any other word leaves it to the device').toEqual([null, null]);
 
   // On v2's own page, which reaches under the edges a phone keeps.
   expect(await run(page, 'page.safeBottom')).toBe('0');

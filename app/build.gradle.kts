@@ -1,8 +1,9 @@
 import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.KotlinBrowserBundler
 
-// Milestone 0, throwaway: the 122 figures in a lazy grid, one text field, one
-// timer with a chime, wake lock. Built to be measured, then deleted.
+// The app: v2's screens, in Compose. What a screen shows and what a tap does
+// is the core's to say, and everything asked of the browser goes through
+// platform/. What is left for this module is drawing.
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -11,6 +12,14 @@ plugins {
 }
 
 kotlin {
+    // The compiler writes the place of a source file into the app wherever a
+    // property of a private class is handed to a delegate. Without this the
+    // place is the whole path of the checkout, and the same commit is another
+    // build on every machine.
+    compilerOptions {
+        freeCompilerArgs.add("-Xklib-relative-path-base=${rootDir.absolutePath}")
+    }
+
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         outputModuleName = "app"
@@ -20,14 +29,11 @@ kotlin {
 
     sourceSets {
         wasmJsMain.dependencies {
-            implementation(project(":spike:platform"))
-            // Foundation only: no Material. The app draws its own sage theme.
+            implementation(project(":platform"))    // and the core with it
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
-            // Column, Row and padding live here, and foundation does not pass it on.
             implementation(libs.compose.foundation.layout)
             implementation(libs.compose.ui)
-            implementation(libs.kotlinx.browser)
             implementation(libs.kotlinx.coroutines.core)
         }
     }

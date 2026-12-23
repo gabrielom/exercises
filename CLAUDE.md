@@ -10,9 +10,10 @@ Two apps live here, served from one GitHub Pages site.
   the worker, the copy of the stored data, Diagnostics), `core/` (the rules of
   the app in pure Kotlin, milestone 1, and from milestone 3 on what each
   screen shows and does), `platform/` (the browser's side of
-  the core's ports and the one module that calls JavaScript, milestone 3) and
-  the Gradle modules under `spike/` (the small app that the gate is measured
-  with; `app/` follows). It is served from `v2/`, which is generated and never
+  the core's ports and the one module that calls JavaScript, milestone 3),
+  `app/` (the screens, drawn with Compose, milestone 3) and `spike/logic`
+  (milestone 0's module without Compose, which the Diagnostics screen still
+  runs for comparison). It is served from `v2/`, which is generated and never
   edited by hand.
 
 The plan is the roadmap, "Exercises Rewrite Roadmap" (milestones M0 to M11).
@@ -87,10 +88,11 @@ Sixteen more, learned in milestone 2:
   the worker's word on which build the page runs, the copy of the data (three
   seconds at most) and the app. Downloads, repairs and the look for a newer
   build come after it.
-- "Remove v2" deletes every key under `exv2.`, the app's own data included.
-  No build that is served stores any yet. The app does from its first start
-  (`App` in `core/`), so the pull request that first serves it makes
-  "Remove v2" leave `exv2.data.` alone or ask.
+- "Remove v2" deletes v2's files and every key under `exv2.` except the app's
+  own data (`exv2.data.`). That stays on the device, as the copies of the data
+  and the classic app's data do: whoever removes the preview and comes back
+  finds what was logged in it. Putting the classic app's data in its place is
+  a button of its own, which asks first.
 - A waiting build starts by itself only while the app says nothing is running
   (`__exv2.quiet`). Whatever the app gains that must not be interrupted (a
   timer, a routine, a set half typed) has to make that false. This is rule 6.
@@ -151,11 +153,12 @@ Sixteen more, learned in milestone 2:
   a tap is handled at once: whatever a tap makes the app read from a field is
   read through `afterPendingInput` (`platform/`). What a screen reader is
   told lives in a shadow root and follows the frame by a moment: a test finds
-  it with Playwright's locators and waits for it. A new field is tested in
-  the built app (`tests/v2/real.spec.cjs`), as the field of milestone 2 is:
+  it with Playwright's locators and waits for it. The app has no field yet.
+  A new one is tested in the built app (`tests/v2/real.spec.cjs`), as the
+  measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Sixteen more, learned in milestone 3:
+Twenty-six more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -232,12 +235,73 @@ Sixteen more, learned in milestone 3:
   emptying the data, keeping a copy of it or putting a copy back does the
   same with the note. Kept beside the data, a note that outlived it would
   have left the app without the classic app's sets and without a word.
+- `app/` draws, and nothing else. What a screen shows and what a tap does
+  comes from `App` in `core/`, and what is asked of the browser goes through
+  `platform/`: a composable collects the core's values and calls the core's
+  functions. A rule of the app that is written in a composable is held to the
+  classic app by no case.
+- The same commit is the same build on every machine, when it is built from
+  nothing: a release's id is made from its files. Kotlin writes the place of
+  a source file into the code, as a whole path unless it is told where to
+  count from, which `app/build.gradle.kts` does
+  (`-Xklib-relative-path-base`). `tools/assemble-v2.mjs` stops at a built
+  file that holds the path of the checkout, and says so. A build that
+  follows an edit can come out a few hundred bytes different from the same
+  source built from nothing, so its id says nothing about GitHub's.
+- The app writes with the font it brings along (`shell/fonts/`) and asks the
+  device for no other. A character that font lacks is drawn as a box that
+  says "no glyph", and the classic app, which writes with the device's font,
+  has two such in its texts. Text that comes from the core or the catalog is
+  written with `Words` (`app/`), which draws them, and
+  `node tools/glyphs.mjs` fails over a text with a character that is neither
+  in the font nor drawn. The build runs it.
+- The tests of the real app find a thing by what the app tells a screen
+  reader, its role and its name, and tap where the app says it is. So a name
+  or a role in `app/` is held on to by a test: a chip and an entry of the tab
+  bar are tabs that say whether they are chosen, a tick is a button named for
+  its exercise, the head of a group is a heading. What the app tells follows
+  what it draws by up to a second, and after a push of the wheel only once
+  the grid has come to rest. So a test first waits for what it did to show
+  (after a push, that the tile it watches has moved: `push`), and then reads
+  until two readings agree (`settledTiles`). A grid also tells of a row or
+  two that have left the screen: only what lies within the grid's own box is
+  on it.
+- Where a thing stands on a screen, and what a tile says, is held to the
+  classic app's own page, open beside the app at the same size
+  (`classicStands` and `classicTiles` in `tests/v2/real.spec.cjs`), and not
+  to numbers written into a test. Only what no font decides is compared:
+  the test machine writes the classic app in another font than a phone
+  does. A page that was resized is laid out at its next frame, so the two
+  are asked until they agree (`agree`).
+- What the app offers the Diagnostics screen (`Shell.offer`) is a button
+  there. The screen steps aside while the app does it, and comes back when
+  the app reports that it is doing nothing (`doing`). What cannot be taken
+  back is offered with its question (`ask`) and, where the page has to start
+  again after it, with `restart`: the shell asks, does it only while the app
+  is quiet, and starts the page again. The app never does that by itself
+  (rule 6).
+- While the app measures, it is not quiet and its grid takes no tap
+  (`Session.measuring`). A measurement is one more thing that must not be
+  interrupted.
+- The app tells the shell which theme it wears (`Shell.look`). The shell
+  wears it on the bar above the app and on the Diagnostics screen, and keeps
+  the word (`exv2.look`: "light", "dark" or no key, a format) so that the
+  next start's splash wears it before the app is there. The colours stand in
+  `shell/index.html` and in `Look.kt` of `app/`, and both are the classic
+  app's (`css/style.css`): change the three together.
+- The Diagnostics report says which shape it has (`format`, 3 since the app
+  took the measuring app's place: three checks, no marks, and what the app
+  holds of its own). Whoever reads a report tells by that and by the build's
+  id what it is a report of.
+- Frames counted in the Chromium of a build machine say nothing: it draws
+  without a graphics card. The scroll test is for a device.
 
 ## Building v2
 
 ```
+node tools/glyphs.mjs             # fails if a text holds a character the app cannot write
 ./gradlew :spike:logic:jvmTest
-./gradlew :spike:logic:wasmJsBrowserDistribution :spike:compose:wasmJsBrowserDistribution
+./gradlew :spike:logic:wasmJsBrowserDistribution :app:wasmJsBrowserDistribution
 node tools/assemble-v2.mjs        # writes v2/ and v2/release.json
 node tools/budget.mjs             # fails if the build is over its size budget
 ```
@@ -248,8 +312,16 @@ read-only access, and a second job commits `v2/` to the pushed branch (never
 to `main`). Wait for that commit and pull it before pushing again. A third
 job runs the shell's tests in Chromium and WebKit against the fresh build.
 The core and the platform module need no Compose: add
-`-Pexercises.withoutCompose` to leave that module out, and `core/` and
+`-Pexercises.withoutCompose` to leave `app/` out, and `core/` and
 `platform/` build and test anywhere.
+
+Where Compose can be built, the app is looked at before it is pushed:
+`node tools/assemble-v2.mjs --out <a folder> --quick`, then
+`node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
+at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
+workflow and by nothing else. To run `tests/v2/real.spec.cjs` on a change
+before it is pushed, assemble into `v2/`, run the tests, and put the folder
+back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A new Gradle module is a new entry in the npm lock file
 (`kotlin-js-store/wasm/package-lock.json`), which names every module and its

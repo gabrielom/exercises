@@ -137,6 +137,8 @@ fun main() {
                 "shell.quiet.now" -> { quiet = a; "" }
                 "shell.persist" -> { Shell.persist(); "" }
                 "shell.offer" -> { Shell.offer(a) { asked.add(if (b.isEmpty()) a else b) }; "" }
+                // The same with a question to put first, and a new start afterwards.
+                "shell.offer.asking" -> { Shell.offer(a, ask = b, restart = true) { asked.add(a) }; "" }
                 "shell.asked" -> asked.joinToString(" ").also { asked.clear() }
                 "shell.look" -> { Shell.look(a); "" }
                 "shell.since" -> Shell.sinceStartMs().toString()

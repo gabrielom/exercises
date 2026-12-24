@@ -73,6 +73,53 @@ function wear(look) {
 }
 try { wear(localStorage.getItem(LOOK)); } catch { /* private mode */ }
 
+// ————— no zooming the page —————
+// The classic app's, for the classic app's reason (js/app.js, "no zooming the
+// app itself"): a fixed layout has nothing to zoom into, and a page that a
+// stray pinch has zoomed leaves what is fixed to its edges stranded.
+// user-scalable=no is not honoured by Safari. And the canvas that the app
+// draws on tells the browser that it may zoom the page under two fingers
+// which the app has no use for (Compose gives it "touch-action: pan-y
+// pinch-zoom"), so a pinch on the grid zoomed the page. The page says no in
+// its styles, where a browser asks before it starts (touch-action on the
+// root, index.html), and here to what a style does not reach.
+
+// Safari's gesture events are what drives a page zoom on iOS. Refusing them
+// leaves touches and pointers as they are, and the app runs on those.
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+}
+// Two fingers that spread on a trackpad arrive as a turn of the wheel with
+// ctrl held. Where the app has a use for that turn, it has had it by now.
+document.addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+// A second finger is refused from its first moment and not from its first
+// move: iPadOS starts to scale early. The app hears of its fingers as
+// pointers, and those go on arriving.
+for (const type of ["touchstart", "touchmove"]) {
+  document.addEventListener(type, e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+}
+document.addEventListener("dblclick", e => e.preventDefault(), { passive: false });
+
+// Whatever slips through: back to 1. Writing the viewport line anew is the
+// only thing that makes iOS drop a zoom it has, and it needs a value that it
+// has not got already, hence the two steps.
+let unzooming = false;
+function unzoom() {
+  const view = window.visualViewport, line = document.querySelector('meta[name="viewport"]');
+  if (unzooming || !view || !line || !(view.scale > 1.01)) return;
+  unzooming = true;
+  const own = line.content;
+  line.content = own.replace("maximum-scale=1", "maximum-scale=0.99");
+  // Held for a moment and not for one frame: iOS does not always act on a
+  // change to this line that it sees for one tick.
+  setTimeout(() => {
+    line.content = own;
+    setTimeout(() => { unzooming = false; }, 250);
+  }, 120);
+}
+if (window.visualViewport) for (const type of ["resize", "scroll"]) window.visualViewport.addEventListener(type, unzoom);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") unzoom(); });
+
 // ————— one object shared with the app and with the Diagnostics screen —————
 // Times are milliseconds since the navigation started (performance.now()).
 const marks = {};

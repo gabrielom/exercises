@@ -27,6 +27,12 @@
 //      and values stored for the exercise on screen that only an edited
 //      backup file could hold.
 //   Q  the same from a real backup file, given with --export.
+//   V  the image viewer: the player as in P, and from it the figure full
+//      screen. Fingers go down, move and lift one event at a time, so that
+//      taps, double taps, drags and pinches come about as they do on a
+//      screen, with the wheel, Escape, the cross, a phone that is turned,
+//      and time passing in between.
+//   W  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
@@ -35,7 +41,13 @@
 // screen, word for word. And while the player is open it says everything
 // that stands on the player's page: every word, every button and what a
 // screen reader is told for it, as the page was drawn and as the classic app
-// has changed it in place since (readPlayer).
+// has changed it in place since (readPlayer). In the viewer's cases every
+// step also says what the viewer keeps between two events, number for number
+// (js/app.js's `vw`), and while the viewer is open what stands in it: the
+// figure, how large it is laid out, the transform the page took, and where
+// that puts the figure's box (readViewer). These are numbers that come out
+// of a division and a square root, so they are written in full and compared
+// as numbers, within a millionth.
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -53,7 +65,13 @@
 // button. Where none comes, the note stays until the next press on the weight
 // begins, and a click that comes without a press, as a short tap of these
 // cases does, is kept from the button in its place. A long press in these
-// cases is followed by its click.
+// cases is followed by its click. For the viewer: a window that is lower
+// than the figure is high in it. There the classic app lets the figure hang
+// out below, where part of it cannot be reached at any zoom, and v2 fits
+// the figure into the window (docs/rewrite/M3.md). And nothing is sent to a
+// hidden viewer that a browser would not send there: a finger that goes
+// down, the wheel, a tap on the cross. Where a step finds the viewer gone
+// by the time it comes, it is marked absent and nothing is sent.
 
 import { rng } from './rng.mjs';
 import { click } from './classic.mjs';
@@ -395,8 +413,16 @@ function remoteText(r, env, stored) {
 // ————— one case being recorded —————
 
 class Recording {
-  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false }) {
+  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false, viewer = false }) {
     this.classic = classic;
+    // The viewer's cases: every step says what the viewer keeps and shows.
+    this.viewerCases = viewer;
+    // The fingers that went down in the viewer and have not lifted: which one, and where it is.
+    this.fingers = new Map();
+    // What is left to do of the gesture that was begun: see viewerStep.
+    this.plan = [];
+    // How long before the next step, in ms, where the step says so itself. Null: as chance has it.
+    this.pause = null;
     this.r = r;
     this.env = env;
     this.app = app;
@@ -445,10 +471,17 @@ class Recording {
     const from = w.now;
     let ret;
     let err = null;
+    const pause = this.pause;
+    this.pause = null;
     try {
-      // In the app a moment passes between two taps, and the timers go on ticking through it.
-      if (this.app && this.f && !this.exact && !PASSES_TIME.has(op.op) && this.r.chance(0.5)) {
-        await w.advance(this.r.weighted([[4, this.r.between(1, 40)], [5, this.r.between(40, 1500)], [1, this.r.between(1500, 6000)]]));
+      // In the app a moment passes between two taps, and the timers go on ticking through it. A
+      // finger of the viewer says itself how long after the event before it comes.
+      if (this.app && this.f && !this.exact && !PASSES_TIME.has(op.op)) {
+        if (pause !== null) {
+          if (pause > 0) await w.advance(pause);
+        } else if (this.r.chance(0.5)) {
+          await w.advance(this.r.weighted([[4, this.r.between(1, 40)], [5, this.r.between(40, 1500)], [1, this.r.between(1500, 6000)]]));
+        }
       }
       ret = await run();
     } catch (e) {
@@ -493,6 +526,12 @@ class Recording {
       // While the player is open: everything on its page.
       const page = this.playerPage();
       if (page) x.pp = this.text(JSON.stringify(page));
+      if (this.viewerCases) {
+        // What the viewer keeps, and while it is open what stands in it. Never a fingerprint: these are compared as numbers.
+        x.vs = JSON.stringify(this.viewerState());
+        const shown = this.viewerPage();
+        if (shown) x.vv = JSON.stringify(shown);
+      }
     }
     this.ops.push(x);
     return { ret, err, index: this.ops.length - 1 };
@@ -501,6 +540,8 @@ class Recording {
   async load() {
     // The toast of the page before is gone, and its Undo with it.
     this.undo = null;
+    this.fingers.clear();
+    this.plan = [];
     await this.step({ op: 'load' }, async () => { this.f = await this.w.load({ app: this.app }); });
     if (!this.case.deviceName && this.f) this.case.deviceName = this.f.store.inside.guessDeviceName();
   }
@@ -532,6 +573,35 @@ class Recording {
     const el = this.playerEl();
     if (el.hidden !== false) return null;
     return readPlayer(String(el.innerHTML), this.w.page.inPlace);
+  }
+
+  /** What stands in the viewer, or null while it is hidden. */
+  viewerPage() {
+    const v = this.w.page.viewer;
+    if (v.hidden) {
+      if (v.html !== '') throw new Error(`the viewer is hidden and still holds ${v.html}`);
+      return null;
+    }
+    return readViewer(v.html, v.figure, v.zoomed);
+  }
+
+  /**
+   * What the viewer keeps between two events, js/app.js's `vw`: the scale and
+   * the shift, where each finger is that it holds (in the order they came
+   * down), the pinch and the drag that are going on, when the last tap was
+   * and whether the fingers have moved since they came down. A number that
+   * is none is written as its name.
+   */
+  viewerState() {
+    const s = this.inside.vw;
+    const n = x => (Number.isFinite(x) ? x : String(x));
+    return [
+      n(s.s), n(s.x), n(s.y),
+      [...s.pts.values()].map(p => [p.x, p.y]),
+      s.pinch && [n(s.pinch.d), n(s.pinch.s), s.pinch.m.x, s.pinch.m.y],
+      s.drag && [s.drag.x, s.drag.y, n(s.drag.ox), n(s.drag.oy)],
+      s.lastTap, s.moved ? 1 : 0,
+    ];
   }
 
   /** The routine's buttons: on its own screen, and in the tab bar while a série is live. */
@@ -1273,6 +1343,38 @@ export function readPlayer(html, inPlace = []) {
 }
 
 /** What the classic app said last in its toast while `run` ran, or an empty text if it said nothing. */
+// ————— the viewer —————
+
+// All that openViewer of js/app.js writes into the viewer: the cross and the figure.
+const VIEWER_PAGE = new RegExp(`^<button class="v-close" data-v="close" aria-label="(?<close>[^"]*)">\\s*${DRAWING}\\s*</button>`
+  + '<img src="(?<src>[^"]*)" alt="(?<alt>[^"]*)" draggable="false">$');
+
+/**
+ * What stands in the open viewer, as a list:
+ *
+ *   ["close", label]  ["figure", "img/gen/<id>.webp", name]  ["box", width, height]
+ *   ["at", x, y, scale]  ["zoomed", 1 if it is]  ["rect", left, top, width, height]
+ *
+ * The cross and what a screen reader is told for it, the figure and its
+ * name, how large the figure is laid out, the transform the page took from
+ * the classic app, whether the viewer is marked as zoomed (which changes the
+ * pointer), and where all that puts the figure's box in the window.
+ *
+ * tests/classic-harness.test.cjs reads the same from a real page, where the
+ * box is the browser's own measure, and the Kotlin tests make the same from
+ * what the core says.
+ */
+export function readViewer(html, figure, zoomed) {
+  const g = html.match(VIEWER_PAGE)?.groups;
+  if (!g) throw new Error(`the viewer holds something this does not read: ${html}`);
+  if (g.src !== figure.src) throw new Error(`the viewer shows ${g.src}, and the stand-in page laid out ${figure.src}`);
+  const c = figure.getBoundingClientRect();
+  return [
+    ['close', g.close], ['figure', g.src, g.alt], ['box', figure.offsetWidth, figure.offsetHeight],
+    ['at', figure.drawn.x, figure.drawn.y, figure.drawn.s], ['zoomed', zoomed ? 1 : 0], ['rect', c.left, c.top, c.width, c.height],
+  ];
+}
+
 function said(rec, run) {
   const from = rec.w.page.said.length;
   run();
@@ -1495,9 +1597,12 @@ async function playerPageStep(rec, r, env) {
   return press(rec, r.weighted(usable.map(b => [likely(b), b])));
 }
 
-async function playerSteps(rec, r, env, steps) {
+// With `viewer`, a step is the viewer's whenever the viewer has something to do (viewerTurn). Without it, nothing
+// here is drawn from the random numbers that was not drawn before the viewer had cases of its own.
+async function playerSteps(rec, r, env, steps, viewer = false) {
   for (let n = 0; n < steps && !rec.cut; n++) {
     const i = rec.inside;     // of the page as it is now: a page that was opened again is another one
+    if (viewer && await viewerTurn(rec, r, env)) continue;
     if (i.player.open) { await playerPageStep(rec, r, env); continue; }
     if (r.chance(0.015)) {
       // The page goes away and comes back.
@@ -1583,6 +1688,398 @@ async function playerCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+// ————— family V: the image viewer —————
+
+// Windows the viewer's cases are in, [width, height] in CSS pixels: phones held upright, tablets
+// both ways, desktop windows, and a few that the figure just fits or just does not fill. Each is
+// at least as high as the figure is in it (see the top of this file, and zoomIn).
+const WINDOWS = [[390, 844], [320, 568], [414, 896], [600, 600], [768, 1024], [820, 1180], [1024, 768], [1280, 800], [1920, 1080], [767, 769], [391, 845]];
+
+// Where the cross stands: 38 pixels across, 14 from the top and from the right edge (.v-close in
+// css/style.css, on a device without a notch). It is round, and a finger on its corners is beside it.
+const crossOf = width => ({ x: width - 14 - 19, y: 14 + 19, r: 19 });
+
+/** A number of pixels inside a window of `most`: whole, a half, hundredths, or as fine as numbers go. */
+function someCoord(r, most) {
+  return r.weighted([[4, r.between(0, most - 1)], [2, r.between(0, most - 1) + 0.5], [3, Math.round(r.float() * (most - 1) * 100) / 100], [1, r.float() * (most - 1)]]);
+}
+
+/**
+ * How far from the cross's box a finger has to come down to be the viewer's
+ * in every browser. A browser takes a finger beside a button for one on it:
+ * Chromium up to 10 px beside the cross for a fingertip and up to 16 px for
+ * the widest finger it knows of. Whose finger it is in between is the
+ * browser's to say and not the classic app's, so no case goes there.
+ */
+const BESIDE_THE_CROSS = 20;
+
+/**
+ * Where a finger can come down: inside the window, and not on the cross or
+ * beside it, which takes its own taps. A screen says where a finger is in
+ * single precision, so that is what a place is given in.
+ */
+function landing(rec, p) {
+  const c = crossOf(rec.w.width);
+  const x = Math.min(Math.max(p.x, 0), rec.w.width - 0.25);
+  let y = Math.min(Math.max(p.y, 0), rec.w.height - 0.25);
+  if (Math.abs(x - c.x) <= c.r + BESIDE_THE_CROSS && Math.abs(y - c.y) <= c.r + BESIDE_THE_CROSS) y = c.y + c.r + BESIDE_THE_CROSS + 1;
+  return { x: Math.fround(x), y: Math.fround(y) };
+}
+
+/** A place in the window that is not on the cross, nor beside it. */
+function somePlace(r, rec) {
+  const c = crossOf(rec.w.width);
+  for (;;) {
+    const p = { x: someCoord(r, rec.w.width), y: someCoord(r, rec.w.height) };
+    if (Math.abs(p.x - c.x) > c.r + BESIDE_THE_CROSS || Math.abs(p.y - c.y) > c.r + BESIDE_THE_CROSS) return p;
+  }
+}
+
+/** A place on the cross, well inside its round edge. `at` is asked when the tap comes: the window may have changed by then. */
+function onTheCross(r, rec) {
+  const angle = r.float() * 2 * Math.PI;
+  const out = r.float() * 13;
+  return rec2 => {
+    const c = crossOf(rec2.w.width);
+    return { x: Math.round((c.x + Math.cos(angle) * out) * 10) / 10, y: Math.round((c.y + Math.sin(angle) * out) * 10) / 10 };
+  };
+}
+
+/** A place near another one, which may lie outside the window: a finger that the viewer holds is followed there. */
+const beside = (r, p, most) => ({ x: p.x + (r.float() * 2 - 1) * most, y: p.y + (r.float() * 2 - 1) * most });
+
+/** One event of a finger, as the viewer's listeners see it. */
+function fingerEvent(type, f, p, onCross = false) {
+  return { type, pointerId: f, clientX: p.x, clientY: p.y, target: { closest: selector => (onCross && selector === '[data-v="close"]' ? {} : null) }, preventDefault() {} };
+}
+
+/**
+ * A step that sends the viewer something, `pause` ms after the step before.
+ *
+ * The classic app measures its figure without asking whether it has one.
+ * With the viewer closed and a finger of it still down, it has none: the
+ * listener ends there with an error, which a browser notes and forgets. The
+ * step is then marked `broke`, and what the listener did before it stays done.
+ */
+function viewerEvent(rec, op, pause, send) {
+  rec.pause = pause;
+  return rec.step(op, () => {
+    try {
+      send();
+    } catch (e) {
+      if (e?.name !== 'TypeError' || !/getBoundingClientRect/.test(e.message) || !rec.w.page.viewer.hidden) throw e;
+      op.broke = 1;
+    }
+  });
+}
+
+/** A tap on the figure of the exercise on screen, which opens the viewer. `pause`: how long after the step before, or null for as chance has it. */
+async function zoomIn(rec, pause = null) {
+  const el = rec.playerEl();
+  const op = { op: 'p', act: 'zoom' };
+  rec.pause = pause;
+  await rec.step(op, () => {
+    if (!rec.playerButtons().some(b => b.act === 'zoom')) { op.absent = true; return; }
+    rec.w.page.fire(el, 'click', click(el, playerHit({ act: 'zoom' })));
+    const figure = rec.w.page.viewer.figure;
+    if (figure.offsetHeight > rec.w.height) throw new Error(`the figure is ${figure.offsetHeight} high in a window of ${rec.w.height}: the viewer's cases stay away from that`);
+    // How large the figure is by itself, which a screen learns when the picture has arrived.
+    op.nat = figure.natural;
+  });
+}
+
+/**
+ * Does one thing that was planned, if it can still be done. Answers false
+ * where it cannot, and then no step was taken: a finger that is to move has
+ * lifted meanwhile, or the viewer has closed before a new finger came.
+ *
+ * Time passes before the event (`pause`), and in that time the viewer can
+ * close by itself. So what needs the viewer on the screen looks again at
+ * the moment it is sent, and is marked absent if the viewer is gone: a
+ * browser sends that finger to whatever lies under it.
+ */
+async function viewerDo(rec, item) {
+  const page = rec.w.page;
+  const v = page.viewer;
+  const pause = typeof item.pause === 'function' ? item.pause(rec) : item.pause ?? 0;
+  const where = typeof item.at === 'function' ? item.at(rec) : item.at;
+  // A finger that comes down, and a mouse that passes, are in the window. A finger that is held is
+  // followed wherever it goes. The wheel says where it turned in whole pixels.
+  const at = !where ? where
+    : item.act === 'down' || item.act === 'stray' ? landing(rec, where)
+      : item.act === 'wheel' ? { x: Math.trunc(where.x), y: Math.trunc(where.y) }
+        : { x: Math.fround(where.x), y: Math.fround(where.y) };
+  switch (item.act) {
+    case 'down': {
+      if (v.hidden || rec.fingers.has(item.f)) return false;
+      const op = { op: 'v', act: 'down', f: item.f, x: at.x, y: at.y };
+      await viewerEvent(rec, op, pause, () => {
+        if (v.hidden) { op.absent = true; return; }
+        rec.fingers.set(item.f, at);
+        page.fire(v.el, 'pointerdown', fingerEvent('pointerdown', item.f, at));
+      });
+      return true;
+    }
+    case 'move': case 'up': case 'cancel': {
+      if (!rec.fingers.has(item.f)) return false;
+      const to = at ?? rec.fingers.get(item.f);
+      const type = item.act === 'move' ? 'pointermove' : item.act === 'up' ? 'pointerup' : 'pointercancel';
+      await viewerEvent(rec, { op: 'v', act: item.act, f: item.f, x: to.x, y: to.y }, pause, () => {
+        if (item.act === 'move') rec.fingers.set(item.f, to); else rec.fingers.delete(item.f);
+        page.fire(v.el, type, fingerEvent(type, item.f, to));
+      });
+      return true;
+    }
+    case 'stray': {
+      // A pointer the viewer does not hold: a mouse that passes over it, or one that lifts after
+      // going down somewhere else. It reaches the viewer only while the viewer is on the screen.
+      if (v.hidden) return false;
+      const type = item.kind === 'move' ? 'pointermove' : 'pointerup';
+      const op = { op: 'v', act: item.kind, f: 9, x: at.x, y: at.y };
+      await viewerEvent(rec, op, pause, () => {
+        if (v.hidden) { op.absent = true; return; }
+        page.fire(v.el, type, fingerEvent(type, 9, at));
+      });
+      return true;
+    }
+    case 'zoom':
+      // The figure on the player's page again, right after the viewer has closed.
+      if (!v.hidden || rec.fingers.size || !rec.inside.player.open) return false;
+      await zoomIn(rec, pause);
+      return true;
+    case 'wheel': {
+      if (v.hidden) return false;
+      // How far the wheel turned comes in single precision as well.
+      const op = { op: 'v', act: 'wheel', ctrl: item.ctrl ? 1 : 0, dy: Math.fround(item.dy), x: at.x, y: at.y };
+      await viewerEvent(rec, op, pause, () => {
+        if (v.hidden) { op.absent = true; return; }
+        page.fire(v.el, 'wheel', { ...fingerEvent('wheel', 0, at), ctrlKey: !!item.ctrl, deltaY: op.dy });
+      });
+      return true;
+    }
+    case 'cross': {
+      // A tap on the cross is all that a browser sends for it: the finger down, up, and the click.
+      if (v.hidden) return false;
+      const op = { op: 'v', act: 'close', x: at.x, y: at.y };
+      await viewerEvent(rec, op, pause, () => {
+        if (v.hidden) { op.absent = true; return; }
+        page.fire(v.el, 'pointerdown', fingerEvent('pointerdown', 8, at, true));
+        page.fire(v.el, 'pointerup', fingerEvent('pointerup', 8, at, true));
+        page.fire(v.el, 'click', fingerEvent('click', 8, at, true));
+      });
+      return true;
+    }
+    case 'escape':
+      await viewerEvent(rec, { op: 'key', key: 'Escape' }, pause, () => { rec.w.key('Escape'); });
+      return true;
+    case 'resize':
+      await viewerEvent(rec, { op: 'resize', w: item.w, h: item.h }, pause, () => { rec.w.resize(item.w, item.h); });
+      return true;
+    case 'wait':
+      await rec.step({ op: 'advance', ms: item.ms }, () => rec.w.advance(item.ms));
+      return true;
+    default:
+      throw new Error(`nothing planned is called ${item.act}`);
+  }
+}
+
+/**
+ * Plans the next gesture as the events a browser sends for it, one step
+ * each: `rec.plan`. A tap is a finger down and up, a double tap is two of
+ * them, a pinch is two fingers that go down, move in turn and lift.
+ *
+ * What decides in the classic app is when the last finger lifts: within
+ * 300 ms of the tap before it is a double tap, and 300 ms after a single
+ * tap the viewer closes, unless it is zoomed. So the times between the
+ * events are chosen here and not left to chance, and often to the very
+ * millisecond on which that turns.
+ */
+function planGesture(rec, r) {
+  const state = rec.inside.vw;
+  const zoomed = state.s > 1.01;
+  const free = [1, 2, 3, 4].filter(f => !rec.fingers.has(f));
+  const quick = () => r.weighted([[5, 0], [4, r.between(1, 40)], [2, r.between(40, 200)], [0.4, r.between(200, 600)]]);
+  const between = () => r.weighted([[3, r.between(0, 80)], [3, r.between(80, 280)], [2, r.between(300, 700)], [1, r.between(700, 3000)]]);
+  // Lifts so that the tap before it is 299, 300 or 301 ms old: the last moment of a double tap, and the first that is none.
+  const onTheEdge = add => rec2 => Math.max(0, rec2.inside.vw.lastTap + 300 + add - rec2.w.now);
+  const lift = () => (r.chance(0.2) ? onTheEdge(r.pick([-1, 0, 1])) : quick());
+  const tap = (f, p, first = between()) => [
+    { act: 'down', f, at: p, pause: first },
+    { act: 'up', f, at: r.chance(0.7) ? p : beside(r, p, 3), pause: lift() },
+  ];
+  const plan = rec.plan;
+  const f = free[0];
+  const p = somePlace(r, rec);
+
+  // With a keyboard at hand, Escape can come while a finger is down. The viewer closes under the
+  // finger, and what the finger does after that still reaches the viewer.
+  const escapeUnderIt = () => { if (r.chance(0.04)) plan.push({ act: 'escape', pause: quick() }); };
+  const kind = f === undefined ? 'rest' : r.weighted(zoomed ? [
+    [30, 'drag'], [18, 'pinch'], [12, 'double'], [14, 'wheel'], [8, 'tap'], [3, 'cross'], [2, 'escape'], [5, 'rest'], [2, 'resize'], [2, 'cancel'], [2, 'stray'], [1.5, 'again'],
+  ] : [
+    [28, 'double'], [24, 'pinch'], [15, 'wheel'], [7, 'tap'], [6, 'drag'], [3, 'cross'], [2, 'escape'], [7, 'rest'], [2, 'resize'], [2, 'cancel'], [2, 'stray'], [2.5, 'again'],
+  ]);
+
+  if (kind === 'tap') {
+    plan.push(...tap(f, p));
+  } else if (kind === 'double') {
+    // The second tap anywhere: the classic app asks when it came and not where.
+    const second = r.chance(0.7) ? beside(r, p, 12) : somePlace(r, rec);
+    const [down, up] = tap(f, second, r.weighted([[5, r.between(0, 120)], [3, r.between(120, 280)], [1, r.between(280, 420)]]));
+    plan.push(...tap(f, p), down);
+    escapeUnderIt();
+    plan.push(up);
+  } else if (kind === 'again') {
+    // A tap, and before its 300 ms are over the viewer is closed another way and opened again.
+    // The classic app goes on waiting: the viewer that was just opened closes by itself, and a
+    // tap on it that comes in time is taken for the second of two.
+    const soon = () => r.between(0, 110);
+    plan.push(...tap(f, p), r.chance(0.5) ? { act: 'escape', pause: soon() } : { act: 'cross', at: onTheCross(r, rec), pause: soon() }, { act: 'zoom', pause: soon() });
+    if (r.chance(0.6)) plan.push(...tap(f, somePlace(r, rec), r.weighted([[3, soon()], [1, r.between(110, 400)]])));
+    else if (r.chance(0.5)) plan.push({ act: 'wait', ms: r.between(100, 400) });
+  } else if (kind === 'drag') {
+    plan.push({ act: 'down', f, at: p, pause: between() });
+    escapeUnderIt();
+    let at = p;
+    for (let n = r.weighted([[2, 0], [3, 1], [4, r.between(2, 4)], [1, r.between(5, 9)]]); n > 0; n--) {
+      // Up to four pixels a finger has not moved. Then a little further, across the picture, or off the screen.
+      const far = r.weighted([[2, () => r.pick([0, 0.5, 2, 3.5, 4, 4.5, 5]) * r.pick([1, -1])], [5, () => r.between(-150, 150)], [1.5, () => r.between(-1800, 1800)]]);
+      at = { x: at.x + far(), y: at.y + far() };
+      plan.push({ act: 'move', f, at, pause: quick() });
+    }
+    plan.push({ act: 'up', f, at: r.chance(0.8) ? at : beside(r, at, 3), pause: lift() });
+  } else if (kind === 'pinch') {
+    const g = free[1] ?? f;
+    const q = r.chance(0.02) ? p : somePlace(r, rec);       // rarely both on one spot, which no hand does
+    plan.push({ act: 'down', f, at: p, pause: between() }, { act: 'down', f: g, at: q, pause: quick() });
+    escapeUnderIt();
+    // One finger moves at a time, away from the other or towards it, by a factor.
+    const stretch = which => rec2 => {
+      const [mine, other] = which === f ? [rec2.fingers.get(f), rec2.fingers.get(g)] : [rec2.fingers.get(g), rec2.fingers.get(f)];
+      if (!mine || !other) return mine ?? other ?? p;
+      const together = mine.x === other.x && mine.y === other.y;
+      // Two fingers on one spot are no distance apart, and the classic app divides by it. Where
+      // that has come about, the fingers often stay there for one more event.
+      const k = together && r.chance(0.4) ? 1
+        : r.weighted([[4, 1.05 + r.float() * 0.6], [4, 0.5 + r.float() * 0.45], [1.2, 2 + r.float() * 3], [1.2, 0.05 + r.float() * 0.35], [0.3, 0], [0.25, 1]]);
+      // A pressure that changes moves a finger nowhere, and a browser says so all the same.
+      if (k === 1) return mine;
+      if (k === 0) return other;
+      const from = together ? { x: other.x + r.between(20, 200), y: other.y + r.between(-200, 200) } : mine;
+      const turn = (r.float() * 2 - 1) * 12;
+      return { x: other.x + (from.x - other.x) * k + turn, y: other.y + (from.y - other.y) * k - turn };
+    };
+    const moves = r.weighted([[1, 0], [3, r.between(1, 2)], [5, r.between(3, 6)], [1, r.between(7, 12)]]);
+    for (let n = 0; n < moves; n++) plan.push({ act: 'move', f: r.chance(0.5) ? f : g, at: stretch(r.chance(0.5) ? f : g), pause: quick() });
+    if (free[2] !== undefined && r.chance(0.12)) {
+      // A third finger comes down. The classic app then does nothing until one of the three lifts.
+      const h = free[2];
+      plan.push({ act: 'down', f: h, at: somePlace(r, rec), pause: quick() }, { act: 'move', f: r.pick([f, g, h]), at: rec2 => beside(r, rec2.fingers.get(f) ?? p, 60), pause: quick() });
+      for (const x of r.shuffle([f, g, h])) plan.push({ act: 'up', f: x, pause: lift() }, ...(r.chance(0.4) ? [{ act: 'move', f: r.pick([f, g, h]), at: rec2 => beside(r, rec2.fingers.get(f) ?? rec2.fingers.get(g) ?? p, 40), pause: quick() }] : []));
+    } else {
+      const [first, last] = r.chance(0.5) ? [f, g] : [g, f];
+      plan.push({ act: 'up', f: first, pause: quick() });
+      // The finger that stays may move on. Nothing follows it: a drag begins with a finger that comes down alone.
+      if (r.chance(0.3)) plan.push({ act: 'move', f: last, at: rec2 => beside(r, rec2.fingers.get(last) ?? p, 80), pause: quick() });
+      plan.push({ act: 'up', f: last, pause: lift() });
+    }
+  } else if (kind === 'wheel') {
+    // Two fingers spreading on a trackpad arrive as the wheel with ctrl: small steps, many of them. A mouse sends large ones.
+    const sign = r.chance(0.6) ? -1 : 1;
+    const step = () => r.weighted([[4, Math.round(r.float() * 3000) / 100], [3, r.between(30, 120)], [1, r.between(180, 900)], [0.5, 0], [0.5, 180]]);
+    const turns = r.between(1, 5);
+    for (let n = 0; n < turns; n++) {
+      plan.push({ act: 'wheel', ctrl: !r.chance(0.12), dy: (r.chance(0.85) ? sign : -sign) * step(), at: r.chance(0.8) ? p : somePlace(r, rec), pause: n ? quick() : between() });
+    }
+  } else if (kind === 'cross') {
+    plan.push({ act: 'cross', at: onTheCross(r, rec), pause: between() });
+  } else if (kind === 'escape') {
+    plan.push({ act: 'escape', pause: between() });
+  } else if (kind === 'resize') {
+    const [w, h] = r.pick(WINDOWS.filter(([ww, hh]) => ww !== rec.w.width || hh !== rec.w.height));
+    plan.push({ act: 'resize', w, h, pause: between() });
+  } else if (kind === 'cancel') {
+    // The system takes the fingers away, as when a call comes in: every one of them at once.
+    const g = free[1];
+    plan.push({ act: 'down', f, at: p, pause: between() });
+    if (g !== undefined && r.chance(0.5)) plan.push({ act: 'down', f: g, at: somePlace(r, rec), pause: quick() });
+    if (r.chance(0.5)) plan.push({ act: 'move', f, at: beside(r, p, 60), pause: quick() });
+    plan.push({ act: 'cancel', f, pause: quick() });
+    if (g !== undefined) plan.push({ act: 'cancel', f: g, pause: 0 });
+  } else if (kind === 'stray') {
+    plan.push({ act: 'stray', kind: r.pick(['move', 'move', 'up']), at: p, pause: between() });
+  } else {
+    plan.push({ act: 'wait', ms: r.weighted([[4, r.between(1, 250)], [3, r.between(250, 320)], [3, r.between(320, 2500)], [1, r.between(2500, 20000)]]) });
+  }
+}
+
+/** One step of the viewer: the next event of the gesture that was begun, or the first of a new one. */
+async function viewerStep(rec, r, env) {
+  for (let tries = 0; tries < 3; tries++) {
+    while (rec.plan.length) if (await viewerDo(rec, rec.plan.shift())) return;
+    const v = rec.w.page.viewer;
+    if (v.hidden) {
+      // The viewer closed under a finger that it holds. The finger may move, and it lifts.
+      if (!rec.fingers.size) break;
+      for (const f of r.shuffle([...rec.fingers.keys()])) {
+        if (r.chance(0.4)) rec.plan.push({ act: 'move', f, at: rec2 => beside(r, rec2.fingers.get(f), 50), pause: r.between(0, 120) });
+        rec.plan.push({ act: r.chance(0.1) ? 'cancel' : 'up', f, pause: r.weighted([[4, r.between(0, 150)], [3, r.between(150, 420)], [1, r.between(420, 2000)]]) });
+      }
+    } else if (r.chance(0.06)) {
+      // Something else happens meanwhile: time passes with the phone locked, or what is stored changes.
+      if (r.chance(0.6)) { await passTime(rec, r); return; }
+      const p = rec.inside.player;
+      const ex = p.open ? p.list[p.idx] : r.pick(env.favorites);
+      const patch = { mode: r.pick(['reps', 'time']) };
+      await rec.step({ op: 'setPref', ex, patch }, () => { rec.store.setPref(ex, rec.w.value(JSON.stringify(patch))); });
+      return;
+    } else {
+      planGesture(rec, r);
+    }
+  }
+  await passTime(rec, r);
+}
+
+/**
+ * In the viewer's cases: is this step the viewer's? It is while the viewer
+ * is open, while a finger that it holds is still down, and, with the player
+ * open, when the figure on the player's page is tapped now.
+ */
+async function viewerTurn(rec, r, env) {
+  const v = rec.w.page.viewer;
+  if (!v.hidden || rec.fingers.size || rec.plan.length) { await viewerStep(rec, r, env); return true; }
+  if (r.chance(0.02)) {
+    // Escape with no viewer open is for History's sheet, and there is none either. And a phone is turned at any time.
+    if (r.chance(0.5)) await viewerDo(rec, { act: 'escape', pause: null });
+    else { const [w, h] = r.pick(WINDOWS); await viewerDo(rec, { act: 'resize', w, h, pause: null }); }
+    return true;
+  }
+  if (!rec.inside.player.open) return false;
+  // The figure stands on the page of an exercise. After the last exercise there is none to tap.
+  const shows = rec.playerButtons().some(b => b.act === 'zoom');
+  if (!r.chance(shows ? 0.3 : 0.06)) return false;
+  await zoomIn(rec);
+  return true;
+}
+
+/** Not every device is a phone held upright: nearly half of the viewer's cases run in another window, from their start. */
+function anotherWindow(rec, r) {
+  if (!r.chance(0.45)) return;
+  const [w, h] = r.pick(WINDOWS);
+  rec.case.window = [w, h];
+  rec.w.width = w;
+  rec.w.height = h;
+}
+
+async function viewerCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, viewer: true, ...options });
+  anotherWindow(rec, r);
+  await rec.load();
+  if (!rec.cut && !rec.gridShowing()) throw new Error(`${id}: the page has started and the stand-in shows no grid`);
+  await playerSteps(rec, r, env, r.between(40, 110), true);
+  return rec.finish();
+}
+
 // ————— the whole Corpo routine —————
 
 /**
@@ -1648,11 +2145,12 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || !!options.player || env.index % 2 === 1;
-  const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose });
+  const app = !!options.grid || !!options.player || !!options.viewer || env.index % 2 === 1;
+  const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose, viewer: !!options.viewer });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
   rec.w.now = env.now;
+  if (options.viewer) anotherWindow(rec, r);
   await rec.load();
   await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
   await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
@@ -1665,7 +2163,8 @@ async function backupCase(classic, r, env, id, options) {
   if (app) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
-    if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
+    if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
+    else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
   } else {
     await storeSteps(rec, r, env, r.between(20, 60));
@@ -1690,7 +2189,10 @@ async function madeBackup(classic, r, env) {
 
 // ————— all of them —————
 
-const FAMILY_SALT = { S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593 };
+const FAMILY_SALT = {
+  S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
+  V: 0x6a09e667, W: 0x510e527f,
+};
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
 export async function makeCase(classic, seed, family, n, options = {}) {
@@ -1703,9 +2205,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'C') return corpoCase(classic, r, env, id, { ...options, reloads: n % 2 === 1 });
   if (family === 'G') return gridCase(classic, r, env, id, options);
   if (family === 'P') return playerCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H' || family === 'Q') {
+  if (family === 'V') return viewerCase(classic, r, env, id, options);
+  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W') {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

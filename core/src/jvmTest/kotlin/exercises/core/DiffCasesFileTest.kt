@@ -14,7 +14,15 @@ import kotlin.test.fail
  * and those that start from a real backup file where one was given.
  */
 class DiffCasesFileTest {
-    private class Tally(val cases: Int, val steps: Int, val kinds: Map<String, Int>, val pages: Int, val closingPages: Int)
+    /**
+     * What a file of cases held. `kinds` counts steps, and under a name that
+     * begins with "a case with" it counts cases in which that came about at
+     * least once ([DiffReplay.reached]).
+     */
+    private class Tally(
+        val cases: Int, val steps: Int, val kinds: Map<String, Int>, val pages: Int, val closingPages: Int,
+        val views: Int = 0, val zoomedViews: Int = 0,
+    )
 
     private fun replay(name: String): Tally {
         val file = File(DiffFiles.dir, name)
@@ -22,6 +30,8 @@ class DiffCasesFileTest {
         var steps = 0
         var pages = 0
         var closingPages = 0
+        var views = 0
+        var zoomedViews = 0
         val kinds = HashMap<String, Int>()
         val wrong = ArrayList<String>()
         GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -33,13 +43,20 @@ class DiffCasesFileTest {
                 steps += replay.steps
                 pages += replay.pages
                 closingPages += replay.closingPages
+                views += replay.views
+                zoomedViews += replay.zoomedViews
                 for ((kind, n) in replay.kinds) kinds[kind] = (kinds[kind] ?: 0) + n
+                for (what in replay.reached) kinds["a case with $what"] = (kinds["a case with $what"] ?: 0) + 1
                 if (problem != null) wrong.add(problem)
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of $cases cases in $name disagree with the classic app. The first:\n" + wrong.take(8).joinToString("\n\n"))
-        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps")
-        return Tally(cases, steps, kinds, pages, closingPages)
+        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps" + (if (views > 0) ", the viewer open at $views" else ""))
+        if (System.getProperty("exercises.diff.tally") != null) {
+            println("  per case: " + kinds.entries.sortedBy { it.key }.joinToString { "\"${it.key}\" to ${"%.3f".format(it.value.toDouble() / cases)}" })
+            println("  per case: pages ${pages.toDouble() / cases}, closing pages ${closingPages.toDouble() / cases}, views ${views.toDouble() / cases}, zoomed views ${zoomedViews.toDouble() / cases}")
+        }
+        return Tally(cases, steps, kinds, pages, closingPages, views, zoomedViews)
     }
 
     /**
@@ -115,6 +132,42 @@ class DiffCasesFileTest {
         )
     }
 
+    /**
+     * The same for the cases on the image viewer. A step count says how
+     * often a finger did something. Whether the rare situations came about
+     * is counted in cases, because one case that reaches such a situation
+     * stays in it for many steps: a count of steps would say more about that
+     * one case than about the file.
+     */
+    private fun assertTheViewerWasUsed(name: String, tally: Tally) {
+        // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
+        assertItsShare(
+            name, tally,
+            mapOf(
+                "p zoom" to 3.6, "v down" to 16.5, "v move" to 17.2, "v up" to 15.4, "v wheel" to 6.2, "v cancel" to 0.47, "v close" to 0.53,
+                "key" to 0.95, "resize" to 0.48, "advance" to 3.0,
+                "v down absent" to 0.62, "v wheel absent" to 0.094,
+                "a step that came after the viewer had closed by itself" to 0.75,
+                "a case with zoomed" to 0.99, "a case with an edge at the window's edge" to 0.93, "a case with at the most" to 0.53,
+                "a case with a double tap" to 0.90, "a case with a pinch" to 0.95, "a case with a pinch at the most" to 0.41,
+                "a case with a drag" to 0.76,
+                "a case with closed by the wait" to 0.72, "a case with a wait that ended on a zoomed figure" to 0.76,
+                "a case with closed under a finger" to 0.36, "a case with Escape under a finger" to 0.28,
+                "a case with three fingers" to 0.28, "a case with broke off" to 0.20, "a case with no number" to 0.090,
+                "a case with another window" to 0.45,
+            ),
+            together = "a step that came after the viewer had closed by itself" to { kind -> kind.startsWith("v ") && kind.endsWith(" absent") },
+            look = "The cases may have stopped reaching the viewer: look at what a case does (node tools/diff-gen.mjs --explain V00000).",
+        )
+        // A case usually has the viewer open at 59 of its steps, and the figure larger than it fits at 31 of them.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
+        assertTrue(
+            tally.views >= 59 * share * tally.cases && tally.zoomedViews >= 31 * share * tally.cases,
+            "$name: the viewer was compared at ${tally.views} steps of ${tally.cases} cases, with the figure larger than it fits at ${tally.zoomedViews}. " +
+                "${59 * tally.cases} and ${31 * tally.cases} are usual.",
+        )
+    }
+
     /** How many cases the build asked for. The milestone asks for 10,000. */
     private val asked: Int get() = System.getProperty("exercises.diff.cases")?.toInt() ?: 10_000
 
@@ -145,6 +198,18 @@ class DiffCasesFileTest {
         val tally = replay("player.jsonl.gz")
         assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
         if (tally.cases >= 40) assertThePlayerWasUsed("player.jsonl.gz", tally)
+    }
+
+    /**
+     * The image viewer, opened by a tap on the player's figure: fingers that
+     * go down, move and lift one event at a time, the wheel, Escape, the
+     * cross, a window that changes its size, and time. After every step what
+     * the viewer keeps and what it shows are compared with the classic app's.
+     */
+    @Test fun theViewerAgreesWithTheClassicApp() {
+        val tally = replay("viewer.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        if (tally.cases >= 40) assertTheViewerWasUsed("viewer.jsonl.gz", tally)
     }
 
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {
@@ -185,5 +250,15 @@ class DiffCasesFileTest {
         val tally = replay("export-player.jsonl.gz")
         assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
         assertThePlayerWasUsed("export-player.jsonl.gz", tally)
+    }
+
+    @Test fun theViewerFromARealBackupFileAgrees() {
+        if (!File(DiffFiles.dir, "export-viewer.jsonl.gz").exists()) {
+            println("export-viewer.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
+            return
+        }
+        val tally = replay("export-viewer.jsonl.gz")
+        assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
+        assertTheViewerWasUsed("export-viewer.jsonl.gz", tally)
     }
 }

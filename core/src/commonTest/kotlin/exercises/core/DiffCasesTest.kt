@@ -7,9 +7,9 @@ import kotlin.test.fail
 /**
  * The share of the differential cases that is compiled into the tests, so
  * that it also runs where the code will run: as WebAssembly. The JVM tests
- * read the full set from files. The share is the first small cases of four
- * families: the data functions, the whole app, the Exercises screen and the
- * player.
+ * read the full set from files. The share is the first small cases of five
+ * families: the data functions, the whole app, the Exercises screen, the
+ * player and the image viewer.
  */
 class DiffCasesTest {
     @Test fun theBuiltInCasesAgreeWithTheClassicApp() {
@@ -17,22 +17,31 @@ class DiffCasesTest {
         var steps = 0
         var pages = 0
         var closingPages = 0
+        var views = 0
+        var zoomedViews = 0
         val wrong = DiffFixture.cases.mapNotNull { line ->
             DiffReplay(line).let { replay ->
                 replay.run().also {
                     steps += replay.steps
                     pages += replay.pages
                     closingPages += replay.closingPages
+                    views += replay.views
+                    zoomedViews += replay.zoomedViews
                 }
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of ${DiffFixture.cases.size} cases disagree:\n" + wrong.take(5).joinToString("\n"))
-        println("built-in cases: ${DiffFixture.cases.size} cases, $steps steps agree with the classic app, the player's page among them at $pages steps ($closingPages after the last exercise)")
+        println(
+            "built-in cases: ${DiffFixture.cases.size} cases, $steps steps agree with the classic app, the player's page among them at $pages steps " +
+                "($closingPages after the last exercise), the viewer open at $views ($zoomedViews with the figure larger than it fits)",
+        )
         // The share usually has the player open at three to five steps a case. With none, this target would say nothing about the page.
         assertTrue(
             pages >= 2 * DiffFixture.cases.size && closingPages >= 1,
             "the player's page was compared at $pages steps of ${DiffFixture.cases.size} cases, and the page after the last exercise at $closingPages",
         )
+        // The six or eight cases on the viewer usually have it open at 250 steps, with the figure larger than it fits at 100.
+        assertTrue(views >= 40 && zoomedViews >= 5, "the viewer was compared at $views steps, with the figure larger than it fits at $zoomedViews")
     }
 
     /** Every hold and rest of all four séries, with the clock ticking four times a second. */

@@ -42,7 +42,10 @@ class App(
     }
 
     val rules = Rules(store, playerEffects.haptics, toast)
-    val player = PlayerEngine(store, rules, clock, playerEffects, toast)
+
+    /** The figure of an exercise full screen, which a tap on the player's figure opens. */
+    val viewer = Viewer(clock)
+    val player = PlayerEngine(store, rules, clock, playerEffects, toast, viewer)
     val routine = RoutineEngine(store, clock, routineEffects, toast)
     val screens = Screens()
     val grid = Grid(screens, store, rules, player)
@@ -57,18 +60,25 @@ class App(
 
     /**
      * Nothing is going on that a new start would take away: no exercise is
-     * open in the player, no série of the routine is in its player, and no
-     * message still offers an Undo. This is the app's answer to the shell,
-     * which starts a waiting build only when it is true.
+     * open in the player, no figure is being looked at in the viewer, no
+     * série of the routine is in its player, and no message still offers an
+     * Undo. This is the app's answer to the shell, which starts a waiting
+     * build only when it is true.
      */
-    fun quiet(): Boolean = player.state.value == null && routine.state.value == null && toast.state.value?.undo == null
+    fun quiet(): Boolean =
+        player.state.value == null && viewer.state.value == null && routine.state.value == null && toast.state.value?.undo == null
 
-    /** A countdown is running, so [tick] is wanted about four times a second. */
+    /**
+     * A countdown is running, so [tick] is wanted about four times a second.
+     * The viewer's wait after a single tap is not counted here: it is short
+     * and ends at a moment that the viewer names ([ViewerState.settlesAt]).
+     */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 
-    /** Lets time pass, in the player and in the routine. Does nothing where nothing runs. */
+    /** Lets time pass, in the player, in the viewer and in the routine. Does nothing where nothing runs. */
     fun tick() {
         player.tick()
+        viewer.tick()
         routine.tick()
     }
 

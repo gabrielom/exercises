@@ -1,6 +1,7 @@
 package exercises.core
 
 import exercises.core.fakes.FakeClock
+import exercises.core.fakes.FakeHistory
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
@@ -126,6 +127,15 @@ internal class DiffReplay(line: String) {
     /** What the last long press on the weight asked, for the step to answer with. */
     private var asked: KeypadState? = null
 
+    /**
+     * The browser's trail under the page. The classic app has none of its
+     * own doing, so no case says anything of it: it is here to be kept in
+     * step by the core at every step of every case ([trailAgrees]). A page
+     * that is opened again finds it as the page before left it.
+     */
+    private val trail = FakeHistory()
+    private lateinit var wayBack: WayBack
+
     /** The cases on the image viewer begin with V, and with W where they start from a real backup file. */
     private val viewerCase = id.startsWith("V") || id.startsWith("W")
 
@@ -195,6 +205,7 @@ internal class DiffReplay(line: String) {
 
         // The ticks of the clock that fell before this step, in the order they came.
         (op["ticks"] as? JsonString)?.let { ticks(op, it.value) }
+        trail.land()
         clock.now = number(op, "at").toLong()
 
         var answer: String? = null
@@ -256,6 +267,7 @@ internal class DiffReplay(line: String) {
                 if (player.state.value?.page is ClosingPage) closingPages++
             }
             if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
+            trailAgrees()?.let { return it }
         }
         return null
     }
@@ -365,12 +377,46 @@ internal class DiffReplay(line: String) {
             scroll = ScrollMemory(screens, 0.0)
             grid = Grid(screens, store, rules, player)
             theme = Theme(store, toast)
+            // As the app does it (App.kt): the trail hears of what comes on and goes, and of a browser that has walked.
+            wayBack = WayBack(trail, clock) { player.over() }
+            player.comeOrGone = wayBack::settle
+            trail.went = { wayBack.went() }
+            wayBack.settle()
         }
+    }
+
+    /**
+     * Back is v2's own, and the classic app has nothing to hold it to. What
+     * has to be true after every step all the same: once the browser has
+     * walked where it was asked to, it stands on an entry that is as deep
+     * as the app, and its walking has closed nothing and left the app
+     * nowhere. A browser walks within a moment, so here it has walked before
+     * the next thing happens ([ticks], [step]); a walk that is still to come
+     * when something else happens is held by WayBackTest.
+     */
+    private fun trailAgrees(): String? {
+        val open = player.over().map { it.name }
+        trail.land()
+        val after = player.over().map { it.name }
+        if (after != open) return "the browser's walk back closed something: on top were $open, and now $after"
+        if (trail.left) return "the browser was walked back past the entry the page began on"
+        if (trail.depth() != open.size) return "the browser stands on an entry that says ${trail.depth()}, and on top are $open"
+        for (asked in trail.log) {
+            val kind = when (asked.substringBefore(' ')) {
+                "push" -> "an entry for what came on"
+                "go" -> "a walk back over what went"
+                else -> "an entry written over at a start"
+            }
+            kinds[kind] = (kinds[kind] ?: 0) + 1
+        }
+        trail.log.clear()
+        return null
     }
 
     private fun ticks(op: JsonObject, list: String) {
         val from = number(op, "t0").toLong()
         for (tick in list.split(',')) {
+            trail.land()
             clock.now = from + tick.substring(1).toLong()
             when (tick[0]) {
                 'r' -> routine.tick()

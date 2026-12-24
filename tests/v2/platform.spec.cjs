@@ -423,6 +423,375 @@ test('the page: a key pressed on a link, a button or a field is theirs, and they
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— the browser's trail —————
+//
+// What the core's way back asks of the browser (BrowserHistory in platform/).
+// The classic app asks its browser nothing of the kind, so no code of its own
+// runs beside this.
+//
+// An entry is made here as the app makes it, at a tap: a real press of the
+// mouse on the page's button. What a browser does with an entry that no touch
+// made is another matter, and the last test of this part looks at it.
+
+// One call into the probe, made by the page itself at a real tap on its button.
+async function atATap(page, what, a = '') {
+  await page.evaluate(([what, a]) => {
+    const button = document.getElementById('tap');
+    if (!button.asks) button.addEventListener('click', () => { button.answer = globalThis.__probe.run(...button.asks); });
+    button.asks = [what, a];
+    button.answer = undefined;
+  }, [what, String(a)]);
+  await page.click('#tap');
+  return page.evaluate(() => document.getElementById('tap').answer);
+}
+
+// How deep the browser stood each time it said it had walked, since the last
+// asking, once it has said so at least so many times.
+async function walked(page, atLeast = 1) {
+  const heard = [];
+  await expect.poll(async () => {
+    const more = await run(page, 'history.walks');
+    if (more) heard.push(...more.split(' '));
+    return heard.length;
+  }, { message: 'the browser says that it has walked' }).toBeGreaterThanOrEqual(atLeast);
+  return heard.join(' ');
+}
+
+const trail = page => page.evaluate(() => ({ says: history.state, length: history.length, address: location.href }));
+
+test('the trail: an entry says how deep it is under the address the page has, and the page hears of every walk and of nothing else', async ({ page, server, seen }) => {
+  await open(page, server);
+  const first = await trail(page);
+  expect(first.says, 'the entry a page is opened on says nothing').toBeNull();
+  expect(await run(page, 'history.depth'), 'which is as deep as nothing').toBe('0');
+
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  expect(await run(page, 'history.depth')).toBe('2');
+  expect(await trail(page), 'two entries more, and the address as it was').toEqual({ says: { exv2: { depth: 2 } }, length: first.length + 2, address: first.address });
+  expect(await run(page, 'history.walks'), 'an entry that is made is no walk').toBe('');
+
+  await page.goBack();
+  expect(await walked(page), 'the browser\'s Back').toBe('1');
+  expect(await run(page, 'history.depth')).toBe('1');
+  await page.goBack();
+  expect(await walked(page)).toBe('0');
+  expect((await trail(page)).says, 'the first entry still says nothing').toBeNull();
+  await page.goForward();
+  expect(await walked(page), 'and its Forward').toBe('1');
+
+  // A new entry takes the place of what came after the one the page stands on.
+  expect(await atATap(page, 'history.push', 7)).toBe('true');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 7 } }, length: first.length + 2, address: first.address });
+  expect(await run(page, 'history.walks')).toBe('');
+
+  // No entry is as deep as nothing or deeper than anything of the app could lie, and none is made that says so.
+  for (const depth of [0, -1, 100]) expect(await atATap(page, 'history.push', depth), `an entry ${depth} deep`).toBe('false');
+  for (const depth of [-1, 100]) expect(await run(page, 'history.mark', depth), `an entry written over as ${depth} deep`).toBe('false');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 7 } }, length: first.length + 2, address: first.address });
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a walk that the app asks for happens a moment later, only ever back, and never loads the page again', async ({ page, server, seen }) => {
+  await open(page, server);
+  for (const depth of [1, 2, 3]) expect(await atATap(page, 'history.push', depth)).toBe('true');
+  await page.evaluate(() => { globalThis.__samePage = true; });
+
+  // Asked for, and not there yet: a browser walks once the script that asked has ended. So the core waits to hear of it.
+  expect(await page.evaluate(() => [globalThis.__probe.run('history.go', '-2'), globalThis.__probe.run('history.depth')])).toEqual(['true', '3']);
+  expect(await walked(page)).toBe('1');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // 0 would load the page again, and forward is nobody's wish: neither reaches the browser.
+  for (const by of [0, 1, 2]) expect(await run(page, 'history.go', by), `a walk by ${by}`).toBe('false');
+  // Where the browser lists the page's entries, it is not asked for a walk that would end before the first of them.
+  // Without that list a browser is asked, and WebKit then walks as far as it can, off this page: that is not tried.
+  const lists = await page.evaluate(() => !!globalThis.navigation && !!globalThis.navigation.currentEntry && typeof globalThis.navigation.entries === 'function');
+  if (lists) {
+    for (const by of [-2, -3, -50]) expect(await run(page, 'history.go', by), `a walk by ${by} from the second entry`).toBe('false');
+    expect(await page.evaluate(() => globalThis.navigation.entries().slice(-4).map(entry => entry.sameDocument)), 'the page\'s own four entries, by the browser\'s word').toEqual([true, true, true, true]);
+  }
+  expect(await run(page, 'history.go', -1)).toBe('true');
+  expect(await walked(page), 'one walk was heard, the one that was asked for').toBe('0');
+  expect(await page.evaluate(() => globalThis.__samePage), 'and the page is the page it was').toBe(true);
+  expect(page.url()).toBe(address(server));
+  if (lists) expect(await run(page, 'history.go', -1), 'before the first entry of the page lies another page, or nothing').toBe('false');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a walk that would end on another page of the site is not asked for, where the browser can tell', async ({ page, server, seen, browserName }) => {
+  // Another page of the same site lies before the app's in the trail, as the classic app's does for whoever came from it by a link.
+  await page.goto(address(server) + '?before');
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  await page.evaluate(() => { globalThis.__samePage = true; });
+  const lists = await page.evaluate(() => !!globalThis.navigation && !!globalThis.navigation.currentEntry && typeof globalThis.navigation.entries === 'function');
+  console.log(`[${browserName}] this browser ${lists ? 'lists the entries of its trail, and says which are the page\'s' : 'keeps no list of the entries of its trail for a page to read'}`);
+  if (lists) {
+    expect(await page.evaluate(() => globalThis.navigation.entries().slice(-4).map(entry => entry.sameDocument)), 'the page before, and the page\'s own three').toEqual([false, true, true, true]);
+    for (const by of [-3, -4]) expect(await run(page, 'history.go', by), `a walk by ${by} from the page's third entry`).toBe('false');
+    expect(await run(page, 'history.go', -2), 'as far as the page\'s first entry').toBe('true');
+    expect(await walked(page)).toBe('0');
+    expect(await run(page, 'history.go', -1), 'the entry before is another page\'s').toBe('false');
+    expect(await run(page, 'history.walks'), 'and no walk follows a no').toBe('');
+    expect(await page.evaluate(() => globalThis.__samePage), 'the page is the page it was').toBe(true);
+    expect(page.url()).toBe(address(server));
+  } else {
+    // A browser that keeps no such list is asked, and walks: the page before stands there again. The core asks for
+    // no such walk while its count of the entries is right, and this browser has no second word on it.
+    expect(await run(page, 'history.go', -3)).toBe('true');
+    await page.waitForURL(url => url.search === '?before');
+    await until(page, () => document.getElementById('state').textContent === 'ready');
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: an entry that says nothing, or something else, is as deep as nothing, and what else an entry says is kept', async ({ page, server, seen }) => {
+  await open(page, server);
+  const depthOf = says => page.evaluate(says => { history.replaceState(says, ''); return globalThis.__probe.run('history.depth'); }, says);
+  const nothing = [null, 'text', 7, true, [1], {}, { exv2: 3 }, { exv2: null }, { exv2: 'deep' }, { exv2: [2] }, { exv2: {} }, { exv2: { depth: '2' } },
+    { exv2: { depth: 1.5 } }, { exv2: { depth: -1 } }, { exv2: { depth: 0 } }, { exv2: { depth: 100 } }, { exv2: { depth: 1e9 } }, { exv2: { depth: null } },
+    { depth: 2 }, { other: { depth: 2 } }];
+  for (const says of nothing) expect(await depthOf(says), JSON.stringify(says)).toBe('0');
+  for (const depth of [1, 2, 99]) expect(await depthOf({ exv2: { depth } }), `${depth} deep`).toBe(String(depth));
+  expect(await depthOf({ exv2: { depth: 4, more: 'x' }, theirs: 1 }), 'with more beside it').toBe('4');
+
+  // Written over: the depth, and nothing else that the entry says.
+  await page.evaluate(() => history.replaceState({ theirs: 'kept', exv2: { depth: 5, more: 'x' } }, ''));
+  expect(await run(page, 'history.mark', 0)).toBe('true');
+  expect((await trail(page)).says).toEqual({ theirs: 'kept', exv2: { depth: 0, more: 'x' } });
+  expect(await run(page, 'history.depth')).toBe('0');
+  expect(await run(page, 'history.mark', 3)).toBe('true');
+  expect((await trail(page)).says).toEqual({ theirs: 'kept', exv2: { depth: 3, more: 'x' } });
+  // An entry that says something of another shape says only the depth afterwards.
+  for (const says of [null, 'text', [1, 2], { exv2: 'deep' }]) {
+    await page.evaluate(says => history.replaceState(says, ''), says);
+    expect(await run(page, 'history.mark', 1), JSON.stringify(says)).toBe('true');
+    expect((await trail(page)).says, JSON.stringify(says)).toEqual({ exv2: { depth: 1 } });
+  }
+  expect(await run(page, 'history.walks'), 'writing on an entry is no walk').toBe('');
+  expect((await trail(page)).address).toBe(address(server));
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: what an entry says outlives the page, and a page that is loaded again finds its trail as it was', async ({ page, server, seen }) => {
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  const before = await trail(page);
+  await page.reload();
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  expect(await run(page, 'history.depth'), 'the page that was loaded again stands on the entry it stood on').toBe('2');
+  expect(await trail(page)).toEqual(before);
+  expect(await run(page, 'history.walks'), 'and a load is no walk').toBe('');
+
+  // Back from there: the entry below, which the page before made. Whether the browser walks there within the page
+  // or loads the page again for it is the browser's choice. Either way the page then stands on an entry that says 1.
+  await page.evaluate(() => { globalThis.__samePage = true; });
+  await page.goBack();
+  await until(page, () => !!globalThis.__probe && globalThis.__probe.run('history.depth') === '1');
+  const same = await page.evaluate(() => globalThis.__samePage === true);
+  console.log(`[${test.info().project.name}] Back onto an entry that the page made before it was loaded again: ${same ? 'a walk within the page' : 'the page is loaded again'}`);
+  if (same) expect(await walked(page), 'a walk within the page is heard').toBe('1');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: an address changed by hand is an entry that says nothing, and the page hears of it', async ({ page, server, seen }) => {
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  const before = await trail(page);
+  await page.evaluate(() => { location.hash = 'elsewhere'; });
+  expect(await walked(page)).toBe('0');
+  expect(await trail(page)).toEqual({ says: null, length: before.length + 1, address: before.address + '#elsewhere' });
+  await page.goBack();
+  expect(await walked(page)).toBe('1');
+  expect((await trail(page)).address).toBe(before.address);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a browser that refuses says so through the module, and nothing is thrown', async ({ page, server, seen, browserName }) => {
+  await open(page, server);
+  // An entry to walk back over, made while the browser still makes one: a walk from the page's first entry would
+  // not reach the browser at all, where it lists its entries.
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  // Replaced on the prototype, where WebKit keeps what a test puts in the browser's place.
+  await page.evaluate(() => {
+    const real = { push: History.prototype.pushState, replace: History.prototype.replaceState, go: History.prototype.go };
+    globalThis.__history = { real, calls: [] };
+    const refuse = name => function () { globalThis.__history.calls.push(name); throw new DOMException('Attempt to use history.' + name + '() more than 100 times per 30 seconds', 'SecurityError'); };
+    History.prototype.pushState = refuse('pushState');
+    History.prototype.replaceState = refuse('replaceState');
+    History.prototype.go = refuse('go');
+  });
+  expect(await run(page, 'history.push', 2), 'an entry that the browser throws at').toBe('false');
+  expect(await run(page, 'history.mark', 0)).toBe('false');
+  expect(await run(page, 'history.go', -1), 'a walk that the browser throws at').toBe('false');
+  expect(await page.evaluate(() => globalThis.__history.calls), 'each was asked of the browser, once').toEqual(['pushState', 'replaceState', 'go']);
+  expect(await trail(page), 'and the page stands where it stood').toMatchObject({ says: { exv2: { depth: 1 } } });
+  expect(await run(page, 'history.walks'), 'with no walk heard of').toBe('');
+
+  // A browser that does nothing and says nothing, as Chromium did with a page that asked too often.
+  await page.evaluate(() => { History.prototype.pushState = function () {}; History.prototype.replaceState = function () {}; });
+  expect(await run(page, 'history.push', 2), 'an entry that was not made').toBe('false');
+  expect(await run(page, 'history.mark', 3)).toBe('false');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // One that will not say what an entry says.
+  await page.evaluate(() => {
+    History.prototype.pushState = globalThis.__history.real.push;
+    Object.defineProperty(History.prototype, 'state', { configurable: true, get() { throw new DOMException('no', 'SecurityError'); } });
+  });
+  expect(await run(page, 'history.depth'), 'an entry that cannot be asked is as deep as nothing').toBe('0');
+  expect(await run(page, 'history.push', 1), 'and one that cannot be asked afterwards counts as not made').toBe('false');
+
+  // The real browser, asked more often than any app asks: every answer is true to where the page stands.
+  await page.goto(address(server) + '?again');
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  const asked = await page.evaluate(() => {
+    const answers = [];
+    for (let i = 0; i < 120; i++) {
+      const depth = i % 99 + 1;
+      const made = globalThis.__probe.run('history.push', String(depth));
+      const says = history.state && history.state.exv2 ? history.state.exv2.depth : 0;
+      answers.push([made, depth, says]);
+    }
+    return answers;
+  });
+  const made = asked.filter(([answer]) => answer === 'true');
+  const refused = asked.filter(([answer]) => answer === 'false');
+  expect(made.length + refused.length, 'a plain yes or no each time').toBe(120);
+  for (const [, depth, says] of made) expect(says, 'an entry that was made says its depth').toBe(depth);
+  let last = 0;
+  for (const [answer, depth, says] of asked) {
+    if (answer === 'true') last = depth;
+    else expect(says, 'after a refusal the page stands where it stood').toBe(last);
+  }
+  console.log(`[${browserName}] 120 entries asked for in a row: ${made.length} made, ${refused.length} refused`);
+  if (browserName === 'webkit') expect(refused.length, 'WebKit refuses a page that asks more than a hundred times in half a minute').toBeGreaterThan(0);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the way back on a real browser: Back closes what is on top, and what the app closes by itself is walked back over', async ({ page, server, seen }) => {
+  await open(page, server);
+  await run(page, 'way.start');
+  const first = await trail(page);
+  expect(first.says, 'a start on a fresh entry writes nothing on it').toBeNull();
+
+  await atATap(page, 'way.on', 'player');
+  await atATap(page, 'way.on', 'figure');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 2 } }, length: first.length + 2, address: first.address });
+
+  // The browser's Back: the figure goes, the player stays, and the browser is asked for nothing more.
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed')).toBe('figure');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // The app closes something by itself: the browser walks back over its entry, and that walk closes nothing.
+  await atATap(page, 'way.on', 'keypad');
+  expect(await run(page, 'history.depth')).toBe('2');
+  await run(page, 'history.walks');
+  await run(page, 'way.off', 'keypad');
+  expect(await walked(page)).toBe('1');
+  expect(await run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed'), 'the app\'s own walk is not taken for the user\'s').toBe('');
+
+  // Something goes and something else comes on before the browser has walked: its entry is made after the walk.
+  await atATap(page, 'way.on', 'figure');
+  await run(page, 'history.walks');
+  expect(await page.evaluate(() => {
+    globalThis.__probe.run('way.off', 'figure');
+    globalThis.__probe.run('way.on', 'keypad');
+    return [globalThis.__probe.run('way.top'), globalThis.__probe.run('history.depth')];
+  }), 'not walked yet: the browser still stands on the figure\'s entry').toEqual(['player keypad', '2']);
+  expect(await walked(page)).toBe('1');
+  await expect.poll(() => run(page, 'history.depth'), { message: 'the keypad has its entry' }).toBe('2');
+  expect(await run(page, 'way.closed')).toBe('');
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed')).toBe('keypad');
+
+  // Back again closes the player, and Forward onto the entry of something that is gone is walked back at once.
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('player');
+  await run(page, 'history.walks');
+  await page.goForward();
+  expect(await walked(page, 2), 'forward by the browser, and back by the app').toBe('1 0');
+  expect(await run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('');
+  expect((await trail(page)).address).toBe(first.address);
+
+  // Loaded again with two things on top: the new page starts with nothing on top, writes that on the entry it
+  // stands on, and walks nowhere.
+  await atATap(page, 'way.on', 'player');
+  await atATap(page, 'way.on', 'figure');
+  const deep = await trail(page);
+  expect(deep.says).toEqual({ exv2: { depth: 2 } });
+  await page.reload();
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  expect(await run(page, 'history.depth')).toBe('2');
+  await run(page, 'way.start');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 0 } }, length: deep.length, address: deep.address });
+  await atATap(page, 'way.on', 'player');
+  expect(await run(page, 'history.depth')).toBe('1');
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('player');
+  expect(await run(page, 'history.walks'), 'the one walk was the browser\'s own').toBe('0');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// What the browser's own Back does with an entry that the page made by itself,
+// with no touch of the user's in the seconds before. Safari and Chrome jump
+// over the entry that such a one was made from (WebKit bugs 241885 and 261611,
+// Chromium's docs/history_manipulation_intervention.md). Their Back button is
+// not within a test's reach: a test asks the browser to go back through its
+// own steering, which may or may not be held to the same rule. So this test
+// judges nothing about the jump. It says what this browser's steering does,
+// and holds only what has to be true either way: the page is told where it
+// has landed, or it is gone.
+test('the trail: what this browser\'s Back does with an entry that no touch made is said, whatever it is', async ({ page, server, seen, browserName }) => {
+  test.setTimeout(60_000);
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1), 'the first entry is made at a tap').toBe('true');
+  // The second is made by the page itself, once the browser no longer counts the tap as recent. Asking the page
+  // anything from here would count as a touch in a test, so the page waits by itself and says when it is done.
+  await page.evaluate(() => {
+    const active = () => !!(navigator.userActivation && navigator.userActivation.isActive);
+    const began = Date.now();
+    const wait = () => {
+      if (active() && Date.now() - began < 20000) return setTimeout(wait, 250);
+      globalThis.__alone = { made: globalThis.__probe.run('history.push', '2'), active: active(), knows: !!navigator.userActivation, afterMs: Date.now() - began };
+    };
+    setTimeout(wait, 250);
+  });
+  await page.waitForFunction(() => !!globalThis.__alone, null, { timeout: 40_000 });
+  const alone = await page.evaluate(() => globalThis.__alone);
+  expect(alone.made, 'the browser makes the entry').toBe('true');
+  await page.goBack().catch(() => null);
+  // Either the page hears that the browser has walked, or it is another page that stands there now.
+  const heard = [];
+  let now = null;
+  await expect.poll(async () => {
+    now = await page.evaluate(() => globalThis.__probe
+      ? { depth: globalThis.__probe.run('history.depth'), walks: globalThis.__probe.run('history.walks') }
+      : { gone: location.href }).catch(() => ({ gone: 'a page that cannot be asked' }));
+    if (now.walks) heard.push(...now.walks.split(' '));
+    return heard.length > 0 || 'gone' in now;
+  }, { message: 'the page has been told of a walk, or it is gone' }).toBe(true);
+  const recent = alone.knows ? `counted a touch as recent for ${alone.afterMs} ms` : 'cannot say whether a touch is recent';
+  const landed = 'gone' in now ? `another page: ${now.gone}` : `depth ${now.depth} (walks heard: ${heard.join(' ')})`;
+  console.log(`[${browserName}] an entry made with no touch (the browser ${recent}): Back from it lands on ${landed}`);
+  if (!('gone' in now)) {
+    expect(['0', '1'], 'the page stands on one of its own entries below').toContain(now.depth);
+    expect(heard.join(' '), 'and was told that the browser walked there').toBe(now.depth);
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 // ————— the device —————
 
 const DEVICES = [

@@ -244,6 +244,32 @@ class PlayerEngine(
     /** Null while the player is closed. */
     val state: StateFlow<PlayerState?> get() = published
 
+    /**
+     * Called when the player or its viewer has come on or gone and when its
+     * keypad has gone, for whoever keeps count of what lies on top
+     * ([WayBack]). The keypad that comes on says so at its first key
+     * ([Keypad.comeOrGone]).
+     */
+    internal var comeOrGone: () -> Unit = {}
+
+    init {
+        keypad.comeOrGone = { comeOrGone() }
+        viewer.comeOrGone = { comeOrGone() }
+    }
+
+    /**
+     * What of the player lies over the screens right now, from the bottom
+     * up, each with what takes it away as its own button does: the player
+     * with its cross, and over it the keypad with Cancel or the figure full
+     * screen with its cross. The keypad and the figure are never there
+     * together, and the figure is named last because it covers everything.
+     */
+    fun over(): List<Layer> = buildList {
+        if (published.value != null) add(Layer("player") { close() })
+        if (keypad.state.value != null) add(Layer("keypad") { keypad.cancel() })
+        if (viewer.state.value != null) add(Layer("figure") { viewer.close() })
+    }
+
     private fun current(): Exercise = Catalog.byId(list[index]) ?: throw IllegalArgumentException("${list[index]} is not an exercise")
 
     /** Counted by time, going by storage right now. */
@@ -262,15 +288,17 @@ class PlayerEngine(
         this.index = index
         editing = false
         show(slide = false)
+        comeOrGone()
     }
 
-    /** The cross, "Back to the list", and a tap on the dimmed edge around the player. */
+    /** The cross, "Back to the list", a tap on the dimmed edge around the player, and Back. */
     fun close() {
         if (!open || asking()) return
         open = false
         stopTimer()
         if (wakeLockAsked) effects.wakeLock.release()
         published.value = null
+        comeOrGone()
     }
 
     /** A tap on the figure: the figure full screen, in the [viewer]. */

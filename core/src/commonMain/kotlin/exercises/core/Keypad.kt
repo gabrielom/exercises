@@ -107,6 +107,18 @@ class Keypad internal constructor(
     /** Null while nothing is asked. */
     val state: StateFlow<KeypadState?> get() = published
 
+    /**
+     * Called for whoever keeps count of what lies on top ([WayBack]): when
+     * the keypad has gone, and at each of its keys. Not when it comes on.
+     * A long press brings it on, and to a browser a long press is no touch
+     * of the user's until the finger lifts. An entry that a page adds to the
+     * browser's trail with no touch behind it is one that Safari and Chrome
+     * do not trust: their Back jumps over the entry before it, which is the
+     * player's, and would close the player with the keypad from then on. So
+     * the keypad is counted from its first key, which is a tap.
+     */
+    internal var comeOrGone: () -> Unit = {}
+
     /** Opens it on a question and on the text to start from. */
     internal fun ask(title: String, text: String) {
         // Nothing stored that could be selected: the keys start from nothing.
@@ -120,6 +132,7 @@ class Keypad internal constructor(
      */
     fun key(char: Char): Boolean {
         val now = published.value ?: return false
+        comeOrGone()
         val next = after(now.typed, char) ?: return false
         haptics.vibrate(listOf(8))
         published.value = KeypadState(now.title, next, whole = false)
@@ -133,6 +146,7 @@ class Keypad internal constructor(
      */
     fun erase(): Boolean {
         val now = published.value ?: return false
+        comeOrGone()
         if (!now.erases) return false
         haptics.vibrate(listOf(8))
         published.value = KeypadState(now.title, now.typed.dropLast(1), whole = false)
@@ -148,10 +162,11 @@ class Keypad internal constructor(
         published.value?.let { answer(it.text) }
     }
 
-    /** Cancel, and a keyboard's Escape. The keypad goes and nothing changes. True if it was open. */
+    /** Cancel, a keyboard's Escape, and Back. The keypad goes and nothing changes. True if it was open. */
     fun cancel(): Boolean {
         if (published.value == null) return false
         published.value = null
+        comeOrGone()
         return true
     }
 
@@ -166,6 +181,8 @@ class Keypad internal constructor(
         if (published.value == null) return false
         // Gone before the player hears of it, which takes nothing while a keypad is open.
         published.value = null
-        return given(text)
+        val set = given(text)
+        comeOrGone()
+        return set
     }
 }

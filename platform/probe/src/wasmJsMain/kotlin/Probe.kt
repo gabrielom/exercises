@@ -2,14 +2,17 @@
 
 package exercises.platform.probe
 
+import exercises.core.Layer
 import exercises.core.Note
 import exercises.core.StorageException
 import exercises.core.Store
+import exercises.core.WayBack
 import exercises.core.json.Json
 import exercises.core.json.JsonObject
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
+import exercises.platform.BrowserHistory
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Files
@@ -71,6 +74,17 @@ fun main() {
     // was pressed alone, "-" before one that was not.
     val keys = ArrayList<String>()
     BrowserPage.onKeyDown { key, alone -> keys.add((if (alone) "+" else "-") + key) }
+    // How deep the browser's entry said it was each time the browser said it had walked, in order.
+    val walks = ArrayList<String>()
+    // Things that lie over one another by name, and the core's way back over
+    // them from the moment a test asks for it: Back closes the last of them.
+    val over = ArrayList<String>()
+    val closedByBack = ArrayList<String>()
+    var way: WayBack? = null
+    BrowserHistory.onWent {
+        walks.add(BrowserHistory.depth().toString())
+        way?.went()
+    }
     var stopTicking: (() -> Unit)? = null
     // What the app answers the shell when it asks whether nothing is running.
     var quiet = "yes"
@@ -116,6 +130,29 @@ fun main() {
                 "page.keys" -> keys.joinToString("\n").also { keys.clear() }
                 "page.pixelRatio" -> BrowserPage.pixelRatio().toString()
                 "page.reducedMotion" -> BrowserPage.reducedMotion().toString()
+                // The browser's trail, as the core asks for it.
+                "history.depth" -> BrowserHistory.depth().toString()
+                "history.push" -> BrowserHistory.push(a.toInt()).toString()
+                "history.mark" -> BrowserHistory.mark(a.toInt()).toString()
+                "history.go" -> BrowserHistory.go(a.toInt()).toString()
+                "history.walks" -> walks.joinToString(" ").also { walks.clear() }
+                // The core's way back on that trail. "way.on" and "way.off" are what an app does by itself.
+                "way.start" -> {
+                    way = WayBack(BrowserHistory, clock) {
+                        over.map { name ->
+                            Layer(name) {
+                                over.remove(name)
+                                closedByBack.add(name)
+                                way?.settle()
+                            }
+                        }
+                    }.also { it.settle() }
+                    ""
+                }
+                "way.on" -> { over.add(a); way?.settle(); "" }
+                "way.off" -> { over.remove(a); way?.settle(); "" }
+                "way.top" -> over.joinToString(" ")
+                "way.closed" -> closedByBack.joinToString(" ").also { closedByBack.clear() }
                 // Writes `a` into the page's `__order` once the frame callbacks asked for before it have run.
                 "input.after" -> { afterPendingInput { jsNote(a) }; "" }
 

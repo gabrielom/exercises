@@ -50,10 +50,12 @@ export function attach(theShell, theTools) {
     watchFrames();
     keepMeasured();
     keepSilent();
+    keepLostFingers();
     backFromAside();
     if (!$("panel").hidden) render();
   });
   keepSilent();
+  keepLostFingers();
   // Back in the foreground after a while: look for a newer release, quietly.
   let last = Date.now();
   document.addEventListener("visibilitychange", () => {
@@ -491,6 +493,19 @@ function keepSilent() {
   const same = was && ["caches", "renewed"].every(key => (was[key] || []).join() === now[key].join()) && !!was.stuck === now.stuck;
   if (!same) keep({ silent: { at: new Date().toISOString(), ...now } });
 }
+// A finger that the browser took off the screen without a word (boot.js, "a
+// finger that left without a word") is rare, and whether a device does it at
+// all is what a report is to say. So the count is kept for the build, over
+// its visits.
+let fingersCounted = 0;                             // how many of this visit's are in the count
+function keepLostFingers() {
+  const more = shell.lostFingers - fingersCounted;
+  if (!(more > 0) || !shell.release || shell.removed) return;
+  const gate = ls.get("exv2.diag.gate", {});
+  const was = gate.measured && gate.measured.release === shell.release.id ? gate.measured.lostFingers : null;
+  fingersCounted = shell.lostFingers;
+  keep({ lostFingers: { at: new Date().toISOString(), times: ((was && was.times) || 0) + more } });
+}
 // What an earlier visit of this build measured, and this one on top of it.
 function measured() {
   const record = ls.get("exv2.diag.gate", {}), r = shell.release;
@@ -657,6 +672,9 @@ function report() {
     // Caches that do not answer now, whether none of this address does, and
     // the ones deleted in this visit. An earlier time is in gate.measured.silent.
     silent: shell.silent, stuck: shell.stuck, renewed: shell.renewed,
+    // Fingers that the browser took off the screen without a word in this
+    // visit. Every visit of this build together is in gate.measured.lostFingers.
+    lostFingers: shell.lostFingers,
     kept: local.kept,
     tailCallBug: local.tailCall, serverHeaders: local.headers, logicOnly: local.logic,
     classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage && { ...local.storage, own: undefined } },
@@ -834,6 +852,7 @@ function render() {
       ${v.playerFigures ? row("Figures in the player", `${v.playerFigures.decoded} decoded in ${v.playerFigures.decodeMs} ms · the slowest ${v.playerFigures.slowestMs} ms`
         + (v.playerFigures.failed ? ` · ${v.playerFigures.failed} could not be had` : ""), v.playerFigures.failed ? "bad" : "") : ""}
       ${v.effects ? effectsRows(v.effects) : ""}
+      ${v.lostFingers ? row("Fingers the browser took away without a word", `${count(v.lostFingers.times, "time")}, last ${day(v.lostFingers.at)} · the app was told each time`) : ""}
     </div>
     ${offerButtons(false) ? `<div class="actions">${offerButtons(false)}</div>` : ""}
     ${local.frames ? `<h3>Frames during the scroll test</h3>

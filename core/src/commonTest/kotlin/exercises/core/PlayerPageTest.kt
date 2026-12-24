@@ -316,29 +316,33 @@ class PlayerPageTest {
         val rig = Rig()
         rig.player.open(listOf(gym.id, timed.id), 0)
         // The weight stands between its two buttons only while the steppers show. Before that there is nothing to press.
-        assertNull(rig.player.askForWeight())
+        rig.player.askForWeight()
+        assertNull(rig.player.keypad.state.value)
         rig.player.weightHint()
         assertNull(rig.toast.state.value)
         rig.player.toggleEditing()
         rig.fx.take()
 
-        val question = rig.player.askForWeight()!!
-        assertEquals("Weight for Pec Deck Fly (kg)", question.title)
-        assertEquals("40", question.text)
+        rig.player.askForWeight()
+        assertEquals(KeypadState("Weight for Pec Deck Fly (kg)", "40", whole = true), rig.player.keypad.state.value)
         assertEquals(listOf("vibrate 20"), rig.fx.take())
+        assertTrue(rig.player.keypad.cancel())
 
         // It starts from what is stored at that moment, also while the page still shows what it was drawn with.
         rig.set(gym.id) { put("weight", 55) }
         assertEquals(PlayerWeight("40", steppers = true), rig.page().weight)
-        assertEquals("55", rig.player.askForWeight()!!.text)
+        rig.player.askForWeight()
+        assertEquals("55", rig.player.keypad.state.value!!.text)
 
-        assertTrue(rig.player.typeWeight("72,5"))
+        // The answer is taken as the classic app takes it from the browser's question: with a comma or a point.
+        assertTrue(rig.player.keypad.answer("72,5"))
         assertEquals(PlayerWeight("72.5", steppers = true), rig.page().weight)
         assertEquals("Weight · 72.5 kg", rig.toast.state.value?.text)
-        assertEquals("72.5", rig.player.askForWeight()!!.text)
+        rig.player.askForWeight()
+        assertEquals("72.5", rig.player.keypad.state.value!!.text)
         // What is no number changes nothing, on the page or in the message.
         val before = rig.page()
-        assertFalse(rig.player.typeWeight("abc"))
+        assertFalse(rig.player.keypad.answer("abc"))
         assertSame(before, rig.page())
         assertEquals("Weight · 72.5 kg", rig.toast.state.value?.text)
 
@@ -350,8 +354,9 @@ class PlayerPageTest {
         rig.player.open(listOf(timed.id), 0)
         rig.player.toggleEditing()
         rig.fx.take()
-        assertNull(rig.player.askForWeight())
-        assertFalse(rig.player.typeWeight("50"))
+        rig.player.askForWeight()
+        assertNull(rig.player.keypad.state.value)
+        assertFalse(rig.player.keypad.answer("50"))
         assertEquals(emptyList(), rig.fx.take())
     }
 }

@@ -67,6 +67,10 @@ fun main() {
     // What the page's coming and going was said to be, in order: "away" and "back".
     val page = ArrayList<String>()
     BrowserPage.onAwayAndBack({ page.add("away") }, { page.add("back") })
+    // The keys the page was said to have had, in order: "+" before one that
+    // was pressed alone, "-" before one that was not.
+    val keys = ArrayList<String>()
+    BrowserPage.onKeyDown { key, alone -> keys.add((if (alone) "+" else "-") + key) }
     var stopTicking: (() -> Unit)? = null
     // What the app answers the shell when it asks whether nothing is running.
     var quiet = "yes"
@@ -107,6 +111,9 @@ fun main() {
                 "page.inView" -> BrowserPage.inView().toString()
                 "page.told" -> page.joinToString(" ").also { page.clear() }
                 "page.safeBottom" -> BrowserPage.safeBottom().toString()
+                "page.safeRight" -> BrowserPage.safeRight().toString()
+                // Each key on a line of its own.
+                "page.keys" -> keys.joinToString("\n").also { keys.clear() }
                 "page.pixelRatio" -> BrowserPage.pixelRatio().toString()
                 "page.reducedMotion" -> BrowserPage.reducedMotion().toString()
                 // Writes `a` into the page's `__order` once the frame callbacks asked for before it have run.

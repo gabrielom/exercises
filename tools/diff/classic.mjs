@@ -37,6 +37,9 @@ const VIEWER_WAIT = 300;
 // does not export them. They are read through getters, so `let` variables
 // show their current value. tests/classic-harness.test.cjs reads the same
 // names from the app in a real browser.
+/** In place of an answer to the app's question: OK with nothing typed. */
+export const AS_IT_STANDS = Symbol('the text the question started from');
+
 export const INSIDE = {
   data: [],
   store: ['guessDeviceName'],
@@ -503,8 +506,14 @@ export function loadClassic() {
   g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
   g.confirm = () => true;
-  // What the app asks for, and what it offers to start from, are kept: [the question, the text].
-  g.prompt = (question, text) => { world.prompted = true; world.asked = [String(question), String(text)]; return world.promptAnswer; };
+  // What the app asks for, and what it offers to start from, are kept: [the question, the text]. The answer is a
+  // text, null where the question is waved away, or OK with nothing typed, which a browser answers with the text
+  // that the question started from.
+  g.prompt = (question, text) => {
+    world.prompted = true;
+    world.asked = [String(question), String(text)];
+    return world.promptAnswer === AS_IT_STANDS ? String(text) : world.promptAnswer;
+  };
   g.btoa = btoa;
   g.atob = atob;
   g.fetch = async (url, options = {}) => world.request(String(url), options);

@@ -19,6 +19,8 @@ class DiffCasesTest {
         var closingPages = 0
         var views = 0
         var zoomedViews = 0
+        var typed = 0
+        var keyed = 0
         val wrong = DiffFixture.cases.mapNotNull { line ->
             DiffReplay(line).let { replay ->
                 replay.run().also {
@@ -27,13 +29,16 @@ class DiffCasesTest {
                     closingPages += replay.closingPages
                     views += replay.views
                     zoomedViews += replay.zoomedViews
+                    typed += replay.kinds["type"] ?: 0
+                    keyed += replay.kinds["typed key by key"] ?: 0
                 }
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of ${DiffFixture.cases.size} cases disagree:\n" + wrong.take(5).joinToString("\n"))
         println(
             "built-in cases: ${DiffFixture.cases.size} cases, $steps steps agree with the classic app, the player's page among them at $pages steps " +
-                "($closingPages after the last exercise), the viewer open at $views ($zoomedViews with the figure larger than it fits)",
+                "($closingPages after the last exercise), the viewer open at $views ($zoomedViews with the figure larger than it fits), " +
+                "a weight typed at $typed ($keyed by the keypad's own keys)",
         )
         // The share usually has the player open at three to five steps a case. With none, this target would say nothing about the page.
         assertTrue(
@@ -42,6 +47,9 @@ class DiffCasesTest {
         )
         // The six or eight cases on the viewer usually have it open at 250 steps, with the figure larger than it fits at 100.
         assertTrue(views >= 40 && zoomedViews >= 5, "the viewer was compared at $views steps, with the figure larger than it fits at $zoomedViews")
+        // The whole share usually types a weight at 23 steps, at 15 of them by the keypad's own keys. The share of a quick run
+        // types few, and of few nothing is asked.
+        assertTrue(keyed >= keyedAtLeast(typed), "a weight was typed at $typed steps, and by the keypad's own keys at $keyed. ${keyedAtLeast(typed)} is the least.")
     }
 
     /** Every hold and rest of all four séries, with the clock ticking four times a second. */

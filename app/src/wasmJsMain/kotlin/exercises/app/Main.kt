@@ -33,6 +33,9 @@ fun main() {
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
 
+    // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
+    BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
+
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
     every(30_000) { session.lookAtTheDay() }

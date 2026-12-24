@@ -1573,6 +1573,30 @@ const pointerOver = page => page.evaluate(() => {
 // The app and the classic app side by side for a test of the viewer: on one
 // clock, which the test stops and moves, and under the same hands, which are
 // a mouse, the wheel, and fingers through the browser's own input.
+// The app's canvas has taken the size of a window that was changed: so many
+// points across and down. It does so at the browser's next frame, which is
+// none of a clock's that a test moves.
+const canvasSized = (page, width, height) => until(page, ([across, down]) => {
+  const canvas = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot).shadowRoot.querySelector('canvas');
+  return canvas.width === across * devicePixelRatio && canvas.height === down * devicePixelRatio;
+}, [width, height]);
+// A page that counts the touches it hears, and a touch that is sent to it
+// and waited for until the page has heard it. The count is taken where a
+// touch arrives first, so whatever the page does with the touch is done in
+// the same step. A finger is counted as a pointer as well as a touch: the
+// lift of a finger whose element has left the screen under it (the classic
+// app's viewer, closed by a wait that ran out) arrives as a pointer alone.
+const hearsTouches = of => of.evaluate(() => {
+  globalThis.__touchesHeard = 0;
+  const count = () => { globalThis.__touchesHeard++; };
+  for (const kind of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(kind, count, { capture: true, passive: true });
+  for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(kind, event => { if (event.pointerType === 'touch') count(); }, { capture: true, passive: true });
+});
+async function heard(of, send) {
+  const before = await of.evaluate(() => globalThis.__touchesHeard);
+  await send();
+  await until(of, count => globalThis.__touchesHeard > count, before, 10000);
+}
 async function twoViewers(context, page, server) {
   const { beside, appTop } = await classicBeside(context, page, server);
   const sized = () => ({ width: page.viewportSize().width, height: page.viewportSize().height - appTop });
@@ -1596,10 +1620,7 @@ async function twoViewers(context, page, server) {
   const resize = async (width, height, classicToo = true) => {
     await page.setViewportSize({ width, height: height + appTop });
     if (classicToo) await beside.setViewportSize({ width, height });
-    await until(page, ([across, down]) => {
-      const canvas = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot).shadowRoot.querySelector('canvas');
-      return canvas.width === across * devicePixelRatio && canvas.height === down * devicePixelRatio;
-    }, [width, height]);
+    await canvasSized(page, width, height);
   };
   // A mouse, on both pages alike.
   const click = async (x, y) => { await page.mouse.click(x, y + appTop); await beside.mouse.click(x, y); };
@@ -1624,12 +1645,21 @@ async function twoViewers(context, page, server) {
   // one before: a swipe that ended fast would be a flick to Chromium, and
   // it gives no click to the tap after one (tests/chromium-touch.cjs),
   // which the classic app's cross and figure wait for.
-  const devtools = [[await context.newCDPSession(page), appTop], [await context.newCDPSession(beside), 0]];
+  //
+  // And every touch is heard by its page before the next thing happens. The
+  // browser does not wait for a page to take a move of a finger where the
+  // page has no say in what the browser does with it, and the classic app's
+  // viewer asks the browser to do nothing with a finger: such a move is
+  // handed to the page at the browser's next frame. On a slow machine the
+  // viewer was read before that frame, and was as the move before had left
+  // it (docs/rewrite/M3.md, "A finger's move that the page had not heard").
+  const devtools = [[await context.newCDPSession(page), appTop, page], [await context.newCDPSession(beside), 0, beside]];
+  for (const of of [page, beside]) await hearsTouches(of);
   const fingers = new Map();
   let stamp = Date.now() / 1000;
   const touch = async (type, points) => {
     stamp += 1;
-    for (const [session, top] of devtools) await session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y: y + top })), timestamp: stamp });
+    for (const [session, top, of] of devtools) await heard(of, () => session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y: y + top })), timestamp: stamp }));
   };
   const down = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchStart', [...fingers]); };
   const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
@@ -1678,6 +1708,86 @@ async function twoViewers(context, page, server) {
   };
   return { beside, appTop, sized, stop, go, both, same, resize, click, drag, wheel, down, move, lift, fingerTap, figuresApart, aPointAside, crossesApart };
 }
+// ————— the keypad —————
+// The keypad as a screen reader is told it, or null while there is none:
+// what it asks, the number as far as it is typed, and each key by its name
+// with its box, from the top of the app's own box, and whether it is dimmed.
+const appKeypad = (page, appTop) => page.locator('#app').getByRole('dialog').evaluateAll((dialogs, appTop) => {
+  if (!dialogs.length) return null;
+  const box = element => { const b = element.getBoundingClientRect(); return [b.left, b.top - appTop, b.width, b.height]; };
+  const dialog = dialogs[0], keys = {}, numbers = [...dialog.querySelectorAll('[aria-live]')];
+  for (const key of dialog.querySelectorAll('[role="button"]')) {
+    const name = key.getAttribute('aria-label') || key.textContent.trim();
+    if (keys[name]) throw new Error('the keypad has two keys called ' + name);
+    keys[name] = { at: box(key), dimmed: key.getAttribute('aria-disabled') === 'true' };
+  }
+  return {
+    keypads: dialogs.length, asks: dialog.getAttribute('aria-label'), modal: dialog.getAttribute('aria-modal'),
+    headings: [...dialog.querySelectorAll('[role="heading"]')].map(heading => heading.textContent.trim()),
+    number: numbers.map(number => number.textContent.trim()).join(' | '), told: numbers.map(number => number.getAttribute('aria-live')).join(' | '),
+    numberAt: numbers.length ? box(numbers[0]) : null, at: box(dialog), keys,
+  };
+}, appTop);
+const DIGITS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'];
+const KEYS = [...DIGITS, 'Decimal point', 'Delete'];
+// What is wrong with where the keypad stands in a window of `size`, the
+// app's own box. The classic app has no keypad to hold it to, so it is held
+// to what a keypad is for: all of it is on the screen and within its card,
+// no key lies on another, each is large enough for a finger (44 each way,
+// and no lower than 40 where the window is low), and the keys stand as on a
+// telephone, four rows of three. `under` is how far its card ends above the
+// bottom edge, where that is said. `how` is 'foot' for a phone (the card at
+// the foot of the screen, as wide as the screen but for 12 at either side,
+// the number over the keys and Cancel and OK under them), 'beside' for a
+// low window (the keys beside the number) and 'middle' for a wide one.
+function keysDiffer(board, size, under, how = 'foot') {
+  if (!board) return ['there is no keypad'];
+  const wrong = [], r = n => Math.round(n * 10) / 10, [left, top, width, height] = board.at, names = Object.keys(board.keys);
+  const right = left + width, bottom = top + height, off = (a, b) => Math.abs(a - b) > 1;
+  if (left < 0 || top < 0 || right > size.width || bottom > size.height) wrong.push(`the card (${board.at.map(r).join(' ')}) is not on a screen of ${size.width} by ${size.height}`);
+  if (off(left + width / 2, size.width / 2)) wrong.push(`the card's middle is ${r(left + width / 2)} across, and the screen's ${size.width / 2}`);
+  if (under !== null && off(size.height - bottom, under)) wrong.push(`the card ends ${r(size.height - bottom)} above the bottom edge, not ${under}`);
+  if (how === 'foot' && (off(left, 12) || off(size.width - right, 12))) wrong.push(`the card is ${r(left)} and ${r(size.width - right)} from the sides, not 12`);
+  if (how === 'middle' && off(top + height / 2, size.height / 2)) wrong.push(`the card's middle is ${r(top + height / 2)} down, and the screen's ${size.height / 2}`);
+  const within = ([x, y, w, h]) => x >= left + 15 && y >= top + 15 && x + w <= right - 15 && y + h <= bottom - 15;
+  for (const name of names) if (!within(board.keys[name].at)) wrong.push(`${name} is not within the card`);
+  if (!board.numberAt || !within(board.numberAt)) wrong.push('the number is not within the card');
+  for (const name of names) {
+    const [, , w, h] = board.keys[name].at, least = how === 'beside' ? 40 : 44;
+    if (w < 44 || h < least) wrong.push(`${name} is ${r(w)} by ${r(h)}: too small for a finger`);
+  }
+  const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
+  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j++) if (overlap(board.keys[names[i]].at, board.keys[names[j]].at)) wrong.push(`${names[i]} and ${names[j]} lie on each other`);
+  for (const name of names) if (board.numberAt && overlap(board.keys[name].at, board.numberAt)) wrong.push(`${name} lies on the number`);
+  const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], ['Decimal point', '0', 'Delete']].map(row => row.map(name => board.keys[name].at));
+  rows.forEach((row, i) => {
+    if (row.some(key => off(key[1], row[0][1]) || off(key[3], row[0][3]))) wrong.push(`row ${i + 1} of the keys is not one row`);
+    if (!(row[0][0] + row[0][2] <= row[1][0] && row[1][0] + row[1][2] <= row[2][0])) wrong.push(`row ${i + 1} of the keys is not in its order`);
+    if (i && row.some((key, column) => off(key[0], rows[0][column][0]) || off(key[2], rows[0][column][2]))) wrong.push(`row ${i + 1} of the keys does not stand under the first`);
+    if (i && row[0][1] < rows[i - 1][0][1] + rows[i - 1][0][3]) wrong.push(`row ${i + 1} of the keys is not under row ${i}`);
+  });
+  const [cancel, ok] = [board.keys.Cancel.at, board.keys.OK.at], [firstKey, lastKey] = [rows[0][0], rows[3][2]];
+  if (off(cancel[1], ok[1]) || cancel[0] + cancel[2] > ok[0]) wrong.push('Cancel and OK are not side by side, OK to the right');
+  if (board.numberAt) {
+    if (how === 'beside') {
+      if (firstKey[0] < board.numberAt[0] + board.numberAt[2] || firstKey[0] < ok[0] + ok[2]) wrong.push('the keys do not stand beside the number and the two buttons');
+      if (cancel[1] < board.numberAt[1] + board.numberAt[3]) wrong.push('Cancel and OK are not under the number');
+    } else {
+      if (firstKey[1] < board.numberAt[1] + board.numberAt[3]) wrong.push('the keys are not under the number');
+      if (cancel[1] < lastKey[1] + lastKey[3]) wrong.push('Cancel and OK are not under the keys');
+    }
+  }
+  return wrong;
+}
+// A colour that the classic app's page names, as its browser works it out.
+const classicColour = async (beside, name) => rgb(await beside.evaluate(name => {
+  const probe = document.body.appendChild(document.createElement('i'));
+  probe.style.color = `var(${name})`;
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+}, name));
+
 const isOpen = model => model !== null, isClosed = model => model === null;
 const wide = model => Math.round(model.figure[2]);
 
@@ -2001,6 +2111,355 @@ test.describe('on a touch screen', () => {
     await turns(page);
     await turn(page, 200, Math.round(appTop / 2), 300, true);
     expect.soft(await turns(page), 'and on the bar above the app the shell takes the turn with ctrl held').toEqual(['with ctrl, taken']);
+    expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
+    expect.soft(seen.errors, 'no page errors').toEqual([]);
+  });
+
+  // ————— the keypad —————
+  //
+  // A long press on the player's weight asks for the weight as a whole. The
+  // classic app has the browser ask (`prompt` in js/app.js), and v2 has a
+  // keypad of its own. Its rules are the core's (Keypad), and are held there
+  // to the classic app at their two ends: what is asked and from which
+  // text, and what becomes of the answer. What is held here is the screen:
+  // that a finger has to rest as long as in the classic app, that the
+  // keypad shows and tells what the core says, that its keys, a keyboard's
+  // keys, OK and Cancel reach the core, that nothing under it takes a tap,
+  // and that the page afterwards is the classic app's page after the same
+  // answer. So the classic app is open beside the app, its browser's
+  // question is answered with the text that the keypad is given key by key,
+  // and the two players are compared after each answer.
+  test('a long press on the weight asks for it on a keypad: after half a second as in the classic app, with the classic app\'s question and number, typed by taps, by two thumbs and on a keyboard, and answered as the classic app\'s question is', async ({ context, page, server, seen, tmp }, info) => {
+    test.setTimeout(300_000);
+    const real = realBuild(tmp);
+    await server.serve(real);
+    await countKindsOfDrawing(page);
+    page.setDefaultTimeout(20000);
+    // The clock of both pages is the test's: a finger has to rest on the weight for half a second.
+    await context.clock.install();
+    await page.goto(server.v2);
+    await started(page);
+    const { beside, appTop } = await classicBeside(context, page, server);
+    const stop = async () => context.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    const go = ms => context.clock.runFor(ms);
+    const size = { width: page.viewportSize().width, height: page.viewportSize().height - appTop };
+    const shot = async name => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
+    // The two players a moment after whatever was done, and the keypad: the
+    // app tells a screen reader of a frame a tenth of a second after it has
+    // drawn it.
+    // A keypad that has closed is read 600 ms later: the message at the foot
+    // comes in over a fifth of a second, and a screen reader is told once
+    // the screen has come to rest.
+    const stands = async message => { await go(300); await standsAs(page, beside, appTop, message); };
+    const keypad = async (rest = 200) => { await go(rest); return appKeypad(page, appTop); };
+    const classicSays = () => beside.evaluate(() => { const toast = document.getElementById('toast'); return toast.classList.contains('show') ? toast.textContent.trim() : null; });
+    const appSays = async words => { await go(200); return said(page, words).count(); };
+    const playersOpen = async () => [!await beside.evaluate(() => document.getElementById('player').hidden), await button(page, 'Done').count() === 1];
+
+    // The classic app has the browser ask. What it asks and from which text
+    // is kept here, and the question is answered with what `answer` holds: a
+    // text, the text it started from, or Cancel. The app never has the
+    // browser ask anything.
+    const SAME = Symbol('the text as it stands'), CANCEL = Symbol('Cancel');
+    const asked = [], appAsked = [];
+    let answer = CANCEL;
+    beside.on('dialog', dialog => {
+      asked.push({ asks: dialog.message(), from: dialog.defaultValue() });
+      return answer === CANCEL ? dialog.dismiss() : dialog.accept(answer === SAME ? dialog.defaultValue() : answer);
+    });
+    page.on('dialog', dialog => { appAsked.push(dialog.message()); return dialog.dismiss(); });
+
+    // ————— both players, with the weight between its round buttons —————
+    const first = (await settledTiles(page))[0][0];
+    await beside.locator('.gcard .g-name').first().click();
+    await open(page, first);
+    await expect.poll(async () => ((await shellOf(page)).values.playerFigures || {}).held, { message: 'the player holds its figure at its full size' }).toBeGreaterThanOrEqual(1);
+    await onBoth(page, beside, '[data-p="edit"]', button(page, 'Edit weight, reps and timer'));
+    await expect(button(page, 'Finish editing')).toHaveCount(1);
+    await stop();
+    await go(600);
+    await stands('this test starts from two players that stand alike, each with its weight between two round buttons');
+    const kinds = (await kindsOfDrawing(page)).length;
+    const [ground, soft, ink] = [await classicColour(beside, '--bg'), await classicColour(beside, '--accent-soft'), await classicColour(beside, '--ink')];
+    const weightAt = async () => {
+      const [there, here] = [await beside.locator('#player [data-p="wtype"]').boundingBox(), await button(page, 'Weight — long-press to type').boundingBox()];
+      return { classic: [there.x + there.width / 2, there.y + there.height / 2], app: [here.x + here.width / 2, here.y + here.height / 2] };
+    };
+    // A mouse button that goes down on the weight of both, rests for so long, and comes up.
+    const rest = async ms => {
+      const at = await weightAt();
+      for (const [of, where] of [[beside, at.classic], [page, at.app]]) { await of.mouse.move(...where); await of.mouse.down(); }
+      await go(ms);
+      for (const of of [beside, page]) await of.mouse.up();
+    };
+    // A key of the keypad, by its name: a tap in its middle, and how a part of it is drawn.
+    const middleOf = async name => { const [x, y, w, h] = (await appKeypad(page, appTop)).keys[name].at; return [Math.round(x + w / 2), Math.round(y + h / 2 + appTop)]; };
+    const press = async name => page.mouse.click(...await middleOf(name));
+    const number = async () => (await keypad()).number;
+    const dimmed = board => KEYS.filter(key => board.keys[key].dimmed);
+    // The darkest point of what stands on a key: a digit that is lit is written in the page's ink, and a dimmed one is nowhere near as dark.
+    const darkestOn = async name => {
+      const [x, y, w, h] = (await appKeypad(page, appTop)).keys[name].at;
+      const picture = await drawnFine(page, { x: Math.round(x + 10), y: Math.round(y + appTop + 10), width: Math.round(w - 20), height: Math.round(h - 20) });
+      let least = [255, 255, 255];
+      for (let down = 0; down < picture.height; down++) for (let across = 0; across < picture.width; across++) {
+        const point = picture.at(across, down);
+        if (point[0] + point[1] + point[2] < least[0] + least[1] + least[2]) least = point;
+      }
+      return least;
+    };
+    const sum = colour => colour[0] + colour[1] + colour[2];
+
+    // ————— half a second, as in the classic app —————
+    await rest(480);
+    const hint = await classicSays();
+    expect(hint, 'a press on the weight that lifts a little under half a second later is a tap to the classic app, which then says how a weight is typed').toBeTruthy();
+    expect(asked, 'and has the browser ask nothing').toEqual([]);
+    expect(await keypad(), 'so it is in the app: no keypad').toBe(null);
+    expect(await appSays(hint), `and the same words: "${hint}"`).toBe(1);
+    await go(4000);
+    answer = '72.5';
+    await rest(520);
+    let words = await classicSays();
+    expect(asked, 'a press that rests a little over half a second: the classic app has the browser ask for the weight').toHaveLength(1);
+    let board = await keypad();
+    expect(board, 'and the app opens its keypad').not.toBe(null);
+    expect((await kindsOfDrawing(page)).length, 'the keypad needs no kind of drawing that the app had not used before it').toBe(kinds);
+
+    // ————— what it asks, and from which number —————
+    expect.soft(board.asks, 'the keypad asks what the classic app has the browser ask').toBe(asked[0].asks);
+    expect.soft(board.headings, 'and writes that over its number').toEqual([asked[0].asks]);
+    expect.soft(board.asks, 'which names the exercise').toContain(first);
+    expect.soft(board.number, 'it starts from the text that the classic app\'s question starts from').toBe(asked[0].from + ' kg');
+    expect.soft([board.keypads, board.modal, board.told], 'a screen reader is told of one question that waits for its answer, and is told the number again whenever it changes').toEqual([1, 'true', 'polite']);
+    expect.soft(Object.keys(board.keys).sort(), 'its keys are the ten digits, the point, the key that erases, Cancel and OK').toEqual([...KEYS, 'Cancel', 'OK'].sort());
+    expect.soft(dimmed(board), 'and no key is dimmed while the stored weight stands there').toEqual([]);
+    for (const name of ['Done', 'Close', 'Finish editing', 'More weight', 'Weight — long-press to type']) await expect.soft(button(page, name), 'a screen reader is told of nothing under the keypad: ' + name).toHaveCount(0);
+    expect.soft(await quiet(page), 'a weight that is being typed is not to be interrupted by a build that waits').toBe(false);
+    expect.soft(keysDiffer(board, size, 12), 'on a phone the keypad stands at the foot of the screen, 12 from its edges, with its keys in four rows of three under the number and Cancel and OK under them').toEqual([]);
+    await shot('1-keypad-on-the-stored-weight');
+
+    // ————— typed by taps —————
+    await press('7');
+    expect(await number(), 'the first key takes the place of the stored weight, as it would in the browser\'s question, where that text stands selected').toBe('7 kg');
+    await press('2');
+    await press('Decimal point');
+    board = await keypad();
+    expect(board.number, 'a digit and the point are added').toBe('72. kg');
+    expect.soft(dimmed(board), 'a number has one point: its key is dimmed once it was taken').toEqual(['Decimal point']);
+    await press('Decimal point');
+    expect(await number(), 'and does nothing').toBe('72. kg');
+    await press('5');
+    expect(await number()).toBe('72.5 kg');
+    // The last digit that a weight has room for, with the mouse button held:
+    // the key is lit for as long as it is down, though it is dimmed from then on.
+    const five = (await appKeypad(page, appTop)).keys['5'].at, fieldOfFive = async () => (await drawn(page, { x: Math.round(five[0] + 8), y: Math.round(five[1] + appTop + 8), width: 1, height: 1 })).at(0, 0);
+    await page.mouse.move(...await middleOf('5'));
+    await page.mouse.down();
+    await go(50);
+    const lit = await fieldOfFive();
+    await page.mouse.up();
+    board = await keypad();
+    expect(board.number, 'a weight has two digits after its point').toBe('72.55 kg');
+    expect.soft(dimmed(board), 'after which no digit is taken and no point: they are dimmed').toEqual([...DIGITS, 'Decimal point']);
+    expect.soft([near(lit, soft), near(await fieldOfFive(), ground)], `a key that was taken is lit while the finger is on it, in the classic app's soft tint (${lit}, and that tint is ${soft}), and not after`).toEqual([true, true]);
+    const pale = await darkestOn('8');
+    await press('9');
+    expect(await number(), 'a dimmed key does nothing').toBe('72.55 kg');
+    await press('Delete');
+    board = await keypad();
+    expect(board.number, 'the key that erases takes the last character').toBe('72.5 kg');
+    expect.soft(dimmed(board), 'and the digits are to be had again').toEqual(['Decimal point']);
+    const dark = await darkestOn('8');
+    expect.soft(sum(dark) < sum(ink) + 60 && sum(pale) > sum(dark) + 250, `a digit that is to be had is written in the page's ink (${dark}, ink ${ink}), and a dimmed one much paler (${pale})`).toBe(true);
+
+    // ————— only OK and Cancel close it —————
+    const cross = await beside.locator('#player .p-top [data-p="close"]').boundingBox();
+    await page.mouse.click(cross.x + cross.width / 2, cross.y + cross.height / 2 + appTop);
+    expect((await keypad(600) || {}).number, 'a tap beside the keypad, where the player\'s cross lies under it, closes nothing and changes nothing').toBe('72.5 kg');
+    await shot('2-keypad-typed');
+    await press('OK');
+    expect(await keypad(600), 'OK closes the keypad').toBe(null);
+    await stands('and the player shows the weight that the classic app shows after the same answer to its question');
+    expect(await appSays(words), `and says what the classic app said: "${words}"`).toBe(1);
+    expect.soft(await playersOpen(), 'the player is still there, in both').toEqual([true, true]);
+
+    // ————— a keyboard —————
+    await go(4000);
+    answer = '8,25';
+    await rest(520);
+    words = await classicSays();
+    expect(asked[1], 'asked again, the classic app starts from the weight as it is stored now').toEqual({ asks: asked[0].asks, from: '72.5' });
+    board = await keypad();
+    expect([board.asks, board.number], 'and so does the keypad').toEqual([asked[1].asks, asked[1].from + ' kg']);
+    const key = async name => { await page.keyboard.press(name); return number(); };
+    expect(await key('8'), 'a digit of a keyboard is the key with that digit').toBe('8 kg');
+    expect(await key(','), 'a comma is the point, as it is to the classic app in an answer').toBe('8. kg');
+    expect(await key('2')).toBe('8.2 kg');
+    expect(await key('x'), 'a letter is no key of the keypad').toBe('8.2 kg');
+    // The Diagnostics screen lies over the app: its clock runs meanwhile, as that screen asks the browser a few things.
+    await context.clock.resume();
+    await openPanel(page);
+    for (const name of ['5', 'Backspace', 'Escape', 'Enter']) await page.keyboard.press(name);
+    await closePanel(page);
+    await stop();
+    expect(await number(), 'while the Diagnostics screen lies over the app, no key of a keyboard reaches the keypad under it').toBe('8.2 kg');
+    expect(await key('Control+5'), 'and a digit with ctrl held is a shortcut of the browser\'s, not a digit').toBe('8.2 kg');
+    expect(await key('5')).toBe('8.25 kg');
+    expect(await key('Backspace'), 'Backspace erases').toBe('8.2 kg');
+    expect(await key('5')).toBe('8.25 kg');
+    await page.keyboard.press('Enter');
+    expect(await keypad(600), 'Enter is OK').toBe(null);
+    await stands('and the player shows what the classic app makes of the answer "8,25"');
+    expect(await appSays(words), `and says what the classic app said: "${words}"`).toBe(1);
+
+    // ————— Cancel, and Escape —————
+    await go(4000);
+    answer = CANCEL;
+    await rest(520);
+    expect(asked).toHaveLength(3);
+    expect(await key('9'), 'asked a third time, and a 9 typed').toBe('9 kg');
+    await page.keyboard.press('Escape');
+    expect(await keypad(600), 'Escape is Cancel: the keypad goes').toBe(null);
+    await stands('and nothing has changed, as in the classic app when its question is cancelled');
+    expect.soft([await classicSays(), await appSays(/^Weight · /)], 'neither app says anything then').toEqual([null, 0]);
+    await rest(520);
+    expect(asked).toHaveLength(4);
+    await keypad();
+    await press('4');
+    expect(await number()).toBe('4 kg');
+    await press('Cancel');
+    expect(await keypad(600), 'Cancel closes the keypad').toBe(null);
+    await stands('and nothing has changed');
+    expect.soft([await classicSays(), await appSays(/^Weight · /)], 'and nothing is said').toEqual([null, 0]);
+    // Escape is the classic app's one key: it closes the figure on a screen of its own, and never the player.
+    for (const of of [beside, page]) await of.keyboard.press('Escape');
+    await go(300);
+    expect.soft(await playersOpen(), 'with no question open, Escape does not close the player, in neither app').toEqual([true, true]);
+    const figure = await button(page, 'View image full screen').boundingBox();
+    await beside.locator('#player .p-img').click();
+    await page.mouse.click(figure.x + figure.width / 2, figure.y + figure.height / 2);
+    await go(300);
+    let viewers = [await classicViewer(beside), await appViewer(page, appTop)];
+    expect(viewers[0], 'a tap on the figure: the classic app shows it on a screen of its own').not.toBe(null);
+    expect(viewersDiffer(...viewers).join(' · '), 'and so does the app').toBe('');
+    for (const of of [beside, page]) await of.keyboard.press('Escape');
+    await go(300);
+    expect([await classicViewer(beside), await appViewer(page, appTop)], 'Escape closes the figure\'s screen, in both').toEqual([null, null]);
+    expect.soft(await playersOpen(), 'and the player under it stays, in both').toEqual([true, true]);
+    await stands('which stands as before');
+
+    // ————— a finger, and two thumbs —————
+    // The classic app is asked by a mouse as before: for a finger that rests
+    // on a page this test browser has a long press of its own. The app's
+    // fingers are a touch screen's, through the browser's own input, each
+    // touch with a time of its own (tests/chromium-touch.cjs).
+    const devtools = await context.newCDPSession(page);
+    await hearsTouches(page);
+    let stamp = Date.now() / 1000;
+    const touch = (type, points) => { stamp += 1; return heard(page, () => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y })), timestamp: stamp })); };
+    const fingerTap = async name => { const at = await middleOf(name); await touch('touchStart', [[1, at]]); await touch('touchEnd', [[1, at]]); };
+    answer = '125';
+    const at = await weightAt();
+    await beside.mouse.move(...at.classic);
+    await beside.mouse.down();
+    await go(520);
+    await beside.mouse.up();
+    words = await classicSays();
+    expect(asked[4], 'the classic app is asked a fifth time, and starts from 8.5: it keeps a weight to the half kilogram, and that is what it made of 8,25').toEqual({ asks: asked[0].asks, from: '8.5' });
+    const resting = at.app.map(Math.round);
+    await touch('touchStart', [[1, resting]]);
+    await go(520);
+    board = await keypad();
+    expect((board || {}).number, 'a finger that rests on the weight for half a second opens the keypad as well, on the weight as it is stored').toBe(asked[4].from + ' kg');
+    await touch('touchEnd', [[1, resting]]);
+    expect(await number(), 'and its lift types nothing and closes nothing').toBe(asked[4].from + ' kg');
+    const [one, two] = [await middleOf('1'), await middleOf('2')];
+    await touch('touchStart', [[1, one]]);
+    expect(await number(), 'a key is taken as the finger comes down on it').toBe('1 kg');
+    await touch('touchStart', [[1, one], [2, two]]);
+    expect(await number(), 'a second thumb types while the first is still down: two fingers on two keys are two keys, where two fingers anywhere else are nobody\'s').toBe('12 kg');
+    await touch('touchEnd', [[1, one]]);
+    await touch('touchEnd', [[2, two]]);
+    expect(await number(), 'and their lifts type nothing').toBe('12 kg');
+    await fingerTap('5');
+    expect(await number()).toBe('125 kg');
+    await fingerTap('OK');
+    expect(await keypad(600), 'a finger\'s tap on OK closes the keypad').toBe(null);
+    await stands('and the player shows the weight that the classic app shows after the answer "125"');
+    expect(await appSays(words), `and says what the classic app said: "${words}"`).toBe(1);
+
+    // ————— everything erased, and nothing typed —————
+    await go(4000);
+    answer = '';
+    await rest(520);
+    await keypad();
+    await press('Delete');
+    board = await keypad();
+    expect(board.number, 'while no key was taken, the key that erases takes all of the stored weight').toBe('kg');
+    expect.soft(dimmed(board), 'and then there is nothing left to erase').toEqual(['Delete']);
+    await press('OK');
+    expect(await keypad(600)).toBe(null);
+    await stands('OK over nothing changes nothing, as an empty answer changes nothing in the classic app');
+    expect.soft([await classicSays(), await appSays(/^Weight · /)], 'and neither app says anything').toEqual([null, 0]);
+    answer = SAME;
+    await rest(520);
+    words = await classicSays();
+    await keypad();
+    await press('OK');
+    expect(await keypad(600)).toBe(null);
+    await stands('OK at once answers with the stored weight, as the browser\'s question does with the text it starts from');
+    expect(await appSays(words), `which both apps then say: "${words}"`).toBe(1);
+
+    // ————— where it stands —————
+    // On a phone it stands above what the phone keeps of its bottom edge. On
+    // a phone that lies on its side the keys stand beside the number, and in
+    // a wide window the keypad stands in the middle. The app asks about the
+    // edges again when the window changes, as it does when a phone is turned.
+    await go(4000);
+    answer = CANCEL;
+    await rest(520);
+    const sized = async (width, height) => {
+      await page.setViewportSize({ width, height: height + appTop });
+      await canvasSized(page, width, height);
+      return keypad(400);
+    };
+    const edges = insets => devtools.send('Emulation.setSafeAreaInsetsOverride', { insets });
+    await edges({ bottom: 34, bottomMax: 34 });
+    board = await sized(size.width, size.height - 1);
+    expect.soft(keysDiffer(board, { width: size.width, height: size.height - 1 }, 34), 'on a phone with a home bar of 34 the keypad stands 34 above the bottom edge').toEqual([]);
+    board = await sized(760, 390 - appTop);
+    expect.soft(keysDiffer(board, { width: 760, height: 390 - appTop }, 34, 'beside'), 'on a phone that lies on its side the keys stand beside the number, and all of it is on the screen, with keys of a finger\'s size').toEqual([]);
+    await shot('3-keypad-on-a-phone-on-its-side');
+    board = await sized(568, 320 - appTop);
+    expect.soft(keysDiffer(board, { width: 568, height: 320 - appTop }, 34, 'beside'), 'and so on a small phone on its side, where the keys are lower and still a finger\'s').toEqual([]);
+    await edges({ bottom: 0, bottomMax: 0 });
+    board = await sized(820, 1100);
+    expect.soft(keysDiffer(board, { width: 820, height: 1100 }, null, 'middle'), 'in a wide window the keypad stands in the middle').toEqual([]);
+    await shot('4-keypad-in-a-wide-window');
+    await press('Cancel');
+    expect(await keypad(600)).toBe(null);
+
+    // ————— the cross of the figure's screen, clear of a right edge that a phone keeps —————
+    // A phone on its side keeps a part of the right edge. The classic app's
+    // cross stands 8 clear of that part, and the app's does the same.
+    for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 47, rightMax: 47 } });
+    await beside.setViewportSize({ width: 760, height: 390 - appTop });
+    await sized(760, 390 - appTop);
+    const lying = await button(page, 'View image full screen').boundingBox();
+    await beside.locator('#player .p-img').click();
+    await page.mouse.click(lying.x + lying.width / 2, lying.y + lying.height / 2);
+    await go(300);
+    viewers = [await classicViewer(beside), await appViewer(page, appTop)];
+    expect(viewers.map(viewer => viewer && viewer.cross.map(Math.round)), 'with 47 kept of the right edge, the classic app\'s cross stands 55 from it, and the app\'s where the classic app\'s stands').toEqual([[760 - 55 - 38, 14, 38, 38], [760 - 55 - 38, 14, 38, 38]]);
+    for (const [of, top] of [[beside, 0], [page, appTop]]) await of.mouse.click(760 - 55 - 19, 14 + 19 + top);
+    await go(200);
+    expect([await classicViewer(beside), await appViewer(page, appTop)], 'and a tap on it there closes the figure\'s screen at once, in both').toEqual([null, null]);
+    for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0, rightMax: 0 } });
+    await beside.setViewportSize(size);
+    await sized(size.width, size.height);
+    await stands('back in a phone\'s window, the two players stand alike as before');
+    expect.soft(appAsked, 'the app has never had the browser ask anything').toEqual([]);
     expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
     expect.soft(seen.errors, 'no page errors').toEqual([]);
   });

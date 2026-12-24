@@ -35,7 +35,9 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import exercises.core.Keypad
 import exercises.core.Viewer
 import exercises.core.ViewerState
 import exercises.core.ViewerWords
@@ -51,9 +53,18 @@ import kotlin.math.roundToInt
 // app's page (css/style.css, "image viewer"), and hands on what the browser
 // sends.
 
-/** The cross is this large and stands this far from the top and from the right edge, as in the classic app. */
+/**
+ * The cross is this large and stands this far from the top and from the right
+ * edge, as in the classic app. Where a device keeps a part of the right edge
+ * for itself, a phone on its side, the cross stands [CROSS_CLEAR] clear of
+ * that part: [crossFromRight].
+ */
 private val CROSS = 38.dp
 private val CROSS_EDGE = 14.dp
+private val CROSS_CLEAR = 8.dp
+
+/** How far the cross stands from the right edge of a window whose device keeps [safeRight] of that edge. */
+internal fun crossFromRight(safeRight: Dp): Dp = maxOf(CROSS_EDGE, safeRight + CROSS_CLEAR)
 
 /** A finger this close to the cross is on it: a finger's button is 48 across, as everywhere in the app. */
 private val FINGER_SLACK = 5.dp
@@ -89,8 +100,16 @@ private val Grab = PointerIcon("grab")
  * the app itself"), and a browser gives no click to a finger that had
  * company. So here they are used up as well: once a second finger is down,
  * no finger taps, pushes or drags anything until all have lifted.
+ *
+ * The keypad is the one place where two fingers are two taps: a number is
+ * typed with two thumbs, and the second is down before the first has
+ * lifted. A finger that comes down while the keypad is open is the
+ * keypad's, and is not counted here.
  */
-internal class Fingers(private val viewer: Viewer) {
+internal class Fingers(private val viewer: Viewer, private val keypad: Keypad) {
+    /** How far the cross stands from the right edge of the window. Root says so whenever the window changes. */
+    var crossRight: Dp = CROSS_EDGE
+
     /** The pointers that went down on the viewer, in the app's pixels, where each was last said to be. */
     private val held = LinkedHashMap<Long, Offset>()
 
@@ -149,7 +168,7 @@ internal class Fingers(private val viewer: Viewer) {
                 onCross -= id
                 onScreen -= id
                 if (viewer.state.value == null) {
-                    if (change.type != PointerType.Mouse) onScreen += id
+                    if (change.type != PointerType.Mouse && keypad.state.value == null) onScreen += id
                     continue
                 }
                 if (cross(width, density, change.type).contains(at)) {
@@ -208,14 +227,12 @@ internal class Fingers(private val viewer: Viewer) {
         if (onScreen.isEmpty()) pinched = false
     }
 
-    private companion object {
-        /** Where the cross is for a press, in the app's pixels. */
-        fun cross(width: Float, density: Float, pointer: PointerType): Rect {
-            val slack = if (pointer == PointerType.Mouse) 0f else FINGER_SLACK.value * density
-            val right = width - CROSS_EDGE.value * density
-            val top = CROSS_EDGE.value * density
-            return Rect(right - CROSS.value * density - slack, top - slack, right + slack, top + CROSS.value * density + slack)
-        }
+    /** Where the cross is for a press, in the app's pixels. */
+    private fun cross(width: Float, density: Float, pointer: PointerType): Rect {
+        val slack = if (pointer == PointerType.Mouse) 0f else FINGER_SLACK.value * density
+        val right = width - crossRight.value * density
+        val top = CROSS_EDGE.value * density
+        return Rect(right - CROSS.value * density - slack, top - slack, right + slack, top + CROSS.value * density + slack)
     }
 }
 
@@ -226,9 +243,10 @@ internal class Fingers(private val viewer: Viewer) {
  * cross, and of nothing under them (Root sees to that).
  *
  * @param viewing the viewer's state as the core publishes it, null while closed
+ * @param crossRight how far the cross stands from the right edge: [crossFromRight]
  */
 @Composable
-internal fun ViewerLayer(session: Session, viewing: State<ViewerState?>, look: Look) {
+internal fun ViewerLayer(session: Session, viewing: State<ViewerState?>, look: Look, crossRight: Dp) {
     val state = viewing.value ?: return
     val viewer = session.app.viewer
     val c = look.c
@@ -272,7 +290,7 @@ internal fun ViewerLayer(session: Session, viewing: State<ViewerState?>, look: L
         Spacer(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = SHADOW_ROOM - CROSS_EDGE, y = CROSS_EDGE - SHADOW_ROOM)
+                .offset(x = SHADOW_ROOM - crossRight, y = CROSS_EDGE - SHADOW_ROOM)
                 .size(CROSS + SHADOW_ROOM * 2)
                 .drawBehind { drawKept(CrossButton(c)) { drawCross(c) } },
         )
@@ -280,7 +298,7 @@ internal fun ViewerLayer(session: Session, viewing: State<ViewerState?>, look: L
         Spacer(
             Modifier
                 .align(Alignment.TopEnd)
-                .offset(x = -CROSS_EDGE, y = CROSS_EDGE)
+                .offset(x = -crossRight, y = CROSS_EDGE)
                 .size(CROSS)
                 .pointerHoverIcon(PointerIcon.Hand)
                 .semantics {

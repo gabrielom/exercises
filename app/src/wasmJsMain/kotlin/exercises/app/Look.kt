@@ -48,9 +48,12 @@ internal class Palette(
     /** The words on the player's large button. */
     val doneInk = Color(0xFFF7F8F2)
 
-    /** What lies over the screen around the player, where the player is a card in the middle of it. */
+    /** What lies over the screen around the player, where the player is a card in the middle of it, and under the keypad. */
     val dim = Color(0x80181914)
     val cardShadow = Color(0x6B000000)
+
+    /** What stands on a key of the keypad that would not be taken as things are. */
+    val keyDim = ink.copy(alpha = 0.26f)
 }
 
 internal val Light = Palette(
@@ -174,6 +177,18 @@ internal class Type(family: FontFamily, c: Palette) {
     val nextName = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
     val closingTitle = base.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
     val closingLine = base.copy(color = c.muted2, textAlign = TextAlign.Center)
+
+    // The keypad, which is v2's own. Its texts are the player's in kind: the question as the
+    // line under a name, the number as a number that counts, OK as the large button.
+    val keypadTitle = base.copy(color = c.muted2, fontSize = 13.sp, lineHeight = 1.35.em, textAlign = TextAlign.Center)
+    val keypadNumber = base.copy(fontSize = 32.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", lineHeight = 1.2.em)
+    /** The stored weight, before a key was taken: on the soft tint, as the weight in the player. */
+    val keypadNumberWhole = keypadNumber.copy(color = c.accentDark)
+    val keypadUnit = base.copy(color = c.muted2, fontWeight = FontWeight.SemiBold)
+    val keypadKey = base.copy(fontSize = 23.sp, fontFeatureSettings = "tnum", lineHeight = 1.2.em, textAlign = TextAlign.Center)
+    val keypadKeyDim = keypadKey.copy(color = c.keyDim)
+    val keypadCancel = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    val keypadOk = keypadCancel.copy(color = c.doneInk)
 }
 
 /** Everything a composable needs to draw itself in the theme and at the width of the moment. */

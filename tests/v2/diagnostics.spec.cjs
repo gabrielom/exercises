@@ -393,6 +393,57 @@ test('what the app offers is a button: the screen steps aside for it, and comes 
   expect.soft(seen.errors, 'and nothing was thrown at the page').toEqual([]);
 });
 
+test('a key of a keyboard that is pressed while the screen is open goes no further than the shell: the app under it hears none, and a button and a switch of the screen still answer to one', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  // The app listens for keys on the whole window (platform/, BrowserPage.onKeyDown). So does this.
+  await page.evaluate(() => { globalThis.__keys = []; addEventListener('keydown', event => globalThis.__keys.push(event.key)); });
+  const keys = () => page.evaluate(() => globalThis.__keys.splice(0));
+  const hidden = () => page.evaluate(() => document.getElementById('panel').hidden);
+  await page.keyboard.press('5');
+  await page.keyboard.press('Escape');
+  expect(await keys(), 'with the app on the screen, the app hears a key').toEqual(['5', 'Escape']);
+  await openPanel(page);
+  for (const key of ['5', 'Backspace', 'Escape', 'Enter']) await page.keyboard.press(key);
+  expect(await keys(), 'under the Diagnostics screen it hears none').toEqual([]);
+  expect(await hidden(), 'and no key closes that screen').toBe(false);
+  // What the screen does with a key itself is left as it is: its switch is no button, and listens for
+  // the space bar and for Enter. The screen draws itself anew whenever something that it shows comes
+  // in, and what had the keyboard is gone with the old drawing. A key that was pressed just then went
+  // to nothing, so the test asks where each key arrived and presses again.
+  await page.evaluate(() => { globalThis.__on = []; document.getElementById('panel').addEventListener('keydown', event => globalThis.__on.push(event.target.id), true); });
+  const pressOn = async (id, key) => {
+    for (let tries = 0; tries < 20; tries++) {
+      await page.focus('#' + id);
+      await page.keyboard.press(key);
+      if ((await page.evaluate(() => globalThis.__on.splice(0))).includes(id)) return;
+    }
+    throw new Error(`${key} never arrived on #${id}`);
+  };
+  const launch = () => page.evaluate(() => [document.getElementById('toggleLaunch').getAttribute('aria-checked'), localStorage.getItem('exv2.launch')]);
+  expect(await launch(), 'the switch starts off').toEqual(['false', null]);
+  await pressOn('toggleLaunch', 'Space');
+  expect(await launch(), 'the space bar turns the screen\'s switch on').toEqual(['true', '1']);
+  await pressOn('toggleLaunch', '5');
+  expect(await launch(), 'another key leaves it').toEqual(['true', '1']);
+  await pressOn('toggleLaunch', 'Enter');
+  expect(await launch(), 'and Enter turns it off again').toEqual(['false', null]);
+  await pressOn('deviceNote', 'Escape');
+  expect(await hidden(), 'Escape in the field for the device\'s name closes nothing').toBe(false);
+  expect(await keys(), 'and the app has heard none of these keys').toEqual([]);
+  // What a key does by itself is left as well: the button that has the keyboard is pressed by Enter.
+  await pressOn('closePanel', 'Enter');
+  expect(await hidden(), 'a button of the screen is still pressed by a key: Done closes the screen').toBe(true);
+  expect(await keys(), 'and the app has not heard that key either').toEqual([]);
+  // The button that closed the screen can still have the keyboard, hidden as it is.
+  await page.keyboard.press('7');
+  expect(await keys(), 'with the screen closed the app hears keys again').toEqual(['7']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('what cannot be taken back is asked about first, done only while nothing is running, and followed by a new start where the app asks for one', async ({ page, server, seen }) => {
   const A = server.build('A', 1000);
   await server.serve(A);

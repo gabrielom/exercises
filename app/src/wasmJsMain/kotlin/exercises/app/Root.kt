@@ -109,6 +109,9 @@ internal fun Root(session: Session) {
     // The viewer's state changes at every frame while a finger moves the figure. Only the viewer reads all of it.
     val viewing = app.viewer.state.collectAsState()
     val viewerOpen by remember { derivedStateOf { viewing.value != null } }
+    // The keypad's state changes at every key. Only the keypad reads all of it.
+    val asking = app.keypad.state.collectAsState()
+    val keypadOpen by remember { derivedStateOf { asking.value != null } }
 
     // "light" and "dark" are choices. Anything else that is stored follows the device.
     val theme = remember(writes) { Js.str(app.theme.current()) }
@@ -157,6 +160,9 @@ internal fun Root(session: Session) {
         val sizes = remember(maxWidth) { Sizes(maxWidth) }
         // Asked again when the window changes: turning a phone moves the strip it keeps for itself.
         val safeBottom = remember(maxWidth, maxHeight) { BrowserPage.safeBottom() }.dp
+        // A phone on its side keeps a part of the right edge. The viewer's cross stands clear of it.
+        val crossRight = remember(maxWidth, maxHeight) { crossFromRight(BrowserPage.safeRight().dp) }
+        SideEffect { session.fingers.crossRight = crossRight }
         val calm = remember(maxWidth, maxHeight, where, message) { BrowserPage.reducedMotion() }
         val look = remember(c, type, sizes, calm) { Look(c, type, sizes, calm) }
         val width = maxWidth
@@ -178,16 +184,22 @@ internal fun Root(session: Session) {
         }
         // While a figure is on a screen of its own, a screen reader is told of that screen alone.
         Box(if (viewerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
-            PlayerLayer(session, playing, look, width = width, height = height, safeBottom = safeBottom)
-            // The message stands over the player as well, as in the classic app.
-            ToastView(
-                message, look, still = look.calm || counting,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
-                onOver = app.toast::over, onUndo = app.toast::undo,
-            )
+            // And while a weight is asked for, of the question alone.
+            Box(if (keypadOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+                PlayerLayer(session, playing, look, width = width, height = height, safeBottom = safeBottom)
+                // The message stands over the player as well, as in the classic app.
+                ToastView(
+                    message, look, still = look.calm || counting,
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
+                    onOver = app.toast::over, onUndo = app.toast::undo,
+                )
+            }
+            // The keypad lies over the player and over the message: the classic app's question
+            // is the browser's own and lies over its whole page, which takes nothing meanwhile.
+            KeypadLayer(session, asking, look, width = width, height = height, safeBottom = safeBottom)
         }
         // The figure on a screen of its own lies over everything, the message included, as in the classic app.
-        ViewerLayer(session, viewing, look)
+        ViewerLayer(session, viewing, look, crossRight)
     }
 }
 

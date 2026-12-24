@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Thirty-nine more, learned in milestone 3:
+Fifty-one more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -386,6 +386,75 @@ Thirty-nine more, learned in milestone 3:
   id what it is a report of.
 - Frames counted in the Chromium of a build machine say nothing: it draws
   without a graphics card. The scroll test is for a device.
+- The app keeps to four kinds of drawing before its first frame, and a fifth
+  after it: a plain rectangle, a field with round corners, text, a picture,
+  and a soft shadow (`Kept.kt` in `app/`). For every further kind the
+  browser builds a program while the screen stands still. What is none of
+  these is drawn once and kept as a picture (`drawKept`), a line around a
+  field is two fields (`lined`), and a picture is never cut to a shape,
+  drawn half transparent or smoothed at its edge. The tests of the real app
+  count the programs (`countKindsOfDrawing`). A new kind is a decision and
+  not a fix.
+- Nothing slides and nothing fades over a running countdown (rule 6): an
+  exercise that comes on with its countdown running stands in its place at
+  once, and the message is there and gone at once (`still` in `Bars.kt`).
+  The classic app does both. That, whole badges on a second row where the
+  classic app squeezes them, and a figure whose corners are not cut are the
+  three things the player's screen does otherwise on purpose
+  (`docs/rewrite/M3.md`, "The player's screen").
+- Every finger and every turn of the wheel reaches `Fingers`
+  (`ViewerScreen.kt`) before any screen. The viewer holds on to a finger
+  until it lifts, also when it has closed under it, and the wait after a
+  single tap is looked at before every event that is handed on. Two fingers
+  outside the viewer are nobody's until all have lifted, except on the
+  keypad, where each is a key. A screen that needs a second finger says so
+  there.
+- A key of the keypad is taken as its finger comes down, so that two thumbs
+  type. Every other button of the app is pressed as the finger lifts.
+- The page of v2 is never zoomed. The shell refuses what the classic app
+  refuses, each in the classic app's way (`shell/boot.js`, "no zooming the
+  page", and the root's style in `shell/index.html`), and
+  `tests/v2/install.spec.cjs` asks each of them beside the classic app's
+  answer. Real fingers do not tell them apart: any one of them keeps
+  Chromium from zooming.
+- While the Diagnostics screen is open, the shell hands no key of a keyboard
+  on to the app: one pressed on something of the screen stops at the screen,
+  any other at the window (`shell/boot.js`). What the screen itself does with
+  a key is listened for on an element of `#panel`.
+- What is told to a screen reader as one thing is told whole and as large as
+  it is drawn: a badge with its unit, the keypad's number, a tile with its
+  tick inside it. A test compares that box with the classic app's element.
+  The keypad is a dialog that is named by its question, and while it, the
+  player or the figure's screen is open, nothing under it is told
+  (`Root.kt`).
+- A cell of the grid is told to a screen reader only while the grid shows
+  it (`toldOnScreen` in `ExercisesScreen.kt`). Compose 1.13 tells of the
+  cells that a grid keeps ready beside the screen as well, each where
+  another last stood. 1.14 does not: take `toldOnScreen` out with it.
+- From the player on, a test of the real app has the classic app's own page
+  open beside the app at the same size, does each step to both (`onBoth`)
+  and compares the two after it (`standsAs`, `twoViewers`). Where time
+  decides, both run on the test browser's clock, which the test stops and
+  moves (`stop`, `go`). What the app tells a screen reader follows a frame
+  by a tenth of a second after the screen has come to rest, on that clock
+  as well: read 120 to 200 ms later, and 600 ms after anything that brings
+  a message on.
+- A touch that a test sends through the DevTools protocol is answered
+  before a page that has no say in the gesture has heard it, which the
+  classic app's viewer is. A test sends a touch and waits until its page
+  has heard it (`heard` in `tests/v2/real.spec.cjs`), a finger counted as a
+  pointer as well: the lift of a finger whose element has gone arrives with
+  no touch event.
+- What the app draws is compared at the screen's own pixels (`drawnFine`)
+  and held to under half of what a mistake comes to on the classic app's
+  own page. A window that a test has changed is the canvas's at the
+  browser's next frame, which no clock of a test moves: wait for it
+  (`canvasSized`).
+- One run of the browser tests at a time on one machine. The tests of the
+  real app read `v2/`, and some wait for the browser's own frames. One of
+  them installs the build that is live first (`origin/main:v2/`, so
+  `git fetch origin main` once) and lets it meet the commit's build: a
+  merge that changes the build has passed it.
 
 ## Building v2
 

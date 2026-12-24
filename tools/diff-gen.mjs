@@ -19,11 +19,13 @@
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
 //   <folder>/player.jsonl.gz   cases on the player: another tenth of --cases
+//   <folder>/viewer.jsonl.gz   cases on the image viewer: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
 //   <folder>/export-grid.jsonl.gz  only with --export: the Exercises screen, starting from that backup file
 //   <folder>/export-player.jsonl.gz  only with --export: the player, starting from that backup file
+//   <folder>/export-viewer.jsonl.gz  only with --export: the image viewer, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly)
@@ -117,6 +119,7 @@ await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall(Math.min(100, Math
 const gridCases = Math.max(4, Math.round(cases / 10));
 await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall(Math.min(40, Math.ceil(gridCases / 10)), 9000) });
 await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall(Math.min(30, Math.ceil(gridCases / 10)), 14000) });
+await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall(Math.min(8, Math.ceil(gridCases / 10)), 30000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
@@ -124,6 +127,7 @@ if (exportFile) {
   await family('E', 40, 'export.jsonl.gz', { backup });
   await family('H', 40, 'export-grid.jsonl.gz', { backup });
   await family('Q', 40, 'export-player.jsonl.gz', { backup });
+  await family('W', 40, 'export-viewer.jsonl.gz', { backup });
 }
 
 if (fixture) {

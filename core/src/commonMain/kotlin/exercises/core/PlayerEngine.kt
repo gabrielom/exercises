@@ -189,6 +189,10 @@ class PlayerState(
  * Time passes only through [tick], which the platform calls a few times a
  * second while the player is open. Like the classic app, a timed set that is
  * ended early logs the seconds as of the last tick.
+ *
+ * @param viewer what a tap on the figure opens ([zoom]). It lies over the
+ *   player and is closed by itself: the player goes on under it, and can
+ *   move to the next exercise while the viewer still shows the one before.
  */
 class PlayerEngine(
     private val store: Store,
@@ -196,6 +200,7 @@ class PlayerEngine(
     private val clock: Clock,
     private val effects: Effects,
     private val toast: Toast,
+    val viewer: Viewer = Viewer(clock),
 ) {
     companion object {
         val TIMER_END = listOf(Note(660.0, 0.14), Note(880.0, 0.2))
@@ -256,6 +261,11 @@ class PlayerEngine(
         stopTimer()
         if (wakeLockAsked) effects.wakeLock.release()
         published.value = null
+    }
+
+    /** A tap on the figure: the figure full screen, in the [viewer]. */
+    fun zoom() {
+        if (usable()) viewer.open(current())
     }
 
     /** One exercise back. */

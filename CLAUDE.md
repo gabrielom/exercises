@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Thirty more, learned in milestone 3:
+Thirty-six more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -265,6 +265,45 @@ Thirty more, learned in milestone 3:
   emptying the data, keeping a copy of it or putting a copy back does the
   same with the note. Kept beside the data, a note that outlived it would
   have left the app without the classic app's sets and without a word.
+- The image viewer keeps what the classic app keeps between two events
+  (`vw` in `js/app.js`), under the same names and changed in the same order,
+  because that is what decides the next event. What the classic app does
+  with a timer, the core does at the next thing that reaches it (`settle`),
+  and it says when that moment is (`ViewerState.settlesAt`), so that a
+  screen asks for a tick then and keeps no timer. A case ticks at the
+  timer's own moment, so no case shows a tick that is late: that each way
+  into the viewer looks at the wait first is held by plain tests
+  (`ViewerTest`), and a new way in gets one.
+- One thing of the viewer is done differently on purpose: the core fits the
+  figure into the window both ways (behaviour 9), where the classic app
+  lets it hang out below a window that is lower than the figure. The
+  viewer's cases stay in windows where the two agree.
+- The viewer is read from the classic app twice, like the player: what it
+  keeps and what stands in it, from the stand-in page (`viewerState`,
+  `readViewer` in `tools/diff/cases.mjs`) and from the real page
+  (`viewerOnThePage` in `tests/classic-harness.test.cjs`). The core answers
+  the same two (`viewerAgrees` in `DiffReplay.kt`). A change to one of the
+  three is a change to all three. The stand-in page's viewer and its figure
+  are the two elements that are known in full and laid out as Chromium lays
+  them out: they stop on anything `js/app.js` asks that they do not know.
+- A finger in a case is what a browser sends, and in Chromium it is sent
+  through the browser's own input. So a place is given as a screen says it:
+  single precision for a finger, whole pixels and a turn in single
+  precision for the wheel. A finger comes down in the window and 20 px or
+  more from the cross, and nothing is sent to a closed viewer that a
+  browser would not send there.
+- Chromium gives no click to a tap that follows a flick, takes a finger
+  beside a button for one on it, sends the click of a finger whose layer
+  has gone to what lies below, and gives no click to a second finger while
+  a first is down (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
+  "What Chromium does with a finger"). A test that sends touches through
+  the DevTools protocol gives each a time of its own, a second after the
+  one before. A screen of v2 acts on pointers and never waits for a click.
+- What a family of cases is bent towards is counted in cases that reach it
+  and not in steps (`reached` in `DiffReplay.kt`): one case that reaches
+  such a thing stays in it for many steps. `-Pexercises.diff.tally` prints
+  what a file holds of every kind, which is where the usual counts of
+  `assertTheViewerWasUsed` come from.
 - `app/` draws, and nothing else. What a screen shows and what a tap does
   comes from `App` in `core/`, and what is asked of the browser goes through
   `platform/`: a composable collects the core's values and calls the core's
@@ -371,10 +410,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 12,042 generated cases
+./gradlew :core:jvmTest                                   # all 13,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -424,6 +463,7 @@ These measure and judge nothing. Their numbers are quoted in
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
+node tests/chromium-touch.cjs                             # what Chromium does with a finger, with an empty page and no server
 node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```

@@ -55,6 +55,10 @@
     :root.app-windowed { --win-controls: 78px; }
     :root.app-native { --win-controls: 72px; }
     * { box-sizing: border-box; }
+    /* Panning only: no browser zooms this page under two fingers or at a
+       double tap, wherever they come down (boot.js, "no zooming the page").
+       The app zooms a figure by itself. */
+    html { touch-action: pan-x pan-y; }
     html, body { height: 100%; }
     body {
       margin: 0; background: var(--bg); color: var(--ink);
@@ -169,7 +173,7 @@
       opacity: 0; pointer-events: none; transition: opacity .15s; white-space: nowrap; }
     .note.on { opacity: 1; }
   </style>
-  <script type="module" src="boot.fb70934267d93e26.js"></script>
+  <script type="module" src="boot.d1a9f1aae80a1885.js"></script>
 </head>
 <body>
   <header class="bar" id="bar">

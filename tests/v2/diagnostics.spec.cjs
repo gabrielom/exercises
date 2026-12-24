@@ -202,7 +202,17 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft((await kept()).figures, 'the pictures that are held are not written down').toBeUndefined();
   const scroll = { frames: 1200, seconds: 12.5, within16_7: 97.3, p50: 8.3, p95: 15.9, max: 41, columns: 2 };
   await page.evaluate(v => globalThis.__exv2.report('scroll', JSON.stringify(v)), scroll);
-  await until(page, () => !!(JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).scroll);
+  // What the app reports of its player is kept as well: the figures it decoded
+  // at their full size, its chimes, and what the browser said to the wish
+  // that the screen stay on during a countdown. A phone's report is copied
+  // visits after the countdown that it is about.
+  const playerFigures = { decoded: 7, held: 0, failed: 0, decodeMs: 180, slowestMs: 41 };
+  const effects = { sound: 'running', chimes: 3, dropped: 1, stuck: 0, screen: 'released', screenWhileCounting: ['held', 'refused (NotAllowedError)'] };
+  await page.evaluate(([figures, sound]) => {
+    globalThis.__exv2.report('playerFigures', JSON.stringify(figures));
+    globalThis.__exv2.report('effects', JSON.stringify(sound));
+  }, [playerFigures, effects]);
+  await until(page, () => { const kept = JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}; return !!kept.scroll && !!kept.playerFigures && !!kept.effects; });
 
   await openPanel(page);
   await until(page, () => /release\.json/.test(document.getElementById('panel').textContent));
@@ -214,6 +224,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   await until(page, () => /compiled in \d+ ms/.test(document.getElementById('panel').textContent));
   const first = await kept();
   expect.soft(first.scroll, 'the result of the scroll test is kept').toEqual(scroll);
+  expect.soft([first.playerFigures, first.effects], 'and what the player reported').toEqual([playerFigures, effects]);
   expect.soft(first.figures, 'and the pictures of the moment are not').toBeUndefined();
   expect.soft(first.serverHeaders.answers['release.json'], 'and what the host answered').toMatchObject({ status: 200 });
   if (withLogic) expect.soft(first.logicOnly.startMs > 0, 'and the start of the logic-only module').toBe(true);
@@ -230,6 +241,9 @@ test('what one visit measured is in the report of a later one, also with no netw
   let text = await panelText(page);
   expect.soft(text, 'the screen still shows the scroll test').toMatch(/Scrolling\s*97\.3% of 1200 frames within 16\.7 ms · p95 15\.9 ms/);
   expect.soft(text, 'in the gate as well').toMatch(/97\.3% of 1200 frames · 95 in 100 took 15\.9 ms or less/);
+  expect.soft(text, 'and the figures that the player decoded').toMatch(/Figures in the player\s*7 decoded in 180 ms · the slowest 41 ms/);
+  expect.soft(text, 'and its chimes, with the one that could not sound').toMatch(/Chimes\s*3 chimes · 1 could not sound in time · sound is running/);
+  expect.soft(text, 'and every answer to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*held, then refused \(NotAllowedError\)/);
   expect.soft(text, 'and says of the pictures only what this visit knows').toMatch(/Pictures\s*none decoded yet/);
   expect.soft(text, 'and what the host answered, and when it was asked').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
   if (withLogic) expect.soft(text, 'and the logic-only module\'s start').toMatch(/Logic-only start\s*\d+ ms/);
@@ -238,7 +252,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(report.compileRuns.length, 'which the report carries too').toBe(1);
   expect.soft(report.serverHeaders, 'this visit could not ask the host').toEqual({ offline: true });
   expect.soft(report.gate.measured, 'the report carries what the earlier visit measured').toMatchObject({
-    release: A.release.id, scroll, serverHeaders: { answers: { 'release.json': { status: 200 } } },
+    release: A.release.id, scroll, playerFigures, effects, serverHeaders: { answers: { 'release.json': { status: 200 } } },
   });
   if (withLogic) expect.soft(report.gate.measured.logicOnly.startMs > 0, 'the logic-only module included').toBe(true);
 

@@ -2,12 +2,15 @@ package exercises.app
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,7 +19,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
@@ -50,13 +55,41 @@ private suspend fun loadFonts(): FontFamily {
     return family
 }
 
-/** Everything on the app's part of the page: the screen that shows, and over it the tab bar and the message. */
+/**
+ * The moments of a start, in milliseconds since the page began to load, for
+ * the Diagnostics screen: when the font was asked for and when it was in,
+ * when the first screen was composed, when it was drawn, and when the frame
+ * after that began. A phone's report then says which step its start waits for.
+ */
+private class StartMarks {
+    var asked = 0.0
+    var fonts = 0.0
+    var composed = 0.0
+    var drawn = 0.0
+
+    fun report(frame: Double) {
+        fun whole(ms: Double) = ms.roundToInt()
+        Shell.report(
+            "app.start",
+            "{\"fontsAsked\":${whole(asked)},\"fonts\":${whole(fonts)},\"composed\":${whole(composed)},\"drawn\":${whole(drawn)},\"frame\":${whole(frame)}}",
+        )
+    }
+}
+
+/** Everything on the app's part of the page: the screen that shows, over it the tab bar, the player and the message. */
 @Composable
 internal fun Root(session: Session) {
     // Nothing is drawn until the font is in. The shell's splash is on the screen meanwhile.
     var loaded by remember { mutableStateOf<FontFamily?>(null) }
-    LaunchedEffect(Unit) { loaded = loadFonts() }
+    val start = remember { StartMarks() }
+    LaunchedEffect(Unit) {
+        start.asked = Shell.sinceStartMs()
+        val family = loadFonts()
+        start.fonts = Shell.sinceStartMs()
+        loaded = family
+    }
     val family = loaded ?: return
+    SideEffect { if (start.composed == 0.0) start.composed = Shell.sinceStartMs() }
 
     val app = session.app
     val where by app.screens.state.collectAsState()
@@ -64,6 +97,11 @@ internal fun Root(session: Session) {
     val writes by app.store.writes.collectAsState()
     val failed by app.store.failedWrites.collectAsState()
     val message by app.toast.state.collectAsState()
+    // The player's state changes four times a second while a countdown runs.
+    // Only the player reads all of it. What is read here changes at a tap.
+    val playing = app.player.state.collectAsState()
+    val playerOpen by remember { derivedStateOf { playing.value != null } }
+    val counting by remember { derivedStateOf { playing.value?.timer?.running == true } }
 
     // "light" and "dark" are choices. Anything else that is stored follows the device.
     val theme = remember(writes) { Js.str(app.theme.current()) }
@@ -76,40 +114,56 @@ internal fun Root(session: Session) {
     val type = remember(family, c) { Type(family, c) }
     val density = LocalDensity.current.density
 
+    // The first frame is drawn. What it left out comes now: the tab bar's shadow.
+    var settled by remember { mutableStateOf(false) }
+
     val scope = rememberCoroutineScope()
     LaunchedEffect(Unit) {
         // The Diagnostics screen has a button for this.
         Shell.offer("Scroll test") { scope.launch { session.scrollTest(density) } }
         // The first frame with the real screen on it: the shell takes its splash away.
         withFrameNanos { }
+        start.report(frame = Shell.sinceStartMs())
+        settled = true
         Shell.report("app.density", "{\"compose\":$density,\"devicePixelRatio\":${BrowserPage.pixelRatio()}}")
         Shell.ready()
     }
     LaunchedEffect(session.thumbs) { session.thumbs.serve() }
+    LaunchedEffect(session.figures) { session.figures.serve() }
     // The shell's own bar wears the theme that is chosen here.
     LaunchedEffect(theme) { Shell.look(theme) }
     LaunchedEffect(failed.size) { session.reportData() }
     // From the first change on there is something to lose.
     LaunchedEffect(revision > 0) { if (revision > 0) Shell.persist() }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(c.bg)) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(c.bg).drawWithContent {
+            drawContent()
+            if (start.drawn == 0.0) start.drawn = Shell.sinceStartMs()
+        },
+    ) {
         val sizes = remember(maxWidth) { Sizes(maxWidth) }
         // Asked again when the window changes: turning a phone moves the strip it keeps for itself.
         val safeBottom = remember(maxWidth, maxHeight) { BrowserPage.safeBottom() }.dp
         val calm = remember(maxWidth, maxHeight, where, message) { BrowserPage.reducedMotion() }
         val look = remember(c, type, sizes, calm) { Look(c, type, sizes, calm) }
 
-        when (where.tab) {
-            Screens.EXERCISES -> ExercisesScreen(session, where, asked = Triple(revision, writes, session.today), look = look, safeBottom = safeBottom)
-            Screens.ROUTINE -> ComingScreen("Routine", look)
-            else -> ComingScreen("History", look)
+        // While the player is open, a screen reader is told of the player alone.
+        Box(if (playerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+            when (where.tab) {
+                Screens.EXERCISES -> ExercisesScreen(session, where, asked = Triple(revision, writes, session.today), look = look, safeBottom = safeBottom)
+                Screens.ROUTINE -> ComingScreen("Routine", look)
+                else -> ComingScreen("History", look)
+            }
+            TabBar(
+                where.tab, look, shadow = settled,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)),
+            ) { if (!session.measuring) app.screens.show(it) }
         }
-        TabBar(
-            where.tab, look,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)),
-        ) { if (!session.measuring) app.screens.show(it) }
+        PlayerLayer(session, playing, look, width = maxWidth, height = maxHeight, safeBottom = safeBottom)
+        // The message stands over the player as well, as in the classic app.
         ToastView(
-            message, look,
+            message, look, still = look.calm || counting,
             Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
             onOver = app.toast::over, onUndo = app.toast::undo,
         )

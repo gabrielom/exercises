@@ -191,6 +191,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # One test lets a device that holds the build that is live meet this
+      # commit's build (tests/v2/real.spec.cjs). The live build is v2/ on the
+      # branch that Pages serves, and the checkout above fetched this commit
+      # and nothing else. The test fails here when it does not find it.
+      - name: Fetch the build that is live
+        run: git fetch --no-tags --depth 1 origin '+refs/heads/main:refs/remotes/origin/main'
+
       - uses: actions/download-artifact@v8
         with:
           name: v2-site

@@ -1,6 +1,7 @@
 package exercises.app
 
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -27,9 +28,15 @@ internal class Palette(
     /** Secondary text: a tab's label. */
     val muted2: Color,
     val line: Color,
+    /** The line around a badge and a small round button of the player. */
+    val lineStrong: Color,
     val checkBorder: Color,
     val accent: Color,
+    /** Text on the soft tint: the weight in the player. */
+    val accentDark: Color,
     val accentSoft: Color,
+    /** A mark of the player's top line that is not lit. */
+    val segRest: Color,
 ) {
     // The same in both themes, as in the classic app.
     val toastBg = Color(0xFF26271F)
@@ -37,20 +44,29 @@ internal class Palette(
     val toastUndo = Color(0xFFB9D3A8)
     val tickInk = Color(0xFFF6F6F1)
     val barShadow = Color(0x1F26271F)
+
+    /** The words on the player's large button. */
+    val doneInk = Color(0xFFF7F8F2)
+
+    /** What lies over the screen around the player, where the player is a card in the middle of it. */
+    val dim = Color(0x80181914)
+    val cardShadow = Color(0x6B000000)
 }
 
 internal val Light = Palette(
     bg = Color(0xFFF6F6F1), card = Color(0xFFFDFDF9), ink = Color(0xFF26271F),
     muted = Color(0xFFA3A596), muted2 = Color(0xFF83857A),
-    line = Color(0xFFE3E4D8), checkBorder = Color(0xFFCFD1C2),
-    accent = Color(0xFF5C7A52), accentSoft = Color(0xFFE8EEE0),
+    line = Color(0xFFE3E4D8), lineStrong = Color(0xFFDCDDD0), checkBorder = Color(0xFFCFD1C2),
+    accent = Color(0xFF5C7A52), accentDark = Color(0xFF4C6A44), accentSoft = Color(0xFFE8EEE0),
+    segRest = Color(0xFFDFE0D3),
 )
 
 internal val Dark = Palette(
     bg = Color(0xFF1B1C16), card = Color(0xFF24251D), ink = Color(0xFFF3F3EC),
     muted = Color(0xFF7F8174), muted2 = Color(0xFF9FA193),
-    line = Color(0xFF303128), checkBorder = Color(0xFF4A4C41),
-    accent = Color(0xFF5C7A52), accentSoft = Color(0xFF2A3124),
+    line = Color(0xFF303128), lineStrong = Color(0xFF3A3B31), checkBorder = Color(0xFF4A4C41),
+    accent = Color(0xFF5C7A52), accentDark = Color(0xFFAEC49F), accentSoft = Color(0xFF2A3124),
+    segRest = Color(0xFF34352B),
 )
 
 /**
@@ -124,6 +140,40 @@ internal class Type(family: FontFamily, c: Palette) {
     val toastUndo = toast.copy(color = c.toastUndo)
     val placeholderTitle = base.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
     val placeholderText = base.copy(color = c.muted2)
+
+    // The player (css/style.css, "fullscreen player").
+    val playerCount = base.copy(color = c.muted2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    val playerName = base.copy(fontSize = 24.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
+    val playerPt = base.copy(color = c.muted2, fontSize = 13.sp, textAlign = TextAlign.Center)
+    val playerCue = base.copy(color = c.muted2, fontSize = 12.5.sp, textAlign = TextAlign.Center)
+    val badgeWeight = base.copy(color = c.accentDark, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val badgeValue = badgeWeight.copy(fontFeatureSettings = "tnum")
+    val badgeValueHeld = badgeValue.copy(color = Color.White)
+    val badge = base.copy(color = c.muted2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    val badgeOn = badge.copy(color = c.bg)
+    val counting = base.copy(color = c.muted2, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+    val countingOn = counting.copy(color = c.bg)
+    /**
+     * The large number. The classic app gives it a line no higher than the
+     * font's size, which is less than a text of Compose can be: the player
+     * sees to the line itself (`lineOf`), and none is asked for here.
+     */
+    val counter = base.copy(
+        fontSize = 62.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", letterSpacing = (-0.02).em,
+        lineHeight = 1.em, textAlign = TextAlign.Center,
+    )
+    val clock = counter
+    val clockPaused = clock.copy(color = c.muted)
+    val counterLabel = base.copy(
+        color = c.muted, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.em, textAlign = TextAlign.Center,
+    )
+    /** Under the countdown the words stand in a line of the button's own height, which is the page's: 15 at 1.45. */
+    val clockLabel = counterLabel.copy(lineHeight = 21.75.sp)
+    val done = base.copy(color = c.doneInk, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    val nextLine = base.copy(color = c.muted2, fontSize = 11.5.sp, textAlign = TextAlign.Center)
+    val nextName = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
+    val closingTitle = base.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
+    val closingLine = base.copy(color = c.muted2, textAlign = TextAlign.Center)
 }
 
 /** Everything a composable needs to draw itself in the theme and at the width of the moment. */

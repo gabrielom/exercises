@@ -23,7 +23,7 @@ fun main() {
     val effects = BrowserEffects()
     val app = App(BrowserStorage(), BrowserClock(), BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
-    val session = Session(app)
+    val session = Session(app, effects)
     session.reportData()
 
     // The shell's own bar wears the theme that is chosen here, from before the first frame.
@@ -45,6 +45,7 @@ fun main() {
         },
     )
     every(250) { if (app.running()) app.tick() }
+    every(1000) { session.lookAtEffects() }
 
     // The one way to be rid of what was logged in the preview alone. The
     // routine's engine has read where each série stands and would write that

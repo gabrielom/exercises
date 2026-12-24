@@ -9,8 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.unit.em
@@ -19,45 +22,103 @@ import androidx.compose.ui.unit.em
 // asks the device for no other: a font to fall back on is megabytes, from an
 // address the shell's policy does not allow. That font has the Latin letters
 // and little else. The classic app, which writes with the device's own font,
-// uses two characters that it lacks, and the app draws those itself.
+// uses three characters that it lacks, and the app draws those itself.
 //
 // `node tools/glyphs.mjs` reads this file, the font and every text the app
 // can show, and stops the build over a character that is in neither.
 
 /**
  * The characters that are drawn in place of a letter of the font. Each is one
- * line of this map, as `'x' to Icons.name`: tools/glyphs.mjs reads them here.
+ * line of this map, as `"x" to Icons.name`: tools/glyphs.mjs reads them here.
+ * A character is written as a text of its own, because the one for a flexed
+ * arm is two of Kotlin's `Char`s and would not fit into one.
  */
-private val drawn: Map<Char, Icon> = mapOf(
-    '⏱' to Icons.stopwatch,
-    '⇄' to Icons.toAndFro,
+private val drawn: Map<String, Icon> = mapOf(
+    "⏱" to Icons.stopwatch,
+    "⇄" to Icons.toAndFro,
+    "💪" to Icons.flexedArm,
 )
+
+/** The first `Char` of each character that is drawn: a text that holds none of these is written as it is. */
+private val firsts: Set<Char> = drawn.keys.mapTo(HashSet()) { it[0] }
+
+/**
+ * [text] in pieces: what is written as it stands, and each character that is
+ * drawn, on its own. A character beyond the first 65,536 takes two `Char`s,
+ * and is one character all the same.
+ */
+private fun pieces(text: String): List<String> {
+    val out = ArrayList<String>()
+    val plain = StringBuilder()
+    var at = 0
+    while (at < text.length) {
+        val long = text[at].isHighSurrogate() && at + 1 < text.length && text[at + 1].isLowSurrogate()
+        val character = text.substring(at, at + if (long) 2 else 1)
+        if (character in drawn) {
+            if (plain.isNotEmpty()) {
+                out += plain.toString()
+                plain.clear()
+            }
+            out += character
+        } else {
+            plain.append(character)
+        }
+        at += character.length
+    }
+    if (plain.isNotEmpty()) out += plain.toString()
+    return out
+}
 
 /**
  * [text] as [BasicText] writes it, with a drawing in place of each character
  * that the font does not have. The drawing is as large as a letter, stands
  * in the line like one and has the colour of the text. A screen reader is
  * told the text as it is written.
+ *
+ * @param strongFrom from this place in [text] to its end, the text is
+ *   written in [strong]: the name in "Next · Chest Press Machine"
  */
 @Composable
-internal fun Words(text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE) {
-    if (text.none { it in drawn }) {
+internal fun Words(
+    text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE,
+    strongFrom: Int = text.length, strong: SpanStyle? = null,
+) {
+    val plain = text.none { it in firsts }
+    val stressed = strong != null && strongFrom < text.length
+    if (plain && !stressed) {
         BasicText(text, modifier, style = style, maxLines = maxLines)
         return
     }
-    val marked = remember(text) {
+    val marked = remember(text, strongFrom, strong) {
         buildAnnotatedString {
-            for (character in text) {
-                if (character in drawn) appendInlineContent(character.toString(), character.toString()) else append(character)
+            var at = 0
+            for (piece in pieces(text)) {
+                // What stands in for a drawing is the character itself, so a place in this text is a place in [text].
+                if (piece in drawn) appendInlineContent(if (stressed && at >= strongFrom) piece + STRONG else piece, piece) else append(piece)
+                at += piece.length
             }
+            if (strong != null && stressed) addStyle(strong, strongFrom, text.length)
         }
     }
-    val drawings = remember(style.color) {
-        drawn.entries.associate { (character, icon) ->
-            character.toString() to InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
-                Spacer(Modifier.fillMaxSize().drawBehind { draw(icon, style.color) })
-            }
+    if (plain) {
+        BasicText(marked, modifier, style = style, maxLines = maxLines)
+        return
+    }
+    val strongColor = strong?.color?.takeIf { it.isSpecified } ?: style.color
+    val drawings = remember(style.color, strongColor) {
+        val all = HashMap<String, InlineTextContent>()
+        for ((character, icon) in drawn) {
+            all[character] = drawing(icon, style.color)
+            all[character + STRONG] = drawing(icon, strongColor)
         }
+        all
     }
     BasicText(marked, modifier, style = style, maxLines = maxLines, inlineContent = drawings)
+}
+
+/** Behind the name of a drawing that stands in the strong part of a text, which has a colour of its own. */
+private const val STRONG = "*"
+
+private fun drawing(icon: Icon, color: Color) = InlineTextContent(Placeholder(1.em, 1.em, PlaceholderVerticalAlign.TextCenter)) {
+    Spacer(Modifier.fillMaxSize().drawBehind { draw(icon, color) })
 }

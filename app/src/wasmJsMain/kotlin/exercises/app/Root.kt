@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -20,14 +21,17 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.dp
+import exercises.core.PlayerState
 import exercises.core.Screens
 import exercises.core.Theme
+import exercises.core.ViewerState
 import exercises.core.json.Js
 import exercises.platform.BrowserPage
 import exercises.platform.Files
@@ -102,6 +106,9 @@ internal fun Root(session: Session) {
     val playing = app.player.state.collectAsState()
     val playerOpen by remember { derivedStateOf { playing.value != null } }
     val counting by remember { derivedStateOf { playing.value?.timer?.running == true } }
+    // The viewer's state changes at every frame while a finger moves the figure. Only the viewer reads all of it.
+    val viewing = app.viewer.state.collectAsState()
+    val viewerOpen by remember { derivedStateOf { viewing.value != null } }
 
     // "light" and "dark" are choices. Anything else that is stored follows the device.
     val theme = remember(writes) { Js.str(app.theme.current()) }
@@ -130,6 +137,7 @@ internal fun Root(session: Session) {
     }
     LaunchedEffect(session.thumbs) { session.thumbs.serve() }
     LaunchedEffect(session.figures) { session.figures.serve() }
+    HeldFigures(session, playing, viewing)
     // The shell's own bar wears the theme that is chosen here.
     LaunchedEffect(theme) { Shell.look(theme) }
     LaunchedEffect(failed.size) { session.reportData() }
@@ -137,16 +145,24 @@ internal fun Root(session: Session) {
     LaunchedEffect(revision > 0) { if (revision > 0) Shell.persist() }
 
     BoxWithConstraints(
-        Modifier.fillMaxSize().background(c.bg).drawWithContent {
-            drawContent()
-            if (start.drawn == 0.0) start.drawn = Shell.sinceStartMs()
-        },
+        Modifier
+            .fillMaxSize().background(c.bg)
+            .drawWithContent {
+                drawContent()
+                if (start.drawn == 0.0) start.drawn = Shell.sinceStartMs()
+            }
+            // Every finger is heard here before anything on the screen hears of it (Fingers).
+            .pointerInput(session.fingers) { session.fingers.listen(this) },
     ) {
         val sizes = remember(maxWidth) { Sizes(maxWidth) }
         // Asked again when the window changes: turning a phone moves the strip it keeps for itself.
         val safeBottom = remember(maxWidth, maxHeight) { BrowserPage.safeBottom() }.dp
         val calm = remember(maxWidth, maxHeight, where, message) { BrowserPage.reducedMotion() }
         val look = remember(c, type, sizes, calm) { Look(c, type, sizes, calm) }
+        val width = maxWidth
+        val height = maxHeight
+        // The viewer's window is the app's part of the page, and its places are counted from that part's corner.
+        LaunchedEffect(width, height) { app.viewer.window(width.value.toDouble(), height.value.toDouble()) }
 
         // While the player is open, a screen reader is told of the player alone.
         Box(if (playerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
@@ -160,12 +176,38 @@ internal fun Root(session: Session) {
                 Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)),
             ) { if (!session.measuring) app.screens.show(it) }
         }
-        PlayerLayer(session, playing, look, width = maxWidth, height = maxHeight, safeBottom = safeBottom)
-        // The message stands over the player as well, as in the classic app.
-        ToastView(
-            message, look, still = look.calm || counting,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
-            onOver = app.toast::over, onUndo = app.toast::undo,
-        )
+        // While a figure is on a screen of its own, a screen reader is told of that screen alone.
+        Box(if (viewerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+            PlayerLayer(session, playing, look, width = width, height = height, safeBottom = safeBottom)
+            // The message stands over the player as well, as in the classic app.
+            ToastView(
+                message, look, still = look.calm || counting,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
+                onOver = app.toast::over, onUndo = app.toast::undo,
+            )
+        }
+        // The figure on a screen of its own lies over everything, the message included, as in the classic app.
+        ViewerLayer(session, viewing, look)
     }
+}
+
+/**
+ * Says which figures are held at their full size: the one that is on a
+ * screen of its own, the one the player shows, and the ones a tap may bring
+ * on next. Everything else is let go, and with nothing open nothing is held.
+ */
+@Composable
+private fun HeldFigures(session: Session, playing: State<PlayerState?>, viewing: State<ViewerState?>) {
+    val wanted by remember {
+        derivedStateOf {
+            val player = playing.value
+            listOfNotNull(
+                viewing.value?.exercise?.id,
+                player?.list?.getOrNull(player.index),
+                player?.list?.getOrNull(player.index + 1),
+                player?.list?.getOrNull(player.index - 1),
+            ).distinct()
+        }
+    }
+    LaunchedEffect(wanted) { session.figures.wants(wanted) }
 }

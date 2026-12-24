@@ -48,15 +48,15 @@ internal class Figures {
     /** The figure of an exercise, or null while it is not decoded. */
     fun picture(exercise: String): ImageBitmap? = pictures[exercise]
 
-    /** The player shows the first of these, and may show the others next. Everything else is let go. */
+    /**
+     * The first of these is on the screen, and the others may be next.
+     * Everything else is let go, and with none wanted nothing is held.
+     */
     fun wants(exercises: List<String>) {
         wanted = exercises
         for (held in pictures.keys.toList()) if (held !in exercises) pictures.remove(held)
         wake.trySend(Unit)
     }
-
-    /** The player is closed: nothing is held. */
-    fun wantsNone() = wants(emptyList())
 
     /** Fetches and decodes what is wanted, for as long as it is left running. */
     suspend fun serve() {

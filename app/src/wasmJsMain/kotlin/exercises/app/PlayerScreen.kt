@@ -28,7 +28,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
@@ -47,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.shadow.Shadow
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
@@ -112,12 +112,6 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
     val c = look.c
     val page = state.page
     val exercise = page as? ExercisePage
-
-    // The figure that shows, and the ones that a tap may bring on next.
-    LaunchedEffect(state.list, state.index) {
-        session.figures.wants(listOfNotNull(state.list[state.index], state.list.getOrNull(state.index + 1), state.list.getOrNull(state.index - 1)))
-    }
-    DisposableEffect(Unit) { onDispose { session.figures.wantsNone() } }
 
     // An exercise comes in from the side after "Done", after a countdown that
     // ran out and after the arrow back. One that comes on with its countdown
@@ -280,7 +274,7 @@ private fun Exercise(page: ExercisePage, session: Session, player: PlayerEngine,
     val c = look.c
     val exercise = page.exercise
     Column(Modifier.widthIn(max = 520.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Figure(exercise.id, figure, session, onTap = { })
+        Figure(exercise.id, figure, session, onTap = session::zoom)
         // Between two things of the page the classic app leaves 3, and each thing asks for more above itself.
         Spacer(Modifier.height(11.dp))
         Words(exercise.name, look.type.playerName, Modifier.semantics { heading() })
@@ -339,6 +333,8 @@ private fun Figure(exercise: String, side: Dp, session: Session, onTap: () -> Un
     Spacer(
         Modifier
             .size(side)
+            // The classic app's pointer over its figure: a magnifying glass.
+            .pointerHoverIcon(ZoomIn)
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTap)
             .semantics { contentDescription = PlayerWords.SAY_FIGURE }
             // A figure is four times as large as it is drawn on a screen of one pixel to

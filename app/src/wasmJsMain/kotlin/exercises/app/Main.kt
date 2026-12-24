@@ -21,9 +21,10 @@ fun main() {
     // Making the app is its start: what the classic app holds is taken into
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
-    val app = App(BrowserStorage(), BrowserClock(), BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
+    val clock = BrowserClock()
+    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
-    val session = Session(app, effects)
+    val session = Session(app, effects, clock)
     session.reportData()
 
     // The shell's own bar wears the theme that is chosen here, from before the first frame.

@@ -984,6 +984,21 @@ const openPanel = () => panel().then(m => m.open(shell, tools)).catch(e => shell
 $("openPanel").addEventListener("click", openPanel);
 $("failDetails").addEventListener("click", openPanel);
 
+// The Diagnostics screen lies over the app, and what is under it takes no
+// tap. It takes no key of a keyboard either. The app listens for keys on the
+// whole window (its keypad for a weight, Escape for a figure that is shown
+// full screen), and a key that is pressed while the app is covered is not
+// meant for what it shows. A key that is pressed on something of the screen
+// is that thing's, and goes no further than the screen. Any other goes no
+// further than the window, where this stands before anything of the app's.
+// What a key does by itself is the browser's and stays: a button is pressed
+// by it, the screen scrolls by it, a shortcut is a shortcut. Both ask whether
+// the screen is open: the button that closed it can keep the keyboard.
+window.addEventListener("keydown", e => {
+  if (!$("panel").hidden && !$("panel").contains(e.target)) e.stopImmediatePropagation();
+}, true);
+$("panel").addEventListener("keydown", e => { if (!$("panel").hidden) e.stopPropagation(); });
+
 start().catch(async e => {
   shell.errors.push(say(e));
   const offline = navigator.onLine === false;

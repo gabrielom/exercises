@@ -825,7 +825,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.0ec816bcb5aaf990.js");
+const panel = () => import("./diagnostics.fd4b9b7c11146a1d.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));

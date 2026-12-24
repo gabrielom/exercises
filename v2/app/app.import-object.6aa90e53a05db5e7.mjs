@@ -224,11 +224,6 @@ const js_code = {
                 if (stopped && stopped.then) stopped.then(start, start); else start();
             } catch (e) { start(); }
         })(),
-    'exercises.platform.jsVibrate' : (pattern) => (() => {
-            try {
-                if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
-            } catch (e) { /* not allowed here */ }
-        })(),
     'exercises.platform.jsGiveBack' : (lock) => (() => {
             try { const gone = lock.release(); if (gone && gone.catch) gone.catch(() => {}); } catch (e) { /* gone already */ }
         })(),
@@ -244,6 +239,11 @@ const js_code = {
         })(),
     'exercises.platform.jsOnTakenBack' : (lock, block) => (() => {
             try { lock.addEventListener('release', () => { block(); }, { once: true }); } catch (e) { /* no such event here */ }
+        })(),
+    'exercises.platform.jsVibrate' : (pattern) => (() => {
+            try {
+                if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
+            } catch (e) { /* not allowed here */ }
         })(),
     'exercises.platform.jsOnBackInView' : (block) => (() => {
             const look = () => { if (globalThis.document.visibilityState === 'visible') block(); };

@@ -74,7 +74,7 @@
 // by the time it comes, it is marked absent and nothing is sent.
 
 import { rng } from './rng.mjs';
-import { click } from './classic.mjs';
+import { click, AS_IT_STANDS } from './classic.mjs';
 import { anyJson } from './values.mjs';
 
 const DAY = 86400000;
@@ -916,14 +916,19 @@ async function press(rec, b) {
   });
 }
 
-/** A long press on the weight, answered with `input` (null: the question is waved away). The step answers what was asked. */
+/**
+ * A long press on the weight, answered with `input`: a text, null where the question is waved away, or AS_IT_STANDS
+ * for OK with nothing typed. The step holds the answer as the text it was, and answers what was asked.
+ */
 async function typeWeight(rec, input) {
-  await rec.step({ op: 'type', input }, async () => {
+  const op = { op: 'type', input: input === AS_IT_STANDS ? null : input };
+  await rec.step(op, async () => {
     const el = rec.playerEl();
     rec.w.promptAnswer = input;
     rec.w.asked = null;
     rec.w.page.fire(el, 'pointerdown', { type: 'pointerdown', target: { closest: sel => (sel === '[data-p="wtype"]' ? {} : null) } });
     await rec.w.advance(500);
+    if (input === AS_IT_STANDS && rec.w.asked) op.input = rec.w.asked[1];
     // The finger lifts, and the click that follows a long press is kept from the button by the app itself.
     rec.w.page.fire(el, 'pointerup', { type: 'pointerup' });
     rec.w.page.fire(el, 'click', click(el, playerHit({ act: 'wtype' })));
@@ -931,8 +936,18 @@ async function typeWeight(rec, input) {
   });
 }
 
-const someTypedWeight = r => r.weighted([[8, String(0.5 * r.between(0, 300))], [3, `${r.between(1, 150)},${r.pick([0, 5, 25, 75])}`],
-  [2, r.pick(['', 'abc', ' 72.5kg', '1e3', '-4', '.5', '0x10', '1,5,7', 'Infinity', '1000'])], [2, null]]);
+/**
+ * What the browser's question is answered with. v2 asks with a keypad of its own, and the replay types every answer
+ * on it that its keys can make: a number, with a point or a comma, with zeros in front and with nothing behind the
+ * point. The rest takes a keyboard, and the classic app reads a number out of some of that as well, a comma in it
+ * as a point: the keypad writes a point for either, so that reading is held by these alone. One answer is
+ * left out, a point with nothing around it: the keypad shows "0." for it, which is a weight of nothing, and the
+ * classic app takes "." for no number.
+ */
+const someTypedWeight = r => r.weighted([[7, String(0.5 * r.between(0, 300))], [3, `${r.between(1, 150)},${r.pick([0, 5, 25, 75])}`],
+  [3, r.pick(['007', '0', '00', '00.5', '5.', ',5', '.5', '0.', '0,', '999.99', '12.34', '0.24', '0.25',
+    '1234', '12.345', '1000', 'abc', ' 72.5kg', ' 72,5', '72,5kg', '1e3', '-4', '0x10', '1,5,7', 'Infinity'])],
+  [1.5, null], [1.5, AS_IT_STANDS], [1, '']]);
 
 async function playerStep(rec, r, env) {
   if (r.chance(0.04)) {

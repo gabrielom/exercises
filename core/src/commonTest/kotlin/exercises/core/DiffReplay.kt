@@ -14,6 +14,17 @@ import exercises.core.json.JsonParseException
 import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.sqrt
+
+/**
+ * Of the weights that a set of cases types, how many at least have to be typed by the keypad's own keys. The
+ * generator has the keys make two answers of three. Three of five are asked, less five standard deviations of what
+ * chance does with so many weights, because a run with another seed must not fail over it. So nothing is asked of
+ * fewer than seventeen typed weights, one of seventeen, seven of the thirty-six in a quick run's sixty cases, and
+ * half of the six hundred in a thousand cases.
+ */
+internal fun keyedAtLeast(typed: Int): Int = ceil(typed * 0.6 - 5 * sqrt(typed * 0.6 * 0.4)).toInt().coerceAtLeast(0)
 
 /** The fingerprints that tools/diff/cases.mjs writes instead of long texts. */
 internal object DiffText {
@@ -113,7 +124,7 @@ internal class DiffReplay(line: String) {
         private set
 
     /** What the last long press on the weight asked, for the step to answer with. */
-    private var asked: WeightQuestion? = null
+    private var asked: KeypadState? = null
 
     /** The cases on the image viewer begin with V, and with W where they start from a real backup file. */
     private val viewerCase = id.startsWith("V") || id.startsWith("W")
@@ -371,14 +382,70 @@ internal class DiffReplay(line: String) {
                     // The tap was a single one and the viewer stays all the same: the figure is zoomed.
                     if (waited && player.viewer.state.value != null) reached += "a wait that ended on a zoomed figure"
                 }
-                // The long press on the weight ran out. The device buzzes and the screen asks for a number, and what was typed goes to the player.
+                // The long press on the weight ran out. The device buzzes and the keypad opens, and is answered as the case
+                // answered the browser's question.
                 't' -> {
-                    asked = player.askForWeight()
-                    (op["input"] as? JsonString)?.let { player.typeWeight(it.value) }
+                    player.askForWeight()
+                    asked = player.keypad.state.value
+                    asked?.let { answer(it, (op["input"] as? JsonString)?.value) }
                 }
                 else -> error("no tick called $tick")
             }
         }
+    }
+
+    /**
+     * Answers the keypad with what the case typed into the browser's
+     * question, and by the keypad's own keys wherever they can make that
+     * text: then what OK stores has to be what the classic app stored. A
+     * text that no key makes ("1e3", " 72.5kg", four digits) is handed over
+     * as it is, as the classic app took it from the browser.
+     *
+     * The keypad may write a number in its own way: "0.5" where ".5" was
+     * typed, "7" for "07". The classic app has to read the same number from
+     * what was typed, or the case fails here. One text is left out by the
+     * generator for that reason, a point with nothing around it: the keypad
+     * shows "0." for it and stores 0, and the classic app takes "." for no
+     * number.
+     */
+    private fun answer(asked: KeypadState, input: String?) {
+        val keypad = player.keypad
+        val kind = when {
+            input == null -> {
+                keypad.cancel()
+                "waved away"
+            }
+            // OK at once: the answer is the text that the question started from.
+            input == asked.text -> {
+                keypad.enter()
+                "OK at once"
+            }
+            input.isEmpty() -> {
+                itsOwnTicks(1) { keypad.erase() }
+                keypad.enter()
+                "all erased"
+            }
+            input.fold<String?>("") { typed, key -> typed?.let { Keypad.after(it, key) } } != null -> {
+                itsOwnTicks(input.length) { input.forEach { check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" } } }
+                keypad.enter()
+                "key by key"
+            }
+            else -> {
+                keypad.answer(input)
+                "as a text that no key makes"
+            }
+        }
+        check(keypad.state.value == null) { "the keypad is still open after its answer" }
+        kinds["typed $kind"] = (kinds["typed $kind"] ?: 0) + 1
+    }
+
+    /** The keypad's keys tick, each once. The classic app's question has no keys, so those ticks are no part of what the two are compared by. */
+    private fun itsOwnTicks(keys: Int, type: () -> Unit) {
+        val before = fx.log.size
+        type()
+        val ticks = fx.log.subList(before, fx.log.size)
+        check(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
+        ticks.clear()
     }
 
     /** Does the step. Returns what the step answers, as the text the case holds for it. */

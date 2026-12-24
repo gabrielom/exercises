@@ -113,8 +113,12 @@ class DiffCasesFileTest {
             mapOf(
                 "g card" to 2.7, "open" to 1.7, "p done" to 8.3, "p edit" to 6.8, "p mode" to 3.6, "p prev" to 2.5, "p close" to 2.8,
                 "p pausetime" to 1.9, "p plus" to 0.67, "p minus" to 0.56, "p wplus" to 0.42, "p wminus" to 0.37, "p splus" to 0.82,
-                "p sminus" to 0.80, "p tplus" to 0.55, "p tminus" to 0.52, "p wtype" to 0.63, "type" to 0.61, "p backdrop" to 0.71,
+                "p sminus" to 0.80, "p tplus" to 0.55, "p tminus" to 0.52, "p wtype" to 0.63, "type" to 0.60, "p backdrop" to 0.71,
                 "setPref" to 3.5, "quota" to 0.96,
+                // How the keypad was answered, of which the replay keeps count: by its own keys, by OK with nothing typed, by
+                // Cancel, with a text that no key of it makes, and by OK after everything was erased.
+                "typed key by key" to 0.40, "typed OK at once" to 0.057, "typed waved away" to 0.059,
+                "typed as a text that no key makes" to 0.060, "typed all erased" to 0.027,
                 "p pausetime absent" to 0.24, "p plus absent" to 0.20, "p minus absent" to 0.22, "p wplus absent" to 0.22,
                 "p wminus absent" to 0.22, "p wtype absent" to 0.24, "p splus absent" to 0.14, "p sminus absent" to 0.15,
                 "p tplus absent" to 0.27, "p tminus absent" to 0.22,
@@ -122,6 +126,15 @@ class DiffCasesFileTest {
             ),
             together = "a tap on a button that is not there" to { kind -> kind.startsWith("p ") && kind.endsWith(" absent") },
             look = "The cases may have stopped reaching the player: look at what a case does (node tools/diff-gen.mjs --explain P00000).",
+        )
+        // The keypad's own keys are what these cases are there to hold: of the weights that a file types, two in three
+        // are typed by them. A file of sixty cases types some thirty-six weights, and nothing above asks it for a kind
+        // of step that is so rare. So what it types is asked how much of it went through the keys.
+        val typed = tally.kinds["type"] ?: 0
+        val keyed = tally.kinds["typed key by key"] ?: 0
+        assertTrue(
+            keyed >= keyedAtLeast(typed),
+            "$name: a weight was typed at $typed steps, and by the keypad's own keys at only $keyed. ${keyedAtLeast(typed)} is the least.",
         )
         // A case usually has the player open at 45 of its steps, and on the page after the last exercise at nearly two.
         val share = if (tally.cases >= 500) 0.75 else 1.0 / 3

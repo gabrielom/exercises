@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Thirty-six more, learned in milestone 3:
+Thirty-nine more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -239,9 +239,31 @@ Thirty-six more, learned in milestone 3:
 - A long press in a case is the whole of what a browser sends: the press,
   half a second, the lift, and the click that the classic app swallows. The
   core swallows nothing. A screen of v2 sends no tap after its own long
-  press: it asks `askForWeight` and hands what the keypad gave to
-  `typeWeight`, and nothing else of the player can be tapped in between,
-  because the classic app's question stops the page until it is answered.
+  press: it calls `askForWeight`, which opens the keypad (`App.keypad`), and
+  until that is answered the core takes nothing else of the player, because
+  the classic app's question stops the page until it is answered. So a
+  build that has the keypad's rules draws the keypad.
+- The keypad is v2's own, where the classic app has the browser ask. It is
+  held to the classic app at its two ends: what it asks and starts from, and
+  what the classic app makes of the answer. A case answers the classic
+  app's question with a text, and the replay types that text on the keypad
+  key by key wherever its keys can make it (`answer` in `DiffReplay.kt`). A
+  new kind of answer is taught to the generator (`someTypedWeight` in
+  `tools/diff/cases.mjs`). What the keys make in between is held by
+  `KeypadTest`, which walks every text they can reach. Only OK and Cancel
+  close it.
+- A replay can go around the very thing its cases are there to hold, and
+  agree: an answer that is handed over whole is the same answer. So the
+  replay counts how it answered, and a file is asked what share of its
+  typed weights went through the keypad's keys (`keyedAtLeast`). A share
+  and not a count, so that a quick run is asked as well.
+- A key of a keyboard reaches the app at one place, `App.keyboard`, from
+  `BrowserPage.onKeyDown`: under the browser's name for it, and with whether
+  it was pressed alone. Escape is the classic app's one key and is taken
+  however it was pressed. Every other key is v2's own and is taken only when
+  it was pressed alone: with Ctrl, Alt or the command key it is a shortcut,
+  and on a button or in a field it is theirs. A screen hands keys on and
+  decides nothing about them.
 - What only a rare situation shows has a plain test of its own
   (`PlayerPageTest`): a device that keeps nothing more, a stored value that
   only reads like a number, a choice that arrives while the page stands. A

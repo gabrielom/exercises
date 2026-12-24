@@ -583,7 +583,9 @@ class PreviewTest {
         app.grid.open(gym.id)
         app.player.toggleEditing()
         app.player.moreWeight()
-        app.player.typeWeight("12,5")
+        app.player.askForWeight()
+        "12,5".forEach { app.keypad.key(it) }
+        app.keypad.enter()
         app.player.moreSets()
         app.player.done()
         app.player.close()

@@ -141,9 +141,6 @@ data class ClosingPage(
     val line: String,
 ) : PlayerPage
 
-/** What a long press on the weight asks: a number, under this title, starting from this text. */
-class WeightQuestion(val title: String, val text: String)
-
 /** Where the player stands. A new one is published after every change. */
 class PlayerState(
     val list: List<String>,
@@ -230,6 +227,18 @@ class PlayerEngine(
     /** What stands on the page. Only [show], [advance] and [onPage] put another one here. */
     private var page: PlayerPage = ClosingPage("")
 
+    /**
+     * The keypad that a long press on the weight opens ([askForWeight]), and
+     * that takes the number key by key. It lies over the player and stops
+     * it: while it is open, no other tap on the player does anything, the
+     * cross and the dimmed edge included. The classic app has the browser
+     * ask, and a browser's question stops the page until it is answered.
+     *
+     * It is open only over the steppers of an exercise with a weight, where
+     * no countdown runs, so time takes nothing from under it either.
+     */
+    val keypad = Keypad(effects.haptics) { typeWeight(it) }
+
     private val published = MutableStateFlow<PlayerState?>(null)
 
     /** Null while the player is closed. */
@@ -247,6 +256,7 @@ class PlayerEngine(
     fun open(list: List<String>, index: Int) {
         require(index in list.indices) { "no exercise at $index" }
         for (id in list) requireNotNull(Catalog.byId(id)) { "$id is not an exercise" }
+        if (asking()) return
         open = true
         this.list = list
         this.index = index
@@ -256,7 +266,7 @@ class PlayerEngine(
 
     /** The cross, "Back to the list", and a tap on the dimmed edge around the player. */
     fun close() {
-        if (!open) return
+        if (!open || asking()) return
         open = false
         stopTimer()
         if (wakeLockAsked) effects.wakeLock.release()
@@ -342,30 +352,34 @@ class PlayerEngine(
     }
 
     /**
-     * A long press on the weight between its two buttons: the device buzzes,
-     * and the screen is to ask for a number under the title that comes back,
-     * starting from the text that comes back. What is typed goes to
-     * [typeWeight]. Null where there is no weight to type.
+     * A long press on the weight between its two buttons: the device buzzes
+     * and the [keypad] opens, under the classic app's question and on the
+     * weight as it is stored at this moment. Nothing happens where there is
+     * no weight to type, and nothing while the figure is shown full screen:
+     * the weight is under it then, and a finger that was on it before has
+     * nothing to press any more.
      *
-     * The classic app asks with the browser's own question, which stops the
-     * page until it is answered, and it keeps the click that a browser sends
-     * after a long press from the button. So for a screen: nothing else of
-     * the player can be tapped while it asks, and it sends no [weightHint]
-     * after its own long press. Nothing here swallows one.
+     * The classic app keeps the click that a browser sends after a long
+     * press from the button. Nothing here has to: a tap that comes while
+     * the keypad is open is not taken, [weightHint] like every other.
      */
-    fun askForWeight(): WeightQuestion? {
-        val ex = if (usable()) current() else return null
-        if (!editing || !rules.hasWeight(ex)) return null
+    fun askForWeight() {
+        val ex = if (usable()) current() else return
+        if (!editing || !rules.hasWeight(ex)) return
+        // A wait of the viewer's that is over is over, whether or not a tick has said so yet.
+        viewer.tick()
+        if (viewer.state.value != null) return
         effects.haptics.vibrate(listOf(20))
-        return WeightQuestion("Weight for ${ex.name} (kg)", Js.str(rules.weightFor(ex)))
+        keypad.ask("Weight for ${ex.name} (kg)", Js.str(rules.weightFor(ex)))
     }
 
     /**
-     * A weight typed as text: "72,5" and "72.5" both work, and text that does
-     * not start with a number changes nothing. Says the weight it is now, and
-     * returns true if it was set.
+     * The answer to that question, as the classic app takes it from the
+     * browser: "72,5" and "72.5" both work, and text that does not start
+     * with a number changes nothing. Says the weight it is now, and returns
+     * true if it was set. The keypad is gone when this is called.
      */
-    fun typeWeight(input: String): Boolean {
+    private fun typeWeight(input: String): Boolean {
         val ex = if (usable()) current() else return false
         if (!editing || !rules.hasWeight(ex)) return false
         val n = Js.parseFloat(input.replaceFirst(',', '.'))
@@ -447,7 +461,10 @@ class PlayerEngine(
         }
     }
 
-    private fun usable(): Boolean = open && !finished
+    /** The keypad is open, and the player takes nothing but its keys. */
+    private fun asking(): Boolean = keypad.state.value != null
+
+    private fun usable(): Boolean = open && !finished && !asking()
 
     private fun stopTimer() {
         timer = null

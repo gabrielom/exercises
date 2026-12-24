@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Fifty-five more, learned in milestone 3:
+Fifty-eight more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -251,7 +251,7 @@ Fifty-five more, learned in milestone 3:
   new kind of answer is taught to the generator (`someTypedWeight` in
   `tools/diff/cases.mjs`). What the keys make in between is held by
   `KeypadTest`, which walks every text they can reach. Only OK and Cancel
-  close it.
+  close it, and Back, which is Cancel.
 - A replay can go around the very thing its cases are there to hold, and
   agree: an answer that is handed over whole is the same answer. So the
   replay counts how it answered, and a file is asked what share of its
@@ -264,6 +264,32 @@ Fifty-five more, learned in milestone 3:
   it was pressed alone: with Ctrl, Alt or the command key it is a shortcut,
   and on a button or in a field it is theirs. A screen hands keys on and
   decides nothing about them.
+- Back is v2's own: the classic app does nothing with the browser's trail.
+  `WayBack` in `core/` keeps the trail as deep as what lies over the
+  screens, and asks the app what that is each time (`PlayerEngine.over()`).
+  Whatever the app gains that lies over a screen is one more `Layer` there,
+  with what closes it as its own button does, and it says when it has come
+  on or gone (`comeOrGone`). An entry says how deep it is and nothing else
+  (`{ exv2: { depth } }`, a format). Tabs make no entries, and the address
+  is left as it is until something reads one. An app that is handed no
+  trail (`NoPageHistory`) leaves Back to the browser.
+- An entry of the trail is made at a tap and at nothing else. Safari's and
+  Chrome's own Back jump over the entry that a page went on from with no
+  touch of the user's (`docs/rewrite/M3.md`, "An entry is made at a tap"),
+  and to a browser a finger that is still down has not touched yet. So what
+  comes on without a tap says so at its first tap, as the keypad does at
+  its first key. A test makes its entries inside a real click (`atATap` in
+  `tests/v2/platform.spec.cjs`). A test browser's Back is not the button
+  that jumps, so no test shows the jump: the stand-in trail of the core's
+  tests does what the browsers' sources say (`FakeHistory.jumps`).
+- A browser walks a moment after it is asked to, and tells the page of it
+  as it tells of the user's own Back. The core waits for that word
+  (`WayBack.WALK_MS`) and takes the first walk it hears of for its own.
+  `platform/` asks only for walks back, because `history.go(0)` loads the
+  page again, and for none that would leave the page where the browser can
+  tell. A stand-in trail walks when its test says so (`FakeHistory.land`),
+  and the replay of the cases lets it walk before the next thing happens
+  and then asks that it stands as deep as the app (`trailAgrees`).
 - What only a rare situation shows has a plain test of its own
   (`PlayerPageTest`): a device that keeps nothing more, a stored value that
   only reads like a number, a choice that arrives while the page stands. A

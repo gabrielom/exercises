@@ -526,15 +526,17 @@ test('a finger that the browser takes off the screen without a word: the page sa
   // A thing on the page for the fingers to come down on, and a canvas in a
   // shadow root, which is where the app's own canvas is.
   const things = () => page.evaluate(() => {
-    const plain = document.createElement('div'), host = document.createElement('div'), within = document.createElement('canvas');
+    const plain = document.createElement('div'), host = document.createElement('div'), within = document.createElement('canvas'), leaving = document.createElement('div');
     host.attachShadow({ mode: 'open' }).append(within);
-    document.getElementById('app').append(plain, host);
+    document.getElementById('app').append(plain, host, leaving);
     globalThis.__said = [];
     const hear = (thing, name) => thing.addEventListener('pointercancel', event => globalThis.__said.push(`${event.pointerType} ${event.pointerId}, to ${name}`));
     hear(plain, 'what it came down on');
     hear(within, 'the canvas in its shadow root');
-    const on = { plain, within };
+    hear(leaving, 'what has left the page since');
+    const on = { plain, within, leaving };
     const sent = {
+      leave: () => leaving.remove(),
       down: (id, kind = 'touch', where = 'plain') => on[where].dispatchEvent(new PointerEvent('pointerdown', { pointerId: id, pointerType: kind, bubbles: true, composed: true })),
       lift: (id, kind = 'touch', where = 'plain') => on[where].dispatchEvent(new PointerEvent('pointerup', { pointerId: id, pointerType: kind, bubbles: true, composed: true })),
       // A touch event, with as many fingers in its list as the browser has on the screen.
@@ -571,13 +573,17 @@ test('a finger that the browser takes off the screen without a word: the page sa
     'and says it when that one has lifted').toEqual({ said: ['touch 13, to what it came down on'], lost: 4 });
   expect(await step([['down', 15, 'touch', 'within'], ['touches', 'touchstart', 1, 'within'], ['touches', 'touchcancel', 0, 'within']]),
     'a finger that came down on a canvas in a shadow root, as the app\'s is, and whose touch the browser took away: the canvas is told').toEqual({ said: ['touch 15, to the canvas in its shadow root'], lost: 5 });
+  expect(await step([['down', 16, 'touch', 'leaving'], ['touches', 'touchstart', 1, 'leaving'], ['leave'], ['touches', 'touchend', 0]]),
+    'a finger that came down on a thing which has left the page since: that thing is told, though nothing the page hears passes it any more').toEqual({ said: ['touch 16, to what has left the page since'], lost: 6 });
+  expect(await step([['down', 17], ['touches', 'touchstart', 1], ['lift', 17], ['touches', 'touchend', 0]]),
+    'and told once: a finger that comes and goes after it is no reason to say it again').toEqual({ said: [], lost: 6 });
 
   // ————— the report —————
   await openPanel(page);
-  await expect(page.locator('#panel'), 'the screen says how often').toContainText(/Fingers the browser took away without a word\s*5 times, last /);
+  await expect(page.locator('#panel'), 'the screen says how often').toContainText(/Fingers the browser took away without a word\s*6 times, last /);
   let report = await copiedReport(page);
-  expect(report.lostFingers, 'the report says how many in this visit').toBe(5);
-  expect(report.gate.measured.lostFingers, 'and how many in every visit of this build').toEqual({ at: expect.any(String), times: 5 });
+  expect(report.lostFingers, 'the report says how many in this visit').toBe(6);
+  expect(report.gate.measured.lostFingers, 'and how many in every visit of this build').toEqual({ at: expect.any(String), times: 6 });
   await closePanel(page);
 
   // A later visit of the same build.
@@ -585,18 +591,39 @@ test('a finger that the browser takes off the screen without a word: the page sa
   await started(page);
   await settled(page);
   await openPanel(page);
-  await expect(page.locator('#panel'), 'a later visit still says it').toContainText(/Fingers the browser took away without a word\s*5 times, last /);
+  await expect(page.locator('#panel'), 'a later visit still says it').toContainText(/Fingers the browser took away without a word\s*6 times, last /);
   report = await copiedReport(page);
   expect(report.lostFingers, 'this visit has lost none').toBe(0);
-  expect(report.gate.measured.lostFingers.times, 'and the count of the build stands').toBe(5);
+  expect(report.gate.measured.lostFingers.times, 'and the count of the build stands').toBe(6);
   await closePanel(page);
   await things();
   expect(await step([['down', 6], ['touches', 'touchstart', 1], ['touches', 'touchend', 0]]),
     'one more in this visit').toEqual({ said: ['touch 6, to what it came down on'], lost: 1 });
   await openPanel(page);
-  await expect(page.locator('#panel'), 'is one more on the screen').toContainText(/Fingers the browser took away without a word\s*6 times, last /);
+  await expect(page.locator('#panel'), 'is one more on the screen').toContainText(/Fingers the browser took away without a word\s*7 times, last /);
   report = await copiedReport(page);
-  expect([report.lostFingers, report.gate.measured.lostFingers.times], 'and in the report: one in this visit, six for the build').toEqual([1, 6]);
+  expect([report.lostFingers, report.gate.measured.lostFingers.times], 'and in the report: one in this visit, seven for the build').toEqual([1, 7]);
+
+  // Another build's count is not this build's. The newer build loses a
+  // finger before anything else of it has been written down, so that the
+  // older build's count is what the device still holds.
+  await closePanel(page);
+  const B = server.build('B', 2000);
+  await server.serve(B);
+  await checkForUpdate(page);
+  await until(page, () => !!globalThis.__exv2.waiting);
+  await closePanel(page);
+  await page.reload();
+  await started(page);
+  await settled(page);
+  expect((await shellOf(page)).release, 'a newer build runs').toBe(B.release.id);
+  await things();
+  expect(await step([['down', 6], ['touches', 'touchstart', 1], ['touches', 'touchend', 0]]),
+    'and loses a finger').toEqual({ said: ['touch 6, to what it came down on'], lost: 1 });
+  await openPanel(page);
+  await expect(page.locator('#panel'), 'which is the first of its own count, whatever the build before it had counted').toContainText(/Fingers the browser took away without a word\s*1 time, last /);
+  report = await copiedReport(page);
+  expect(report.gate.measured.lostFingers.times, 'in the report as well').toBe(1);
   expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

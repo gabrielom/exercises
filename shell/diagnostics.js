@@ -55,7 +55,6 @@ export function attach(theShell, theTools) {
     if (!$("panel").hidden) render();
   });
   keepSilent();
-  keepLostFingers();
   // Back in the foreground after a while: look for a newer release, quietly.
   let last = Date.now();
   document.addEventListener("visibilitychange", () => {

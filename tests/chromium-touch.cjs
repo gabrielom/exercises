@@ -1,4 +1,4 @@
-// Four things Chromium does with fingers that the classic app's image viewer
+// Five things Chromium does with fingers that the classic app's image viewer
 // meets, shown on an empty page with no app: a layer over two buttons, a round
 // button in its corner, and fingers sent through the browser's own input
 // (Input.dispatchTouchEvent of the DevTools protocol).
@@ -19,6 +19,12 @@
 //    another is heard as a finger and gives no click. A mouse does click. So
 //    with fingers alone nothing is tapped while a finger of the viewer is
 //    still down, and the viewer is not opened again under one.
+// 5. Nothing of a finger that presses harder. A finger that is sent again
+//    where it is, with another force or another size, reaches the page as no
+//    event. A phone tells a page of it as a move of no length, and the
+//    viewer takes every move of two fingers for a move. So the test of v2's
+//    screen says that one event in the browser's place (`harder` in
+//    tests/v2/real.spec.cjs).
 //
 // It needs no server.
 
@@ -63,10 +69,10 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await page.setContent(PAGE);
     const devtools = await context.newCDPSession(page);
     let stamp = Date.now() / 1000 - 3600;
-    const touch = (type, points, radius, at) => devtools.send('Input.dispatchTouchEvent', {
+    const touch = (type, points, radius, at, force) => devtools.send('Input.dispatchTouchEvent', {
       type,
       // A finger is told apart from another by the number it is given, or by its place in the list.
-      touchPoints: points.map(([x, y, id]) => ({ x, y, ...(id === undefined ? {} : { id }), ...(radius ? { radiusX: radius, radiusY: radius } : {}) })),
+      touchPoints: points.map(([x, y, id]) => ({ x, y, ...(id === undefined ? {} : { id }), ...(radius ? { radiusX: radius, radiusY: radius } : {}), ...(force ? { force } : {}) })),
       timestamp: apart ? (stamp += apart) : at ?? Date.now() / 1000,
     });
     const layer = shown => page.evaluate(shown => { document.getElementById('layer').hidden = !shown; }, shown);
@@ -181,6 +187,27 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     await t.heard();
     await t.tap(280, 480);
     console.log(`   by a finger once the first has lifted: ${clicked(await t.heard(), 'b')}`);
+    await t.context.close();
+  }
+
+  console.log('\n5. Two fingers rest on the layer and are sent again');
+  {
+    const t = await fresh(1);
+    await t.layer(true);
+    await t.page.evaluate(() => { for (const type of ['pointermove', 'touchmove']) window.addEventListener(type, e => window.heard.push({ type, on: e.target.id }), true); });
+    await t.touch('touchStart', [[150, 400, 0]]);
+    await t.touch('touchStart', [[150, 400, 0], [250, 400, 1]]);
+    await t.heard();
+    const moves = events => events.filter(e => /move$/.test(e.type)).map(e => e.type).join(', ') || 'nothing';
+    await t.touch('touchMove', [[150, 400, 0], [250, 400, 1]]);
+    console.log(`   where they are, as they were: the page hears ${moves(await t.heard())}`);
+    await t.touch('touchMove', [[150, 400, 0], [250, 400, 1]], 0, undefined, 0.4);
+    console.log(`   where they are, pressing harder: ${moves(await t.heard())}`);
+    await t.touch('touchMove', [[150, 400, 0], [250, 400, 1]], 9, undefined, 0.4);
+    console.log(`   where they are, lying wider: ${moves(await t.heard())}`);
+    await t.touch('touchMove', [[151, 400, 0], [250, 400, 1]]);
+    console.log(`   one of them a pixel aside: ${moves(await t.heard())}`);
+    await t.touch('touchEnd', []);
     await t.context.close();
   }
 

@@ -1971,22 +1971,24 @@ test.describe('on a touch screen', () => {
     // The wait after a tap is the core's, which keeps no timer: the screen
     // comes back for it with a timer of the page. A page that was busy hears
     // of a press after the wait has run out and before that timer. The screen
-    // then asks the core about the wait first, so the press finds the
-    // figure's screen closed and is not the viewer's. The classic app's timer
-    // has no such moment to be asked in, so the app is asked alone: its clock
-    // is set on and no timer fires. Were the press still the viewer's, its
-    // lift would be a tap, and the wait after that tap would close the figure
-    // that is opened right after it.
+    // asks the core about the wait before it looks at what has arrived, so
+    // the figure's screen is closed from that moment on, and not from the
+    // moment the press lifts or the timer comes: here the press is on the
+    // cross and stays down. The classic app's timer has no such moment to be
+    // asked in, so the app is asked alone: its clock is set on and no timer
+    // fires.
     await click(figureX, figureY);
     model = await same('opened again');
     expect(isOpen(model)).toBe(true);
     await page.mouse.click(200, appTop + 650);
     await go(100);
     await context.clock.setSystemTime(await page.evaluate(() => Date.now() + 400));
-    await page.mouse.click(200, appTop + 650);
-    expect(await now(), 'a press that arrives 500 ms after a tap, before the app has come back for the wait, finds the figure\'s screen closed (the classic app\'s was not tapped)').toEqual({ app: 'closed', classic: 'open' });
+    await page.mouse.move(model.cross[0] + model.cross[2] / 2, model.cross[1] + model.cross[3] / 2 + appTop);
+    await page.mouse.down();
+    expect(await now(), 'a press on the cross that arrives 500 ms after a tap, before the app has come back for the wait, finds the figure\'s screen closed: it is gone while the button is still down (the classic app\'s was not tapped)').toEqual({ app: 'closed', classic: 'open' });
+    await page.mouse.up();
     await page.mouse.click(figureX, figureY + appTop);
-    model = await same('and was not the viewer\'s: the figure that is opened again right after it stays, as it stands in the classic app, where it was open all the while', 400);
+    model = await same('the figure is opened again and stays, as it stands in the classic app, where it was open all the while', 400);
     expect(isOpen(model)).toBe(true);
 
     // ————— the cross —————

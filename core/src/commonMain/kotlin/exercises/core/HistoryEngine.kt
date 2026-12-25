@@ -202,7 +202,7 @@ class HistoryEngine(
             sessions = days.count { it >= weekAgo },
             since = days.lastOrNull()?.let { day -> written(Calendar.day(day)) { language.monthAndYear(it) } },
             // It goes back as far either way, so that it stays as it is when the tile is tapped.
-            weeks = heatMap(if (weights) changed else sets, (if (byDay.isEmpty()) changed else sets).keys.minOrNull(), weights, now),
+            weeks = heatMap(if (weights) changed else sets, (if (byDay.isEmpty()) changed else sets).keys.min(), weights, now),
             list = if (weights) WeightChanges(months(changes)) else RecentDays(days.take(MOST_DAYS).map { dayRow(it, byDay.getValue(it), log) }),
         )
     }
@@ -228,14 +228,14 @@ class HistoryEngine(
      * steps of 24 hours from this moment, as in the classic app.
      *
      * @param counts what is counted, by day
-     * @param first the first day there is, or null while there is none
+     * @param first the first day there is
      */
-    private fun heatMap(counts: Map<String, Int>, first: String?, weights: Boolean, now: Long): List<HeatWeek> {
+    private fun heatMap(counts: Map<String, Int>, first: String, weights: Boolean, now: Long): List<HeatWeek> {
         val today = Calendar.day(clock.localDay(now)) ?: return emptyList()
         // Until Sunday.
         val toCome = 6 - Calendar.weekday(Calendar.dayOfDate(today.year.toLong(), today.month, today.day.toLong()))
         val end = now + toCome * DAY
-        val from = if (first == null) now - 34 * DAY else clock.midnight(Calendar.day(first) ?: return emptyList())
+        val from = clock.midnight(Calendar.day(first) ?: return emptyList())
         val span = Js.round((end - from) / DAY.toDouble()) + 1
         val weeks = maxOf(FEWEST_WEEKS, ceil(span / 7).toInt())
         val steps = if (weights) CHANGES_STEPS else SETS_STEPS

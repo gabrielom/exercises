@@ -19,7 +19,7 @@ installed app, and a switch leads from one to the other.
 | M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. The gate: on the iPad two checks pass and none fails, and the owner left two out of the round and settled its question on 19 December 2026: the screens stay Compose. The reports from the iPhone and the Mac app are still to come. | [M2.md](M2.md) |
 | M3 | Grid and player | Two screens are drawn, in Compose (`app/`): the Exercises screen with its filters, ticks, themes and the memory of where each view was left, and the player with its steppers and its countdown, the keypad for a weight, and the figure on a screen of its own with pinch, double tap and drag. In the built app each is tested with the classic app's own page open beside it. They stand on the browser's side of the core's ports (`platform/`), on rules in the core that agree with the classic app on 1,000 generated cases each for the Exercises screen, the player and the image viewer, and on data of the app's own that keeps up with the classic app's and never changes it. On a device: the iPad's report of the grid is in and its scrolling passes. Nothing of the player has been on a device yet. Still to come in this milestone: Back in a build. Its rule is written, in the core and for the browser, and nothing draws with it yet. | [M3.md](M3.md) |
 | M4 | Routine | The rules of the Routine screen are written in the core: its three pages, the bar at the foot that holds the routine's buttons while a série is live, and what a browser makes of the numbers the classic app writes. They agree with the classic app on 1,000 generated cases and on the real page in Chromium. The core also says the moment a hold ends, so that its chime can come on the boundary. The screen itself is not drawn yet. | [M4.md](M4.md) |
-| M5 | History, settings, sync | Not started | |
+| M5 | History, settings, sync | The rules of the History screen are written in the core: the tiles, the heat map, the days and what an opened day shows, the weight changes, and a delete with its Undo. They agree with the classic app on 1,000 generated cases and on the real page in Chromium, and the days and numbers are written in the device's own language. The screen itself is not drawn yet. Still to come in this milestone: the sheet of an exercise, the swipe that uncovers a row's delete button, Settings, and the sync. | [M5.md](M5.md) |
 | M6 | Cutover | Not started | |
 | M7 | Feel | Not started | |
 | M8 | Portable, content-addressed | Not started | |
@@ -67,8 +67,8 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises screen and the Routine screen show and do. No Compose and no browser. |
-| `platform/` | The browser's side of the core's ports: storage, the clock, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises, the Routine and the History screen show and do. No Compose and no browser. |
+| `platform/` | The browser's side of the core's ports: storage, the clock, the device's language, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
 | `app/` | The screens, drawn with Compose. What a screen shows and what a tap does is the core's to say, and what is asked of the browser goes through `platform/`. |
 | `spike/logic` | Milestone 0's module without Compose, which the Diagnostics screen still runs for comparison. The measuring app that stood beside it went when `app/` came. |
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |

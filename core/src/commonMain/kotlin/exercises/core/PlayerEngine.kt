@@ -247,8 +247,8 @@ class PlayerEngine(
     /**
      * Called when the player or its viewer has come on or gone and when its
      * keypad has gone, for whoever keeps count of what lies on top
-     * ([WayBack]). The keypad that comes on says so at its first key
-     * ([Keypad.comeOrGone]).
+     * ([WayBack]). The keypad that comes on says so at the lift after its
+     * first key ([Keypad.touched]).
      */
     internal var comeOrGone: () -> Unit = {}
 
@@ -263,10 +263,12 @@ class PlayerEngine(
      * with its cross, and over it the keypad with Cancel or the figure full
      * screen with its cross. The keypad and the figure are never there
      * together, and the figure is named last because it covers everything.
+     * The keypad comes on at a long press, and says whether a finger has
+     * lifted from one of its keys yet ([Keypad.touched]).
      */
     fun over(): List<Layer> = buildList {
         if (published.value != null) add(Layer("player") { close() })
-        if (keypad.state.value != null) add(Layer("keypad") { keypad.cancel() })
+        if (keypad.state.value != null) add(Layer("keypad", tapped = keypad.tapped) { keypad.cancel() })
         if (viewer.state.value != null) add(Layer("figure") { viewer.close() })
     }
 

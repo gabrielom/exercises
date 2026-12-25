@@ -468,11 +468,18 @@ internal class DiffReplay(line: String) {
             }
             input.isEmpty() -> {
                 itsOwnTicks(1) { keypad.erase() }
+                keypad.touched()
                 keypad.enter()
                 "all erased"
             }
             input.fold<String?>("") { typed, key -> typed?.let { Keypad.after(it, key) } } != null -> {
-                itsOwnTicks(input.length) { input.forEach { check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" } } }
+                // Each key as a finger presses it: down, which types, and up, which is the touch that a browser counts.
+                itsOwnTicks(input.length) {
+                    input.forEach {
+                        check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" }
+                        keypad.touched()
+                    }
+                }
                 keypad.enter()
                 "key by key"
             }

@@ -30,6 +30,37 @@ interface Clock {
 
     /** The local calendar day of a moment, as the classic app writes it: 2026-12-17. */
     fun localDay(ms: Long): String
+
+    /**
+     * The moment at which a local day begins, `new Date(year, month - 1, day)`
+     * in JavaScript: when the clocks here read midnight. Where they were put
+     * forward over that midnight, it is what they would have called midnight
+     * had they stayed as they were. Where they were put back and read it
+     * twice, it is the first time.
+     */
+    fun midnight(day: CalendarDay): Long
+}
+
+/**
+ * Days and numbers in the words of the device's language. The classic app
+ * has the browser write them (`toLocaleDateString`, `toLocaleString`) and
+ * names no language, so they come out in the browser's own.
+ */
+interface Language {
+    /** The day of the week, the month and the day, in short: "Fri, Dec 25". */
+    fun weekdayAndDay(day: CalendarDay): String
+
+    /** The month that a day lies in, in short: "Dec". */
+    fun month(day: CalendarDay): String
+
+    /** The same with its year: "Dec 2026". */
+    fun monthAndYear(day: CalendarDay): String
+
+    /** The same with the month in full: "December 2026". */
+    fun wholeMonthAndYear(day: CalendarDay): String
+
+    /** A number with its thousands set apart and at most three places behind the point: "2,700". */
+    fun number(n: Double): String
 }
 
 /** What this device calls itself in the list of synced devices. */

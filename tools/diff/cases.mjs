@@ -125,8 +125,7 @@
 // weight change whose day is no text, over which the classic app breaks and
 // shows nothing, and a delete of a day or an exercise with a colon in its
 // name, which the classic app cannot find again by the address it gave the
-// row. The weight changes of a day that is odd are asked for all the same.
-// And a swipe itself: a row's delete button is tapped where it lies, under
+// row. And a swipe itself: a row's delete button is tapped where it lies, under
 // the row. What a finger does to bring it out is no part of these cases.
 
 import { rng } from './rng.mjs';

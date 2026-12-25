@@ -20,6 +20,8 @@ package exercises.core
  * @param history the browser's trail of entries for the page, which its Back
  *   button walks. Whoever hands one over also says when the browser has
  *   walked it ([WayBack.went]). Without one, Back is not the app's.
+ * @param language the device's own words for the days and the numbers on the
+ *   History screen, or English where the app cannot write them ([orEnglish]).
  */
 class App(
     storage: Storage,
@@ -28,6 +30,7 @@ class App(
     playerEffects: Effects,
     routineEffects: Effects,
     history: PageHistory = NoPageHistory,
+    language: Language = English,
 ) {
     val toast = Toast()
     val store = Store(storage, clock, device, Preview.DATA_PREFIX)
@@ -55,8 +58,11 @@ class App(
     val keypad: Keypad = player.keypad
     val routine = RoutineEngine(store, clock, routineEffects, toast)
 
-    /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine hears from it when its screen comes on. */
-    val screens = Screens(routine)
+    /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
+    val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast)
+
+    /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine and the History screen hear from it when theirs comes on. */
+    val screens = Screens(routine, this.history)
     val grid = Grid(screens, store, rules, player)
     val theme = Theme(store, toast)
 
@@ -69,6 +75,7 @@ class App(
 
     init {
         player.comeOrGone = wayBack::settle
+        player.closed = this.history::redraw
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
     }
@@ -146,10 +153,13 @@ class App(
      * caught up on, the screen stays on again if a série runs, and what the
      * classic app logged meanwhile is taken in. True if something was, so
      * that a screen can draw again. (It also hears of it by [Store.writes].)
+     * The History screen is drawn again here, if it shows.
      */
     fun back(): Boolean {
         routine.foreground()
         tick()
-        return preview.follow(routineToo = false)
+        val taken = preview.follow(routineToo = false)
+        if (taken) history.redraw()
+        return taken
     }
 }

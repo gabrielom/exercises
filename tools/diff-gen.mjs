@@ -18,7 +18,6 @@
 //
 // What it writes:
 //   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine and History screens write
-//   <folder>/zones.tsv         the time zones of the cases: when their clocks were set, and to what
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
@@ -36,7 +35,8 @@
 //   <folder>/export-history.jsonl.gz  only with --export: the History screen, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
-//                              targets that cannot read files (WebAssembly)
+//                              targets that cannot read files (WebAssembly), and the
+//                              time zones of the cases: when their clocks were set, and to what
 //
 // --explain prints one case with every text in full instead of fingerprints:
 // what to read when a Kotlin test names a case that disagrees.
@@ -128,12 +128,13 @@ const helpers = (() => {
   };
 })();
 
-// The classic app's own ways of writing a time, from a page that is opened for nothing else. The routine's are
-// not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
+// The classic app's own ways of writing a time and a day, from a page that is opened for nothing else. The routine's
+// are not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
 const own = await (async () => {
   const world = new classic.World({ now: 0 });
   const files = await world.load();
   const { fmtLong, fmtLeft, agoShort } = files.routine.inside;
+  const { dateOf, monthIdx, monthName, dayLabel } = files.app.inside;
   return {
     fmtTime: files.app.exports.fmtTime,
     fmtLong,
@@ -143,14 +144,23 @@ const own = await (async () => {
       world.now = now;
       return agoShort(typeof stored === 'string' ? world.value(stored) : stored);
     },
+    monthName,
+    /** What the History screen makes of a stored day, on the first day of 1970. */
+    dayTexts(text) {
+      world.enter();
+      world.now = 0;
+      const d = dateOf(text);
+      return {
+        day: Number.isNaN(d.getTime()) ? null : [d.getFullYear(), d.getMonth() + 1, d.getDate()],
+        month: monthIdx(text), name: monthName(monthIdx(text)), row: dayLabel(text),
+      };
+    },
   };
 })();
 
 // The low layer. Its size follows the number of cases, so a quick run stays quick.
 const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)), own);
 writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
-const zones = zoneTable();
-writeFileSync(join(out, 'zones.tsv'), zones.join('\n') + '\n');
 
 const summary = { seed, values: values.length, cut: 0 };
 const built = { cases: [], corpo: [] };
@@ -224,7 +234,7 @@ helpers.end();
 if (fixture) {
   const small = valueVectors(rng(seed + 1), 10, own);
   mkdirSync(dirname(fixture), { recursive: true });
-  writeFileSync(fixture, kotlinFixture({ values: small, zones, cases: built.cases, corpo: built.corpo }));
+  writeFileSync(fixture, kotlinFixture({ values: small, zones: zoneTable(), cases: built.cases, corpo: built.corpo }));
   summary.fixture = {
     values: small.length, cases: built.cases.length, corpo: built.corpo.length,
     families: Object.fromEntries(Object.entries(kept).map(([letter, its]) => [letter, its.holds])),

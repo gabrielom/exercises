@@ -261,6 +261,13 @@ class PlayerEngine(
      */
     internal var comeOrGone: () -> Unit = {}
 
+    /**
+     * Called when the player has closed, for the screen that it was open
+     * over and that is drawn anew then: the History screen. (The Exercises
+     * screen is told by the store what was logged.)
+     */
+    internal var closed: () -> Unit = {}
+
     init {
         keypad.comeOrGone = { comeOrGone() }
         viewer.comeOrGone = { comeOrGone() }
@@ -309,6 +316,7 @@ class PlayerEngine(
         stopTimer()
         if (wakeLockAsked) effects.wakeLock.release()
         published.value = null
+        closed()
         comeOrGone()
     }
 

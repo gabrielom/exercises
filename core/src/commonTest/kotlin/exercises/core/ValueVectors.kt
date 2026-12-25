@@ -38,6 +38,11 @@ internal object ValueVectors {
                 "L" -> same("fmtLong", hexOf(Format.long(double(f[1]))), f[2])
                 "E" -> same("fmtLeft", hexOf(Format.left(double(f[1]))), f[2])
                 "G" -> same("agoShort", try { hexOf(Format.ago(f[1].toLong(), value(f[2]))) } catch (e: JsTypeError) { "!" }, f[3])
+                // What the History screen writes: a number to one place, a number with its thousands apart, a stored day, a month.
+                "X" -> same("+toFixed(1)", bits(Js.tenths(double(f[1]))), f[2])
+                "Y" -> same("toLocaleString", hexOf(English.number(double(f[1]))), f[2])
+                "Z" -> storedDay(f)
+                "V" -> same("monthName", hexOf(monthName(double(f[1]))), f[2])
                 else -> "unknown kind of vector"
             }
         } catch (e: Exception) {
@@ -87,6 +92,22 @@ internal object ValueVectors {
         'n' -> JsonNumber(double(field.substring(1)))
         else -> Json.parse(text(field.substring(1)))
     }
+
+    /** Which day a stored text means, the months up to it, and how it is written in each of the ways the History screen writes one. */
+    private fun storedDay(f: List<String>): String? {
+        val text = text(f[1])
+        val day = Calendar.day(text)
+        val month = Calendar.monthIndex(text)
+        fun written(write: (CalendarDay) -> String) = hexOf(if (day == null) "Invalid Date" else write(day))
+        return same("the day", day?.let { "${it.year}/${it.month}/${it.day}" } ?: "!", f[2])
+            ?: same("monthIdx", bits(month), f[3])
+            ?: same("monthName", hexOf(monthName(month)), f[4])
+            ?: same("the row of the day", written(English::weekdayAndDay), f[5])
+            ?: same("the month and the year", written(English::monthAndYear), f[6])
+            ?: same("the month in full", hexOf(Calendar.firstOfMonth(text.take(7))?.let(English::wholeMonthAndYear) ?: "Invalid Date"), f[7])
+    }
+
+    private fun monthName(index: Double): String = Calendar.month(index)?.let(English::month) ?: "Invalid Date"
 
     /** A sum as the vectors write it: "s" and the text, or "n" and the number's bits. */
     private fun sumOf(sum: JsonValue): String = when (sum) {

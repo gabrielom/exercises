@@ -1,6 +1,7 @@
 package exercises.core.fakes
 
 import exercises.core.Calendar
+import exercises.core.CalendarDay
 import exercises.core.Clock
 import exercises.core.DeviceIdentity
 import exercises.core.Effects
@@ -18,14 +19,56 @@ import exercises.core.WakeLock
  * A release build drops them, because nothing in the app refers to them.
  */
 
-/** A clock that stands still until it is told the time. Its days are those of a fixed offset from UTC. */
-class FakeClock(var now: Long = 0, var offsetMinutes: Int = 0) : Clock {
+/**
+ * A clock that stands still until it is told the time. Its days are those of
+ * a fixed offset from UTC, or of a [zone] whose clocks are put forward and
+ * back.
+ */
+class FakeClock(var now: Long = 0, var offsetMinutes: Int = 0, var zone: FakeZone? = null) : Clock {
     override fun nowMs(): Long = now
 
-    override fun localDay(ms: Long): String = Calendar.dayString((ms + offsetMinutes * 60_000L).floorDiv(Calendar.DAY_MS))
+    override fun localDay(ms: Long): String = Calendar.dayString((ms + eastAt(ms)).floorDiv(Calendar.DAY_MS))
+
+    override fun midnight(day: CalendarDay): Long {
+        val local = Calendar.dayOfDate(day.year.toLong(), day.month, day.day.toLong()) * Calendar.DAY_MS
+        return zone?.momentOf(local) ?: (local - offsetMinutes * 60_000L)
+    }
+
+    private fun eastAt(ms: Long): Long = zone?.eastAt(ms) ?: (offsetMinutes * 60_000L)
 
     fun advance(ms: Long) {
         now += ms
+    }
+}
+
+/**
+ * A time zone: how many milliseconds its clocks are ahead of UTC, at first
+ * and from each moment on at which that changed.
+ */
+class FakeZone(private val first: Long, private val turns: List<Pair<Long, Long>>) {
+    fun eastAt(ms: Long): Long = turns.lastOrNull { it.first <= ms }?.second ?: first
+
+    /**
+     * The moment at which the clocks read this, in milliseconds as if they
+     * were UTC's. JavaScript's rule, where they read it twice or never: it
+     * is what the clocks as they were before the turn make of it.
+     */
+    fun momentOf(local: Long): Long {
+        var east = first
+        for ((at, next) in turns) {
+            // Read before this turn, or passed over by it.
+            if (local - east < at || local - next < at) return local - east
+            east = next
+        }
+        return local - east
+    }
+
+    companion object {
+        /** From a line of the table that tools/diff-gen.mjs writes for its cases: a name, the first offset, and "moment:offset" for each turn. */
+        fun read(line: String): Pair<String, FakeZone> {
+            val fields = line.split('\t')
+            return fields[0] to FakeZone(fields[1].toLong(), fields.drop(2).map { it.substringBefore(':').toLong() to it.substringAfter(':').toLong() })
+        }
     }
 }
 

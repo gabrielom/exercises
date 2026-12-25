@@ -35,8 +35,9 @@ class ScreensState(
  * @param routine the routine, whose screen is one of the three: it is told
  *   when its screen comes on and when another does, and it says whether a
  *   série is live. Without one the bar always holds the tabs.
+ * @param history the History screen, which is told the same.
  */
-class Screens(private val routine: RoutineEngine? = null) {
+class Screens(private val routine: RoutineEngine? = null, private val history: HistoryEngine? = null) {
     companion object {
         const val EXERCISES = "exercises"
         const val ROUTINE = "routine"
@@ -61,8 +62,9 @@ class Screens(private val routine: RoutineEngine? = null) {
 
     /**
      * A tap on a tab. The classic app draws the screen afresh at every such
-     * tap, also at one on the tab that shows: so the routine's overview is
-     * drawn again here, which is what brings a card's "today" up to date.
+     * tap, also at one on the tab that shows: so the routine's overview and
+     * the History screen are drawn again here, which is what brings a card's
+     * "today" and a day's "Today" up to date.
      */
     fun show(tab: String) {
         if (tab !in TABS) return
@@ -71,6 +73,7 @@ class Screens(private val routine: RoutineEngine? = null) {
         val now = published.value
         published.value = ScreensState(tab, now.category, now.group)
         if (tab == ROUTINE) routine?.mount() else routine?.leave()
+        if (tab == HISTORY) history?.mount() else history?.leave()
     }
 
     /**

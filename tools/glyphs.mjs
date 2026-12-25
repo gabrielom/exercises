@@ -89,8 +89,8 @@ if (!fonts.length) fail('no font file in shell/fonts/.');
 
 const wordsFile = 'app/src/wasmJsMain/kotlin/exercises/app/Words.kt';
 const drawn = new Set();
-for (const m of readFileSync(join(root, wordsFile), 'utf8').matchAll(/^\s*'(.)' to Icons\.\w+,\s*$/gmu)) drawn.add(m[1].codePointAt(0));
-if (!drawn.size) fail(`${wordsFile} names no character that the app draws. This script reads them from the lines of its map, written as  'x' to Icons.name,`);
+for (const m of readFileSync(join(root, wordsFile), 'utf8').matchAll(/^\s*"(.)" to Icons\.\w+,\s*$/gmu)) drawn.add(m[1].codePointAt(0));
+if (!drawn.size) fail(`${wordsFile} names no character that the app draws. This script reads them from the lines of its map, written as  "x" to Icons.name,`);
 
 // ---- the texts --------------------------------------------------------------
 

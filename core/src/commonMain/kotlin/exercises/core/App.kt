@@ -42,7 +42,13 @@ class App(
     }
 
     val rules = Rules(store, playerEffects.haptics, toast)
-    val player = PlayerEngine(store, rules, clock, playerEffects, toast)
+
+    /** The figure of an exercise full screen, which a tap on the player's figure opens. */
+    val viewer = Viewer(clock)
+    val player = PlayerEngine(store, rules, clock, playerEffects, toast, viewer)
+
+    /** The keypad for a weight that is typed in full, which a long press on the player's weight opens. */
+    val keypad: Keypad = player.keypad
     val routine = RoutineEngine(store, clock, routineEffects, toast)
     val screens = Screens()
     val grid = Grid(screens, store, rules, player)
@@ -57,19 +63,53 @@ class App(
 
     /**
      * Nothing is going on that a new start would take away: no exercise is
-     * open in the player, no série of the routine is in its player, and no
-     * message still offers an Undo. This is the app's answer to the shell,
-     * which starts a waiting build only when it is true.
+     * open in the player, no figure is being looked at in the viewer, no
+     * série of the routine is in its player, and no message still offers an
+     * Undo. A number that is half typed is over an open player, and so is
+     * counted with it. This is the app's answer to the shell, which starts
+     * a waiting build only when it is true.
      */
-    fun quiet(): Boolean = player.state.value == null && routine.state.value == null && toast.state.value?.undo == null
+    fun quiet(): Boolean =
+        player.state.value == null && viewer.state.value == null && routine.state.value == null && toast.state.value?.undo == null
 
-    /** A countdown is running, so [tick] is wanted about four times a second. */
+    /**
+     * A countdown is running, so [tick] is wanted about four times a second.
+     * The viewer's wait after a single tap is not counted here: it is short
+     * and ends at a moment that the viewer names ([ViewerState.settlesAt]).
+     */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 
-    /** Lets time pass, in the player and in the routine. Does nothing where nothing runs. */
+    /** Lets time pass, in the player, in the viewer and in the routine. Does nothing where nothing runs. */
     fun tick() {
         player.tick()
+        viewer.tick()
         routine.tick()
+    }
+
+    /**
+     * A key of a keyboard was pressed, under the name a browser gives it
+     * (`KeyboardEvent.key`). [alone] says that the key is nobody else's: it
+     * was pressed without Ctrl, Alt or a command key, which make a shortcut
+     * of a key, and nothing else on the page has taken it or has the
+     * keyboard. True if the key did something.
+     *
+     * While the [keypad] is open the keys are its own, as they are a
+     * browser's question's in the classic app: the digits, the point and
+     * the comma type, Backspace and Delete erase, and Enter is OK, each of
+     * them only when it was pressed alone. Escape is Cancel. With no keypad
+     * Escape closes the figure that is shown full screen, and no key does
+     * anything else: the player stays, as in the classic app. Escape is taken
+     * however it was pressed, which is how the classic app takes it.
+     */
+    fun keyboard(key: String, alone: Boolean): Boolean {
+        val asking = keypad.state.value != null
+        return when {
+            key == "Escape" -> if (asking) keypad.cancel() else viewer.escape()
+            !asking || !alone -> false
+            key == "Enter" -> { keypad.enter(); true }
+            key == "Backspace" || key == "Delete" -> keypad.erase()
+            else -> key.length == 1 && keypad.key(key[0])
+        }
     }
 
     /** The page went out of view, or is closing: the routine keeps where it stands. */

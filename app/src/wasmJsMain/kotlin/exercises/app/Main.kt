@@ -21,9 +21,10 @@ fun main() {
     // Making the app is its start: what the classic app holds is taken into
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
-    val app = App(BrowserStorage(), BrowserClock(), BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
+    val clock = BrowserClock()
+    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
-    val session = Session(app)
+    val session = Session(app, effects, clock)
     session.reportData()
 
     // The shell's own bar wears the theme that is chosen here, from before the first frame.
@@ -31,6 +32,9 @@ fun main() {
 
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
+
+    // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
+    BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
 
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
@@ -45,6 +49,7 @@ fun main() {
         },
     )
     every(250) { if (app.running()) app.tick() }
+    every(1000) { session.lookAtEffects() }
 
     // The one way to be rid of what was logged in the preview alone. The
     // routine's engine has read where each série stands and would write that

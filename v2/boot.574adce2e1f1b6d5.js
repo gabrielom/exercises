@@ -73,6 +73,53 @@ function wear(look) {
 }
 try { wear(localStorage.getItem(LOOK)); } catch { /* private mode */ }
 
+// ————— no zooming the page —————
+// The classic app's, for the classic app's reason (js/app.js, "no zooming the
+// app itself"): a fixed layout has nothing to zoom into, and a page that a
+// stray pinch has zoomed leaves what is fixed to its edges stranded.
+// user-scalable=no is not honoured by Safari. And the canvas that the app
+// draws on tells the browser that it may zoom the page under two fingers
+// which the app has no use for (Compose gives it "touch-action: pan-y
+// pinch-zoom"), so a pinch on the grid zoomed the page. The page says no in
+// its styles, where a browser asks before it starts (touch-action on the
+// root, index.html), and here to what a style does not reach.
+
+// Safari's gesture events are what drives a page zoom on iOS. Refusing them
+// leaves touches and pointers as they are, and the app runs on those.
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  document.addEventListener(type, e => e.preventDefault(), { passive: false });
+}
+// Two fingers that spread on a trackpad arrive as a turn of the wheel with
+// ctrl held. Where the app has a use for that turn, it has had it by now.
+document.addEventListener("wheel", e => { if (e.ctrlKey) e.preventDefault(); }, { passive: false });
+// A second finger is refused from its first moment and not from its first
+// move: iPadOS starts to scale early. The app hears of its fingers as
+// pointers, and those go on arriving.
+for (const type of ["touchstart", "touchmove"]) {
+  document.addEventListener(type, e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+}
+document.addEventListener("dblclick", e => e.preventDefault(), { passive: false });
+
+// Whatever slips through: back to 1. Writing the viewport line anew is the
+// only thing that makes iOS drop a zoom it has, and it needs a value that it
+// has not got already, hence the two steps.
+let unzooming = false;
+function unzoom() {
+  const view = window.visualViewport, line = document.querySelector('meta[name="viewport"]');
+  if (unzooming || !view || !line || !(view.scale > 1.01)) return;
+  unzooming = true;
+  const own = line.content;
+  line.content = own.replace("maximum-scale=1", "maximum-scale=0.99");
+  // Held for a moment and not for one frame: iOS does not always act on a
+  // change to this line that it sees for one tick.
+  setTimeout(() => {
+    line.content = own;
+    setTimeout(() => { unzooming = false; }, 250);
+  }, 120);
+}
+if (window.visualViewport) for (const type of ["resize", "scroll"]) window.visualViewport.addEventListener(type, unzoom);
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") unzoom(); });
+
 // ————— one object shared with the app and with the Diagnostics screen —————
 // Times are milliseconds since the navigation started (performance.now()).
 const marks = {};
@@ -94,6 +141,7 @@ const shell = globalThis.__exv2 = {
   renewed: [],           // caches of v2 that stayed silent and were deleted in this visit, to be filled again
   lastVisit: null,       // the visit before this one, if the system ended it while it was in view
   errors: [],
+  lostFingers: 0,        // fingers that the browser took off the screen without a word in this visit, and the page said it for the browser
   removed: false,        // set when v2 is being taken off this device: from then on nothing is written
   listeners: new Set(),
   // The app sets this: a function that says whether nothing is running, so
@@ -140,6 +188,51 @@ addEventListener("unhandledrejection", e => shell.errors.push(say(e.reason)));
 // The list of what this visit has fetched is read below. Its default length is
 // 250 entries, and the figures alone are 122.
 try { performance.setResourceTimingBufferSize(1000); } catch { /* not offered */ }
+
+// ————— a finger that left without a word —————
+// A browser tells a page of a finger twice: as a pointer, which is what the
+// app listens to, and as a touch, which comes with the list of every finger
+// that is on the screen. The canvas the app draws on (Compose) holds a finger
+// to be down until its pointer says that it lifted or was taken away, and
+// names it along with every finger that comes after it. So a lift that a
+// browser leaves out is a finger that stays down for good: every tap after
+// it is a second finger, two fingers are nobody's in the app, and the app
+// takes no touch any more until it is closed. Compose's own sources say of
+// Safari on iOS 27 that it can leave a lift out.
+//
+// A browser's word is not taken where the thing itself can be asked, and its
+// list of touches says how many fingers there are. When that list is empty,
+// a finger whose pointer has not lifted has gone, and the page says so for
+// the browser: in the browser's own word for it, a pointercancel, to the
+// element that the finger came down on. A finger that is lost while another
+// is down is found when that one lifts. One that went with no word at all is
+// found when the next finger has come and gone, which is one touch that does
+// nothing.
+const fingers = new Map();                          // the pointer of every finger that is down, and what it came down on
+let touching = 0;                                   // how many fingers the browser's own list held when it was last heard
+addEventListener("pointerdown", e => { if (e.pointerType === "touch") fingers.set(e.pointerId, e.composedPath()[0] || e.target); }, true);
+for (const type of ["pointerup", "pointercancel"]) addEventListener(type, e => { fingers.delete(e.pointerId); }, true);
+for (const type of ["touchstart", "touchend", "touchcancel"]) {
+  addEventListener(type, e => {
+    touching = e.touches.length;
+    if (touching || !fingers.size) return;
+    // A pointer lifts before its touch ends. Every browser does it so and no
+    // rule says that it must, so the page looks when both have had their turn.
+    const down = [...fingers.keys()];
+    setTimeout(() => {
+      if (touching) return;
+      let gone = 0;
+      for (const id of down) {
+        const where = fingers.get(id);
+        if (!where) continue;
+        fingers.delete(id);
+        gone++;
+        where.dispatchEvent(new PointerEvent("pointercancel", { pointerId: id, pointerType: "touch", bubbles: true, composed: true }));
+      }
+      if (gone) { shell.lostFingers += gone; shell.changed(); }
+    }, 0);
+  }, true);
+}
 
 // ————— how the visit before this one ended —————
 // A phone that runs out of memory closes the page without a word, and whatever
@@ -825,7 +918,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.0ec816bcb5aaf990.js");
+const panel = () => import("./diagnostics.be89a5fbd287bd66.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));
@@ -936,6 +1029,21 @@ function backInView() {
 const openPanel = () => panel().then(m => m.open(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));
 $("openPanel").addEventListener("click", openPanel);
 $("failDetails").addEventListener("click", openPanel);
+
+// The Diagnostics screen lies over the app, and what is under it takes no
+// tap. It takes no key of a keyboard either. The app listens for keys on the
+// whole window (its keypad for a weight, Escape for a figure that is shown
+// full screen), and a key that is pressed while the app is covered is not
+// meant for what it shows. A key that is pressed on something of the screen
+// is that thing's, and goes no further than the screen. Any other goes no
+// further than the window, where this stands before anything of the app's.
+// What a key does by itself is the browser's and stays: a button is pressed
+// by it, the screen scrolls by it, a shortcut is a shortcut. Both ask whether
+// the screen is open: the button that closed it can keep the keyboard.
+window.addEventListener("keydown", e => {
+  if (!$("panel").hidden && !$("panel").contains(e.target)) e.stopImmediatePropagation();
+}, true);
+$("panel").addEventListener("keydown", e => { if (!$("panel").hidden) e.stopPropagation(); });
 
 start().catch(async e => {
   shell.errors.push(say(e));

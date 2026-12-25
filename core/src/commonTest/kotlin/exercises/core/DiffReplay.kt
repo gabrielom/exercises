@@ -13,6 +13,18 @@ import exercises.core.json.JsonObject
 import exercises.core.json.JsonParseException
 import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.sqrt
+
+/**
+ * Of the weights that a set of cases types, how many at least have to be typed by the keypad's own keys. The
+ * generator has the keys make two answers of three. Three of five are asked, less five standard deviations of what
+ * chance does with so many weights, because a run with another seed must not fail over it. So nothing is asked of
+ * fewer than seventeen typed weights, one of seventeen, seven of the thirty-six in a quick run's sixty cases, and
+ * half of the six hundred in a thousand cases.
+ */
+internal fun keyedAtLeast(typed: Int): Int = ceil(typed * 0.6 - 5 * sqrt(typed * 0.6 * 0.4)).toInt().coerceAtLeast(0)
 
 /** The fingerprints that tools/diff/cases.mjs writes instead of long texts. */
 internal object DiffText {
@@ -42,8 +54,18 @@ internal object DiffText {
  * events, the same chimes and vibrations, the same answers. In a case on the
  * whole app it also has to stand where the classic app stands after every
  * step: the player, the routine, and the screens (tab, category, sub-group,
- * how far the page is scrolled, what is remembered of both). And it has to
- * have said what the classic app said in its toast, message for message.
+ * how far the page is scrolled, what is remembered of both). It has to have
+ * said what the classic app said in its toast, message for message. And
+ * while the player is open, the core's page of it has to show what the
+ * classic app's page shows: every word, every button, and what a screen
+ * reader is told for each.
+ *
+ * In a case on the image viewer the core's viewer also has to keep what the
+ * classic app's keeps between two events, number for number, and while it
+ * is open it has to show the figure where the classic app's page shows it.
+ * Those numbers come out of a division and a square root, which two
+ * machines may round differently in the last place, so they are compared as
+ * numbers and have to agree within a millionth of a pixel.
  *
  * tools/diff/cases.mjs makes the cases and says what each step means.
  */
@@ -95,11 +117,49 @@ internal class DiffReplay(line: String) {
      */
     val kinds = HashMap<String, Int>()
 
+    /** At how many steps the player was open and its page was compared, and at how many of those it was the page after the last exercise. */
+    var pages = 0
+        private set
+    var closingPages = 0
+        private set
+
+    /** What the last long press on the weight asked, for the step to answer with. */
+    private var asked: KeypadState? = null
+
+    /** The cases on the image viewer begin with V, and with W where they start from a real backup file. */
+    private val viewerCase = id.startsWith("V") || id.startsWith("W")
+
+    /** How large the window is. A phone held upright unless the case says otherwise. */
+    private var windowW = 390.0
+    private var windowH = 844.0
+
+    /** At how many steps the viewer was open and what it shows was compared, and at how many of those the figure was zoomed. */
+    var views = 0
+        private set
+    var zoomedViews = 0
+        private set
+
+    /**
+     * What came about in this case at least once, of the things the viewer's
+     * cases are bent towards: "zoomed", "at the most", "an edge at the
+     * window's edge", "a double tap", "a pinch", "a pinch at the most",
+     * "a drag", "three fingers", "no number", "closed by the wait",
+     * "a wait that ended on a zoomed figure", "closed under a finger",
+     * "Escape under a finger", "broke off", "another window".
+     */
+    val reached = HashSet<String>()
+
     /** Null if every step agreed with the classic app, else what differed first. */
     fun run(): String? {
         for ((key, value) in (case["initial"] as JsonObject).entries) storage.map[key] = (value as JsonString).value
         clock.offsetMinutes = number(case, "offset").toInt()
         device.name = text(case, "deviceName")
+        (case["window"] as? JsonArray)?.let {
+            windowW = (it.items[0] as JsonNumber).value
+            windowH = (it.items[1] as JsonNumber).value
+            // Not a phone held upright: where a figure is narrower than the window, or as high as it.
+            reached += "another window"
+        }
         for ((i, op) in (case["ops"] as JsonArray).items.withIndex()) {
             val problem = try {
                 step(i, op as JsonObject)
@@ -111,6 +171,8 @@ internal class DiffReplay(line: String) {
             op as JsonObject
             val kind = text(op, "op") + (op["act"]?.let { " " + (it as JsonString).value } ?: "") + (if (op["absent"] != null) " absent" else "")
             kinds[kind] = (kinds[kind] ?: 0) + 1
+            // Where the classic app's listener ended with an error, and the core has to have stopped at the same place.
+            if (op["broke"] != null) reached += "broke off"
         }
         // The whole-routine cases carry the log the classic app ended with, in full.
         (case["log"] as? JsonString)?.let { log ->
@@ -127,6 +189,9 @@ internal class DiffReplay(line: String) {
 
         device.nextId = (op["newId"] as? JsonString)?.value
         said.clear()
+        asked = null
+        val wasOpen = viewerCase && ::player.isInitialized && name != "load" && player.viewer.state.value != null
+        val tapBefore = if (viewerCase && ::player.isInitialized && name != "load") player.viewer.kept().lastTap else 0L
 
         // The ticks of the clock that fell before this step, in the order they came.
         (op["ticks"] as? JsonString)?.let { ticks(op, it.value) }
@@ -181,8 +246,106 @@ internal class DiffReplay(line: String) {
             if (r != text(op, "rs")) return "the routine stands at $r, the classic app's at ${text(op, "rs")}"
             val s = screensSummary()
             if (s != text(op, "gs")) return "the screens stand at $s, the classic app's at ${text(op, "gs")}"
+            val shown = player.state.value?.let { Json.stringify(playerPage(it.page)) }
+            val wanted = (op["pp"] as? JsonString)?.value
+            if (shown?.let(DiffText::short) != wanted) {
+                return "the player's page shows ${shown ?: "nothing, the player is closed"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, its player is closed"}"
+            }
+            if (shown != null) {
+                pages++
+                if (player.state.value?.page is ClosingPage) closingPages++
+            }
+            if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
         }
         return null
+    }
+
+    /**
+     * The viewer after a step: what it keeps between two events against the
+     * classic app's `vw`, and what it shows against the classic app's page.
+     */
+    private fun viewerAgrees(name: String, op: JsonObject, wasOpen: Boolean, tapBefore: Long): String? {
+        val viewer = player.viewer
+        val kept = viewer.kept()
+        val keeps = JsonArray(listOf(
+            num(kept.s), num(kept.x), num(kept.y),
+            JsonArray(kept.fingers.map { JsonArray(listOf(num(it.first), num(it.second))) }),
+            kept.pinch?.let { JsonArray(it.map(::num)) } ?: JsonNull,
+            kept.drag?.let { JsonArray(it.map(::num)) } ?: JsonNull,
+            JsonNumber(kept.lastTap.toDouble()), flag(kept.moved),
+        ))
+        val wantKept = Json.parse(text(op, "vs"))
+        if (!near(keeps, wantKept)) return "the viewer keeps ${Json.stringify(keeps)}\n  and the classic app's ${Json.stringify(wantKept)}"
+
+        val state = viewer.state.value
+        val shows = state?.let {
+            JsonArray(listOf(
+                JsonArray(listOf(JsonString("close"), JsonString(ViewerWords.SAY_CLOSE))),
+                JsonArray(listOf(JsonString("figure"), JsonString(Catalog.imageFor(it.exercise.id)), JsonString(it.exercise.name))),
+                JsonArray(listOf(JsonString("box"), num(it.width), num(it.height))),
+                JsonArray(listOf(JsonString("at"), num(it.x), num(it.y), num(it.scale))),
+                JsonArray(listOf(JsonString("zoomed"), flag(it.zoomed))),
+                // Where that puts the figure in the window: left, top, width, height.
+                JsonArray(listOf(
+                    JsonString("rect"),
+                    num(windowW / 2 + it.x - it.width * it.scale / 2), num(windowH / 2 + it.y - it.height * it.scale / 2),
+                    num(it.width * it.scale), num(it.height * it.scale),
+                )),
+            ))
+        }
+        val wantShown = (op["vv"] as? JsonString)?.let { Json.parse(it.value) }
+        if (shows == null || wantShown == null) {
+            if (shows != null || wantShown != null) {
+                return "the viewer shows ${shows?.let(Json::stringify) ?: "nothing, it is closed"}\n  and the classic app's ${wantShown?.let(Json::stringify) ?: "nothing, it is closed"}"
+            }
+        } else if (!near(shows, wantShown)) {
+            return "the viewer shows ${Json.stringify(shows)}\n  and the classic app's ${Json.stringify(wantShown)}"
+        }
+
+        if (state != null) {
+            views++
+            if (state.zoomed) {
+                zoomedViews++
+                reached += "zoomed"
+                if (state.scale >= Viewer.MAX_ZOOM - 1e-9) reached += "at the most"
+                // The figure has been pushed as far as it goes: its edge stands on the window's.
+                val left = windowW / 2 + state.x - state.width * state.scale / 2
+                val top = windowH / 2 + state.y - state.height * state.scale / 2
+                if (state.width * state.scale > windowW + 1 && (abs(left) < 1e-6 || abs(left + state.width * state.scale - windowW) < 1e-6)) reached += "an edge at the window's edge"
+                if (state.height * state.scale > windowH + 1 && (abs(top) < 1e-6 || abs(top + state.height * state.scale - windowH) < 1e-6)) reached += "an edge at the window's edge"
+            }
+        }
+        if (kept.fingers.size >= 3) reached += "three fingers"
+        if (kept.s.isNaN() || kept.x.isNaN()) reached += "no number"
+        // What the fingers did. A double tap is the one thing that makes the viewer forget its last tap.
+        if (name == "v" && tapBefore != 0L && kept.lastTap == 0L) reached += "a double tap"
+        if (name == "v" && text(op, "act") == "move" && state != null) {
+            if (kept.fingers.size == 2 && kept.pinch != null) {
+                reached += "a pinch"
+                if (kept.s == Viewer.MAX_ZOOM) reached += "a pinch at the most"
+            }
+            if (kept.fingers.size == 1 && kept.drag != null && state.zoomed) reached += "a drag"
+        }
+        if (wasOpen && state == null) {
+            // Closed with a finger still down, which goes on sending what it does.
+            if (kept.fingers.isNotEmpty()) reached += "closed under a finger"
+            if (kept.fingers.isNotEmpty() && name == "key") reached += "Escape under a finger"
+            // Closed by nothing but time: the wait after a single tap ran out before this step.
+            val byItself = name != "key" && !(name == "v" && text(op, "act") == "close") && name != "load"
+            if (byItself) reached += "closed by the wait"
+        }
+        return null
+    }
+
+    /** A number as the cases write it: one that is none by its name. */
+    private fun num(n: Double): JsonValue = if (n.isFinite()) JsonNumber(n) else JsonString(Js.str(n))
+
+    /** The same, where numbers may differ by a millionth: see the top of this class. */
+    private fun near(a: JsonValue, b: JsonValue): Boolean = when {
+        a is JsonNumber && b is JsonNumber -> a.value == b.value || abs(a.value - b.value) <= 1e-6
+        a is JsonString && b is JsonString -> a.value == b.value
+        a is JsonArray && b is JsonArray -> a.items.size == b.items.size && a.items.indices.all { near(a.items[it], b.items[it]) }
+        else -> a === JsonNull && b === JsonNull
     }
 
     private fun load() {
@@ -195,6 +358,7 @@ internal class DiffReplay(line: String) {
             toast.heard = { said += it.text }
             rules = Rules(store, fx, toast)
             player = PlayerEngine(store, rules, clock, fx.effects, toast)
+            player.viewer.window(windowW, windowH)
             routine = RoutineEngine(store, clock, fx.effects, toast)
             // A page that is opened again remembers nothing of where it was.
             screens = Screens()
@@ -211,14 +375,77 @@ internal class DiffReplay(line: String) {
             when (tick[0]) {
                 'r' -> routine.tick()
                 'p' -> player.tick()
-                // The long press on the weight ran out. The screen buzzes and asks for a number, and what was typed goes to the player.
+                // 300 ms after a tap on the viewer: the classic app's timer, which looks whether that tap was a single one.
+                'v' -> {
+                    val waited = player.viewer.state.value?.settlesAt != null
+                    player.viewer.tick()
+                    // The tap was a single one and the viewer stays all the same: the figure is zoomed.
+                    if (waited && player.viewer.state.value != null) reached += "a wait that ended on a zoomed figure"
+                }
+                // The long press on the weight ran out. The device buzzes and the keypad opens, and is answered as the case
+                // answered the browser's question.
                 't' -> {
-                    fx.vibrate(listOf(20))
-                    (op["input"] as? JsonString)?.let { player.typeWeight(it.value) }
+                    player.askForWeight()
+                    asked = player.keypad.state.value
+                    asked?.let { answer(it, (op["input"] as? JsonString)?.value) }
                 }
                 else -> error("no tick called $tick")
             }
         }
+    }
+
+    /**
+     * Answers the keypad with what the case typed into the browser's
+     * question, and by the keypad's own keys wherever they can make that
+     * text: then what OK stores has to be what the classic app stored. A
+     * text that no key makes ("1e3", " 72.5kg", four digits) is handed over
+     * as it is, as the classic app took it from the browser.
+     *
+     * The keypad may write a number in its own way: "0.5" where ".5" was
+     * typed, "7" for "07". The classic app has to read the same number from
+     * what was typed, or the case fails here. One text is left out by the
+     * generator for that reason, a point with nothing around it: the keypad
+     * shows "0." for it and stores 0, and the classic app takes "." for no
+     * number.
+     */
+    private fun answer(asked: KeypadState, input: String?) {
+        val keypad = player.keypad
+        val kind = when {
+            input == null -> {
+                keypad.cancel()
+                "waved away"
+            }
+            // OK at once: the answer is the text that the question started from.
+            input == asked.text -> {
+                keypad.enter()
+                "OK at once"
+            }
+            input.isEmpty() -> {
+                itsOwnTicks(1) { keypad.erase() }
+                keypad.enter()
+                "all erased"
+            }
+            input.fold<String?>("") { typed, key -> typed?.let { Keypad.after(it, key) } } != null -> {
+                itsOwnTicks(input.length) { input.forEach { check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" } } }
+                keypad.enter()
+                "key by key"
+            }
+            else -> {
+                keypad.answer(input)
+                "as a text that no key makes"
+            }
+        }
+        check(keypad.state.value == null) { "the keypad is still open after its answer" }
+        kinds["typed $kind"] = (kinds["typed $kind"] ?: 0) + 1
+    }
+
+    /** The keypad's keys tick, each once. The classic app's question has no keys, so those ticks are no part of what the two are compared by. */
+    private fun itsOwnTicks(keys: Int, type: () -> Unit) {
+        val before = fx.log.size
+        type()
+        val ticks = fx.log.subList(before, fx.log.size)
+        check(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
+        ticks.clear()
     }
 
     /** Does the step. Returns what the step answers, as the text the case holds for it. */
@@ -274,7 +501,9 @@ internal class DiffReplay(line: String) {
                 else -> storage.map.remove(text(op, "key"))
             }
             "zone" -> clock.offsetMinutes = number(op, "offset").toInt()
-            "advance", "sleep", "type" -> Unit   // time passed in the ticks above
+            "advance", "sleep" -> Unit   // time passed in the ticks above
+            // The long press was among those ticks. The step answers what it asked: the question, and the text to start from.
+            "type" -> return Json.stringify(asked?.let { JsonArray(listOf(JsonString(it.title), JsonString(it.text))) } ?: JsonNull)
 
             // ————— the whole app —————
             "rules" -> {
@@ -307,7 +536,41 @@ internal class DiffReplay(line: String) {
                 "tminus" -> player.shorterTimer()
                 "mode" -> player.setMode(text(op, "mode"))
                 "done" -> player.done()
+                "wtype" -> player.weightHint()
+                // The dimmed edge around the player.
+                "backdrop" -> player.close()
+                "zoom" -> {
+                    player.zoom()
+                    // How large the picture is by itself, which a screen learns when the picture has arrived.
+                    (op["nat"] as? JsonArray)?.let { player.viewer.figure((it.items[0] as JsonNumber).value, (it.items[1] as JsonNumber).value) }
+                }
                 else -> error("the player has no button called $act")
+            }
+            // ————— the image viewer —————
+            // A step marked "absent" came when the viewer had closed by itself a moment before. It is made here all the same, and nothing may come of it.
+            "v" -> {
+                val viewer = player.viewer
+                val x = number(op, "x")
+                val y = number(op, "y")
+                when (val act = text(op, "act")) {
+                    "down" -> viewer.down(number(op, "f").toLong(), x, y)
+                    "move" -> viewer.move(number(op, "f").toLong(), x, y)
+                    // A finger that lifts and one that the device takes away are the same to the viewer.
+                    "up", "cancel" -> viewer.up(number(op, "f").toLong(), x, y)
+                    "wheel" -> viewer.wheel(number(op, "ctrl") == 1.0, number(op, "dy"), x, y)
+                    // A tap on the cross. A screen sends the viewer nothing else of that finger.
+                    "close" -> viewer.close()
+                    else -> error("the viewer hears of nothing called $act")
+                }
+            }
+            "key" -> {
+                check(text(op, "key") == "Escape") { "the only key of the cases is Escape" }
+                player.viewer.escape()
+            }
+            "resize" -> {
+                windowW = number(op, "w")
+                windowH = number(op, "h")
+                player.viewer.window(windowW, windowH)
             }
             "r" -> when (val act = text(op, "act")) {
                 "start" -> routine.start(text(op, "s"))
@@ -416,6 +679,80 @@ internal class DiffReplay(line: String) {
     }
 
     private fun flag(on: Boolean): JsonNumber = JsonNumber(if (on) 1.0 else 0.0)
+
+    /**
+     * Everything on the player's page in the order it stands there, as
+     * readPlayer of tools/diff/cases.mjs reads it from the classic app's
+     * page: each thing a short list that begins with what it is.
+     */
+    private fun playerPage(page: PlayerPage): JsonArray {
+        val things = ArrayList<JsonValue>()
+        fun thing(vararg parts: Any) {
+            things += JsonArray(parts.map { if (it is String) JsonString(it) else if (it is Boolean) flag(it) else JsonNumber((it as Int).toDouble()) })
+        }
+        val w = PlayerWords
+        when (page) {
+            is ClosingPage -> {
+                thing("close", w.SAY_CLOSE)
+                thing("count", "")
+                thing("title", w.CLOSING_TITLE)
+                thing("line", page.line)
+                thing("back", w.BACK)
+            }
+            is ExercisePage -> {
+                val ex = page.exercise
+                thing("close", w.SAY_CLOSE)
+                thing("count", page.count)
+                thing("prev", w.SAY_PREVIOUS, page.previous)
+                thing("marks", page.marksLit, page.marks, page.marksClose)
+                thing("body", page.slide)
+                thing("zoom", w.SAY_FIGURE, Catalog.imageFor(ex.id))
+                thing("name", ex.name)
+                if (!ex.pt.isNullOrEmpty()) thing("pt", ex.pt)
+                if (!ex.cue.isNullOrEmpty()) thing("cue", ex.cue)
+                page.weight?.let {
+                    if (it.steppers) {
+                        thing("wminus", w.SAY_LESS_WEIGHT)
+                        thing("wtype", w.SAY_WEIGHT, it.text, " " + w.KG)
+                        thing("wplus", w.SAY_MORE_WEIGHT)
+                    } else {
+                        thing("kg", it.text, " " + w.KG)
+                    }
+                }
+                page.sets?.let {
+                    if (it.steppers) {
+                        thing("sminus", w.SAY_FEWER_SETS)
+                        thing("sets", it.text, " " + it.word)
+                        thing("splus", w.SAY_MORE_SETS)
+                    } else {
+                        thing("badge", it.text + " " + it.word)
+                    }
+                }
+                if (ex.side) thing("badge", w.PER_SIDE)
+                if (page.editing) thing("edit", w.SAY_FINISH_EDITING, w.OK, true) else thing("edit", w.SAY_EDIT, w.EDIT, false)
+                thing("seg", w.SAY_COUNTING)
+                thing("mode", "reps", w.REPS, page.counting == "reps")
+                thing("mode", "time", w.TIMER, page.counting == "time")
+                when (val c = page.counter) {
+                    is RepsCounter -> {
+                        if (c.steppers) thing("minus", w.SAY_FEWER_REPS)
+                        thing("reps", c.text, c.label)
+                        if (c.steppers) thing("plus", w.SAY_MORE_REPS)
+                    }
+                    is TimerLength -> {
+                        thing("tminus", w.SAY_SHORTER_TIMER)
+                        thing("length", c.text, c.label)
+                        thing("tplus", w.SAY_LONGER_TIMER)
+                    }
+                    is Countdown -> thing("pausetime", w.SAY_PAUSE, c.text, c.label, c.paused)
+                }
+                thing("done", page.done)
+                val next = page.next
+                if (next != null) thing("next", w.NEXT, next) else thing("next", w.LAST)
+            }
+        }
+        return JsonArray(things)
+    }
 
     /** The tab, the category and sub-group, where the view on screen stands, and what is remembered of other views and categories. */
     private fun screensSummary(): String {

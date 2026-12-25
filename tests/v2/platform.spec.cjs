@@ -248,6 +248,181 @@ test('the page: leaving the screen, closing and coming back are each said, and n
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— the page's keys —————
+
+// The classic app's own listener for keys, as it stands in its source. It
+// knows one key, Escape, and asks three things of its page, which the test
+// stands in for: the viewer is open, and each closing of it is counted.
+function classicKeys() {
+  const found = /^addEventListener\('keydown', e => \{\n[\s\S]*?\n\}\);$/m.exec(fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8'));
+  if (!found) throw new Error('js/app.js listens for keys another way now: read how, and bring platform/ and this test in step');
+  return found[0];
+}
+// Beside the module's listener: the classic app's, and one that notes what the
+// browser itself says of each key once the module has heard it.
+const listenForKeys = page => page.evaluate(`(() => {
+  globalThis.__closed = 0;
+  const viewerEl = () => ({ hidden: false });
+  const closeViewer = () => { globalThis.__closed++; };
+  const closeSheet = () => { throw new Error('the viewer is open, so nothing else is closed'); };
+  ${classicKeys()}
+  globalThis.__heard = [];
+  addEventListener('keydown', e => { globalThis.__heard.push([e.key, e.ctrlKey, e.altKey, e.metaKey, e.defaultPrevented]); });
+})()`);
+// What happened since the last asking: the keys the module handed on, each with
+// whether it was pressed alone, the keys the browser sent, and how often the
+// classic app closed its viewer.
+async function keysSince(page) {
+  const handed = (await run(page, 'page.keys')).split('\n').filter(line => line).map(line => [line.slice(1), line[0] === '+']);
+  const [heard, closed] = await page.evaluate(() => {
+    const now = [globalThis.__heard, globalThis.__closed];
+    globalThis.__heard = [];
+    globalThis.__closed = 0;
+    return now;
+  });
+  return { handed, heard, closed };
+}
+// Every key the browser sent was handed on, in order and under the browser's
+// own name for it, the module took none of them from the browser, and the
+// classic app closed its viewer once for each that was handed on as Escape.
+function expectTheBrowsersKeys({ handed, heard, closed }, why) {
+  expect(handed.map(([key]) => key), why).toEqual(heard.map(([key]) => key));
+  expect(heard.filter(([, , , , prevented]) => prevented), why + ': nothing is taken from the browser').toEqual([]);
+  expect(handed.filter(([key]) => key === 'Escape').length, why + ': Escape whenever the classic app hears it').toBe(closed);
+}
+
+test('the page: a key is handed on wherever it was pressed, under the browser\'s own name, and Escape whenever the classic app hears it', async ({ page, server, seen }) => {
+  await open(page, server);
+  await listenForKeys(page);
+  expect(await page.evaluate(() => document.activeElement === document.body), 'nothing on the page has the keyboard').toBe(true);
+
+  const plain = ['Escape', 'Enter', 'Backspace', 'Delete', '5', '0', '.', ',', 'a', ' ', 'ArrowLeft', 'F2'];
+  for (const key of plain) await page.keyboard.press(key);
+  let now = await keysSince(page);
+  expectTheBrowsersKeys(now, 'plain keys');
+  expect(now.handed).toEqual(plain.map(key => [key, true]));
+
+  await page.keyboard.press('Shift+A');
+  now = await keysSince(page);
+  expectTheBrowsersKeys(now, 'with Shift');
+  expect(now.handed, 'Shift makes another key of a key, and no shortcut').toEqual([['Shift', true], ['A', true]]);
+
+  // A key that is held down comes again and again.
+  for (let times = 0; times < 3; times++) await page.keyboard.down('7');
+  await page.keyboard.up('7');
+  now = await keysSince(page);
+  expectTheBrowsersKeys(now, 'a key held down');
+  expect(now.handed).toEqual([['7', true], ['7', true], ['7', true]]);
+
+  // With Ctrl, Alt or the command key a key is a shortcut. The classic app
+  // closes its viewer at Escape whatever is held with it, so that is handed on too.
+  for (const held of ['Control', 'Alt', 'Meta']) {
+    await page.keyboard.down(held);
+    await page.keyboard.press('5');
+    await page.keyboard.press('Escape');
+    await page.keyboard.up(held);
+    now = await keysSince(page);
+    expectTheBrowsersKeys(now, held);
+    expect(now.heard.map(([, ctrl, alt, meta]) => [ctrl, alt, meta]), `the browser says that ${held} is held`)
+      .toEqual(Array(3).fill([held === 'Control', held === 'Alt', held === 'Meta']));
+    expect(now.handed.map(([, alone]) => alone), `no key is pressed alone while ${held} is held`).toEqual([false, false, false]);
+    expect(now.handed[2][0]).toBe('Escape');
+  }
+
+  // Something else on the page takes a key for itself.
+  await page.evaluate(() => { addEventListener('keydown', e => { if (e.key === 'x') e.preventDefault(); }, true); });
+  await page.keyboard.press('x');
+  await page.keyboard.press('y');
+  now = await keysSince(page);
+  expect(now.heard.map(([key, , , , prevented]) => [key, prevented]), 'taken by the page\'s own listener, and by nothing else').toEqual([['x', true], ['y', false]]);
+  expect(now.handed).toEqual([['x', false], ['y', true]]);
+
+  // A keydown that names no key is none: a browser that fills a field in by
+  // itself sends such a one. And one that does not reach the window is heard by nobody.
+  await page.evaluate(() => {
+    globalThis.dispatchEvent(new Event('keydown'));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true }));
+    document.body.dispatchEvent(Object.assign(new Event('keydown', { bubbles: true }), { key: 5 }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+  now = await keysSince(page);
+  expect(now.heard.map(([key]) => key), 'what reached the window').toEqual([undefined, '', 5, 'Escape']);
+  expect(now.handed).toEqual([['Escape', true]]);
+  expect(now.closed, 'the classic app heard the same one').toBe(1);
+
+  // The classic app listens at the window itself, so what is sent there and nowhere else is heard as well.
+  await page.evaluate(() => { globalThis.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+  now = await keysSince(page);
+  expectTheBrowsersKeys(now, 'sent to the window alone');
+  expect([now.handed, now.closed]).toEqual([[['Escape', true]], 1]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: a key pressed on a link, a button or a field is theirs, and they still get it', async ({ page, server, seen }) => {
+  await open(page, server);
+  await listenForKeys(page);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', `
+      <a id="k-link" href="#there">there</a>
+      <button id="k-button" type="button">press</button>
+      <input id="k-input">
+      <input id="k-check" type="checkbox">
+      <textarea id="k-area"></textarea>
+      <details><summary id="k-summary">more</summary>and more</details>
+      <div id="k-edit" contenteditable></div>
+      <div id="k-edit-true" contenteditable="true"></div>
+      <select id="k-select"><option>one</option><option>two</option></select>
+      <div id="k-plain" tabindex="0">plain</div>
+      <div id="k-kept" contenteditable="false" tabindex="0">not to be changed</div>
+      <canvas id="k-canvas" tabindex="0"></canvas>
+      <div id="k-host"></div>`);
+    // As Compose keeps what it tells a screen reader: apart from the page, under an element of the page.
+    const apart = document.getElementById('k-host').attachShadow({ mode: 'open' });
+    apart.innerHTML = '<canvas id="k-canvas-apart" tabindex="0"></canvas><button id="k-button-apart" type="button">7</button>';
+    globalThis.__clicks = 0;
+    document.getElementById('k-button').onclick = () => { globalThis.__clicks++; };
+    globalThis.__find = id => document.getElementById(id) || apart.getElementById(id);
+  });
+  // The keyboard is given to one thing, and the page says that it has it.
+  const give = async id => expect(await page.evaluate(id => {
+    const it = globalThis.__find(id);
+    it.focus();
+    return (it.getRootNode().activeElement || document.activeElement) === it;
+  }, id), `${id} has the keyboard`).toBe(true);
+
+  const theirs = ['k-link', 'k-button', 'k-input', 'k-check', 'k-area', 'k-summary', 'k-edit', 'k-edit-true', 'k-select', 'k-button-apart'];
+  const nobodys = ['k-plain', 'k-kept', 'k-canvas', 'k-canvas-apart'];
+  for (const id of [...theirs, ...nobodys]) {
+    await give(id);
+    await page.keyboard.press('5');
+    await page.keyboard.press('Escape');
+    const now = await keysSince(page);
+    expectTheBrowsersKeys(now, id);
+    expect(now.handed, id).toEqual([['5', nobodys.includes(id)], ['Escape', nobodys.includes(id)]]);
+    expect(now.closed, `${id}: the classic app closes its viewer at Escape wherever it is pressed`).toBe(1);
+  }
+
+  // What a key does there by itself, it still does.
+  expect(await page.evaluate(() => ['k-input', 'k-area'].map(id => document.getElementById(id).value)), 'the fields hold what was typed').toEqual(['5', '5']);
+  expect(await page.evaluate(() => ['k-edit', 'k-edit-true'].map(id => document.getElementById(id).textContent))).toEqual(['5', '5']);
+  await give('k-button');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => globalThis.__clicks), 'Enter presses the button').toBe(1);
+  await give('k-check');
+  await page.keyboard.press(' ');
+  expect(await page.evaluate(() => document.getElementById('k-check').checked), 'the space bar ticks the box').toBe(true);
+  // Emptied first: where a field that gets the keyboard back puts what is typed next is the browser's own affair.
+  await page.evaluate(() => { document.getElementById('k-input').value = ''; });
+  await give('k-input');
+  await page.keyboard.type('2,5');
+  expect(await page.evaluate(() => document.getElementById('k-input').value)).toBe('2,5');
+  const now = await keysSince(page);
+  expectTheBrowsersKeys(now, 'keys that did something by themselves');
+  expect(now.handed).toEqual([['Enter', false], [' ', false], ['2', false], [',', false], ['5', false]]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 // ————— the device —————
 
 const DEVICES = [
@@ -940,10 +1115,24 @@ function classicSafeBottom() {
   return found[0];
 }
 // Chromium can be told to keep a part of the screen's edges, as a phone does. WebKit's test browser cannot.
-async function keepBottom(context, page, pixels) {
+// An edge that is not named is kept no longer.
+async function keepEdges(context, page, edges) {
+  const insets = {};
+  for (const [edge, pixels] of Object.entries(edges)) Object.assign(insets, { [edge]: pixels, [edge + 'Max']: pixels });
   const session = await context.newCDPSession(page);
-  await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: pixels, bottomMax: pixels } });
+  await session.send('Emulation.setSafeAreaInsetsOverride', { insets });
   await session.detach();
+}
+const keepBottom = (context, page, pixels) => keepEdges(context, page, { bottom: pixels });
+// How the classic app's stylesheet stands the cross of its image viewer off
+// the right edge, as it is written there: so many pixels at least, and so
+// many beside what the device keeps.
+function classicCross() {
+  const rule = /^\.v-close \{\n([\s\S]*?)\n\}$/m.exec(fs.readFileSync(path.join(REPO, 'css', 'style.css'), 'utf8'));
+  const right = rule && /^\s*right: (.+);$/m.exec(rule[1]);
+  const read = right && /^max\((\d+)px, calc\(env\(safe-area-inset-right, 0px\) \+ (\d+)px\)\)$/.exec(right[1]);
+  if (!read) throw new Error('css/style.css stands the cross of the viewer off the right edge another way now: read how, and bring platform/ and this test in step');
+  return { right: right[1], least: Number(read[1]), beside: Number(read[2]) };
 }
 
 test('the page: what a device keeps of the bottom edge is measured as the classic app measures it', async ({ page, context, server, seen, browserName }) => {
@@ -960,6 +1149,42 @@ test('the page: what a device keeps of the bottom edge is measured as the classi
       expect(await classic(), `the classic app's own function, with ${pixels} pixels kept`).toBe(pixels);
       expect(await run(page, 'page.safeBottom')).toBe(String(pixels));
     }
+  }
+  expect(await children(), 'what was put on the page to measure is taken off again').toBe(before);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: what a device keeps of the right edge is what the classic app\'s stylesheet stands its cross by', async ({ page, context, server, seen, browserName }) => {
+  await open(page, server);
+  const cross = classicCross();
+  // Something that is placed by the classic app's own rule: how far it then
+  // stands from the right edge, and whether the browser took the rule at all.
+  const classic = () => page.evaluate(right => {
+    const placed = document.createElement('div');
+    placed.style.cssText = 'position:fixed;top:0;width:38px;height:38px;visibility:hidden';
+    placed.style.right = right;
+    document.body.appendChild(placed);
+    const stands = [placed.style.right !== '', document.documentElement.clientWidth - placed.getBoundingClientRect().right];
+    placed.remove();
+    return stands;
+  }, cross.right);
+  const children = () => page.evaluate(() => document.body.childElementCount);
+  const before = await children();
+  expect(await run(page, 'page.safeRight'), 'a build machine\'s screen keeps nothing').toBe('0');
+  expect(await classic(), 'so the classic app\'s cross stands as near the edge as it ever does').toEqual([true, cross.least]);
+  if (browserName === 'chromium') {
+    // A phone on its side with its camera to the right, an older one, a screen that keeps a little, and one that keeps nothing.
+    for (const pixels of [59, 44, 3, 0]) {
+      // No phone keeps more on one side than on the other. Here the left side does, so that the two are told apart.
+      await keepEdges(context, page, { right: pixels, left: pixels + 7, top: 11, bottom: 21 });
+      const kept = Number(await run(page, 'page.safeRight'));
+      expect(kept).toBe(pixels);
+      expect(await classic(), `the classic app's own rule, with ${pixels} pixels kept`).toEqual([true, Math.max(cross.least, kept + cross.beside)]);
+      expect(await run(page, 'page.safeBottom'), 'each edge is measured by itself').toBe('21');
+    }
+    // Upright again: the phone keeps the bottom edge and leaves the right one free.
+    await keepEdges(context, page, { bottom: 34 });
+    expect([await run(page, 'page.safeRight'), await run(page, 'page.safeBottom')]).toEqual(['0', '34']);
   }
   expect(await children(), 'what was put on the page to measure is taken off again').toBe(before);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
@@ -1208,11 +1433,14 @@ test('in a real release: the app reads from the shell what the build holds, and 
   expect((await look()).slice(0, 2), 'any other word leaves it to the device').toEqual([null, null]);
 
   // On v2's own page, which reaches under the edges a phone keeps.
-  expect(await run(page, 'page.safeBottom')).toBe('0');
+  expect([await run(page, 'page.safeBottom'), await run(page, 'page.safeRight')]).toEqual(['0', '0']);
   if (browserName === 'chromium') {
     await keepBottom(context, page, 34);
     expect(await run(page, 'page.safeBottom')).toBe('34');
     expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--safe-bottom').trim()), 'which is what the shell\'s own styles count with').toBe('34px');
+    // The phone on its side.
+    await keepEdges(context, page, { left: 52, right: 59, bottom: 21 });
+    expect([await run(page, 'page.safeBottom'), await run(page, 'page.safeRight')]).toEqual(['21', '59']);
   }
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

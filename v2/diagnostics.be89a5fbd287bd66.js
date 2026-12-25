@@ -50,6 +50,7 @@ export function attach(theShell, theTools) {
     watchFrames();
     keepMeasured();
     keepSilent();
+    keepLostFingers();
     backFromAside();
     if (!$("panel").hidden) render();
   });
@@ -450,10 +451,12 @@ async function whatIsKept() {
 // The first check asks for the app to be closed and opened again, and a report
 // is often copied in a later visit than the one that measured. So what was
 // measured is kept per build ("exv2.diag.gate"), beside the longest visit:
-// what the app reported of its scroll test, and what this screen found out
-// itself (the logic-only module, the host's answers, which a visit with no
-// network cannot ask for).
-const MEASURED = ["scroll"];
+// what the app reported of its scroll test and of its player (the figures it
+// decoded at their full size, its chimes, and what came of the wish that the
+// screen stay on during a countdown), and what this screen found out itself
+// (the logic-only module, the host's answers, which a visit with no network
+// cannot ask for).
+const MEASURED = ["scroll", "playerFigures", "effects"];
 const settled = key => shell.values[key] !== undefined;
 function keep(values) {
   if (!shell.release || shell.removed) return;
@@ -488,6 +491,19 @@ function keepSilent() {
   const now = { caches, renewed: shell.renewed.slice(), stuck: shell.stuck };
   const same = was && ["caches", "renewed"].every(key => (was[key] || []).join() === now[key].join()) && !!was.stuck === now.stuck;
   if (!same) keep({ silent: { at: new Date().toISOString(), ...now } });
+}
+// A finger that the browser took off the screen without a word (boot.js, "a
+// finger that left without a word") is rare, and whether a device does it at
+// all is what a report is to say. So the count is kept for the build, over
+// its visits.
+let fingersCounted = 0;                             // how many of this visit's are in the count
+function keepLostFingers() {
+  const more = shell.lostFingers - fingersCounted;
+  if (!(more > 0) || !shell.release || shell.removed) return;
+  const gate = ls.get("exv2.diag.gate", {});
+  const was = gate.measured && gate.measured.release === shell.release.id ? gate.measured.lostFingers : null;
+  fingersCounted = shell.lostFingers;
+  keep({ lostFingers: { at: new Date().toISOString(), times: ((was && was.times) || 0) + more } });
 }
 // What an earlier visit of this build measured, and this one on top of it.
 function measured() {
@@ -551,7 +567,8 @@ function gateChecks() {
 // says that nothing is running: a new start must never take a timer along.
 // Anything else the app does on its own screen, which lies under this one. So
 // this screen steps aside, and comes back when the app has said that it is
-// doing something and then that it is through.
+// doing something and then that it is through. Where the app cannot do it at
+// that moment it says both at once, and why, which this screen then shows.
 let aside = null;
 function runOffer(name) {
   const offer = shell.offers && shell.offers[name];
@@ -585,6 +602,11 @@ function backFromAside() {
   else if (aside.began) {
     aside = null;
     $("panel").hidden = false;
+    // The app did not do it now, and says why (notNow): the scroll test, while the player is open over the grid.
+    if (shell.values.notNow) {
+      note(String(shell.values.notNow));
+      delete shell.values.notNow;
+    }
   }
 }
 // The buttons for what the app offers: with a question to put first, or without one.
@@ -649,6 +671,9 @@ function report() {
     // Caches that do not answer now, whether none of this address does, and
     // the ones deleted in this visit. An earlier time is in gate.measured.silent.
     silent: shell.silent, stuck: shell.stuck, renewed: shell.renewed,
+    // Fingers that the browser took off the screen without a word in this
+    // visit. Every visit of this build together is in gate.measured.lostFingers.
+    lostFingers: shell.lostFingers,
     kept: local.kept,
     tailCallBug: local.tailCall, serverHeaders: local.headers, logicOnly: local.logic,
     classic: { lastStart: ls.get("exdiag.classic"), storage: local.storage && { ...local.storage, own: undefined } },
@@ -668,6 +693,19 @@ function endedDoing(e) {
   const pictures = !f ? "no pictures decoded" : f.held !== undefined ? `${count(f.held, "picture")} in memory`
     : `${f.decoded} of ${f.listed} ${f.thumbnails ? "thumbnails" : "figures"} decoded`;
   return (v.doing ? "during " + v.doing : "nothing running") + " · " + pictures;
+}
+
+// What the player did with sound and with the screen: the chimes it asked
+// for and the ones that could not sound within a second, and every answer
+// the browser gave to the wish that the screen stay on while a countdown ran.
+function effectsRows(e) {
+  const chimes = e.chimes
+    ? `${count(e.chimes, "chime")} · ${e.dropped ? e.dropped + " could not sound in time" : "none given up"}` + (e.stuck ? ` · sound stood still ${count(e.stuck, "time")}` : "")
+    : "none asked for yet";
+  const answers = Array.isArray(e.screenWhileCounting) ? e.screenWhileCounting.map(String) : [];
+  const trouble = answers.some(a => /^refused|^taken back/.test(a));
+  return row("Chimes", `${chimes} · sound is ${e.sound}`, e.dropped ? "bad" : "")
+    + row("Screen kept on in a countdown", answers.length ? answers.join(", then ") : "no countdown yet", trouble ? "bad" : answers.includes("held") ? "good" : "");
 }
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -810,6 +848,10 @@ function render() {
       ${v.scroll && v.scroll.frames ? row("Scrolling", `${v.scroll.within16_7}% of ${v.scroll.frames} frames within 16.7 ms · p95 ${v.scroll.p95} ms`, v.scroll.within16_7 >= 95 ? "good" : "bad") : row("Scrolling", "tap Scroll test")}
       ${v.figures && v.figures.held !== undefined ? row("Pictures", `${v.figures.decoded} decoded in ${v.figures.decodeMs} ms · ${v.figures.held} in memory, ${size(v.figures.decodedBytes)}`
         + (v.figures.failed ? ` · ${v.figures.failed} could not be had` : ""), v.figures.failed ? "bad" : "") : row("Pictures", "none decoded yet")}
+      ${v.playerFigures ? row("Figures in the player", `${v.playerFigures.decoded} decoded in ${v.playerFigures.decodeMs} ms · the slowest ${v.playerFigures.slowestMs} ms`
+        + (v.playerFigures.failed ? ` · ${v.playerFigures.failed} could not be had` : ""), v.playerFigures.failed ? "bad" : "") : ""}
+      ${v.effects ? effectsRows(v.effects) : ""}
+      ${v.lostFingers ? row("Fingers the browser took away without a word", `${count(v.lostFingers.times, "time")}, last ${day(v.lostFingers.at)} · the app was told each time`) : ""}
     </div>
     ${offerButtons(false) ? `<div class="actions">${offerButtons(false)}</div>` : ""}
     ${local.frames ? `<h3>Frames during the scroll test</h3>

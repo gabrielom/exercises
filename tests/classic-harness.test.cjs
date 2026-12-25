@@ -10,10 +10,11 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40,G3         only the cases A00012, A00040 and G00003 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2   only the cases A00012, A00040, G00003, P00008 and V00002 of seed 7
 //
 // With 60 cases that is the whole Corpo routine, 60 cases on the whole app
-// (family A) and 30 on the Exercises screen (family G).
+// (family A), 30 on the Exercises screen (family G), 30 on the player
+// (family P) and 30 on the image viewer (family V).
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
@@ -25,6 +26,63 @@
 // bars as they stand on the page, held to what the app's own functions say
 // should be there. And for every step: each message the app says in its
 // toast, as it is written into the page, and the text that stands there after.
+//
+// The player's page as well. Node reads it from the HTML the classic app drew
+// and from what the stand-in page saw the app change in place afterwards
+// (readPlayer in tools/diff/cases.mjs). Here it is read a second time, from
+// the elements that stand on the page after the step (playerOnThePage), and
+// the two readings have to be the same, word for word. A button of the player
+// that a step taps has to be there to be seen, and one that a step calls
+// absent must not be. A long press on the weight is the whole gesture, the
+// finger down for half a second and up again with the click that follows,
+// and what the page then asks is compared with what Node was asked.
+//
+// And the image viewer, with real fingers. In Node a finger is an object
+// handed to the classic app's listeners. Here it goes through the browser's
+// own input (Input.dispatchTouchEvent of the DevTools protocol), as a touch
+// screen sends it: the browser decides what lies under it, which pointer it
+// is, and who hears of it afterwards. So this is where it shows whether the
+// viewer keeps hearing of a finger that has left the window or outlived the
+// viewer, whether a place on the cross is on the cross in a window of that
+// size, and whether a tap there closes the viewer. The wheel, the Escape key
+// and a window that changes its size are the browser's own as well. After
+// every step what the viewer keeps (js/app.js's `vw`) is compared with
+// Node's, and while it is open what stands in it, read from the elements
+// (viewerOnThePage): the cross, the figure, how large the browser laid it
+// out, the transform it took, and where the browser says the figure's box is.
+//
+// Four things in those cases are not the browser's input, because it has no
+// way to send them:
+//   - a finger that is said to have moved without changing its place (a
+//     device says so when the pressure changes): the page is handed a
+//     pointermove with that finger's own pointer id
+//   - one finger of several that the device takes away (the protocol takes
+//     all or none): the page is handed its pointercancel, and the finger is
+//     then lifted for real, which the viewer no longer listens to
+//   - a pointer that lifts without having gone down on the viewer, and a
+//     turn of the wheel by nothing at all
+// And one thing the browser does is kept from the page: in Chromium a finger
+// that lifts where the viewer has closed under it taps whatever is on the
+// page below. Node has no page below, so that click is stopped here and
+// counted (docs/rewrite/M3.md, "A tap that falls through").
+//
+// No flick. A swipe that ends fast is a flick to Chromium, and for more than
+// a second and a half after one it gives the next tap no click: the tap is
+// taken for the one that stops what the flick set going, also where nothing
+// scrolls. The fingers of a case are faster than any real one, and a case's
+// clock is not the browser's. So every touch tells the browser a time of its
+// own, a second after the touch before it, and no swipe is a flick. The
+// classic app's cross and the figure on its player listen for a click, so on
+// a touch screen with Chromium they do not answer right after a flick: that
+// is the browser's and is in no case. `node tests/chromium-touch.cjs` shows
+// it, and how far beside the cross a finger is still on it, which is why the
+// fingers of a case come down 20 px or more from the cross.
+//
+// The numbers of the viewer are compared as numbers. What the classic app
+// keeps of the scale and of the fingers is the same to the last digit. Where
+// the figure stands is not: the classic app measures the figure on the page,
+// and the browser keeps places in single precision and writes a transform
+// with six digits. PLACE and SCALE below say how much that may come to.
 //
 // What is set up the same way as in Node, so that a step means the same thing:
 //   - time: the page's clock and timers are driven by this script, with the
@@ -55,6 +113,9 @@ const SEED = Number(process.argv[3] || 7);
 // A case by its number is one of family A. "G3" is the fourth of family G.
 const ONLY = process.argv[4] ? process.argv[4].split(',').map(x => (/^[A-Z]/.test(x) ? [x[0], Number(x.slice(1))] : ['A', Number(x)])) : null;
 const tool = name => import(pathToFileURL(path.resolve(__dirname, '..', 'tools', 'diff', name)).href);
+// How far the browser's figure may stand from Node's, in pixels, and how far its scale may be off as the page writes it.
+const PLACE = 0.02;
+const SCALE = 1e-4;
 
 // Runs in the page before any of its scripts, on every load.
 function setUp(arg) {
@@ -129,8 +190,10 @@ function setUp(arg) {
     return rawSet.call(this, key, value);
   };
 
+  // The question of a long press on the weight: what it asks and the text it starts from are kept for the step.
   let answer = null;
-  window.prompt = () => answer;
+  let asked = null;
+  window.prompt = (question, start) => { asked = [String(question), String(start)]; return answer; };
 
   // Everything the app says in its toast, also a message that the next one takes the place of at
   // once. The app says something by writing it into that element as its text.
@@ -144,6 +207,44 @@ function setUp(arg) {
       text.set.call(this, value);
     },
   });
+
+  // The image viewer's cases: what the page hears of fingers, the wheel and keys, for the script to
+  // wait for and to look at. Heard before the classic app hears it.
+  const heard = [];
+  const onViewer = new Set();
+  let through = 0;
+  let breaks = 0;
+  if (arg.viewer) {
+    const where = e => (!(e.target instanceof Element) ? 'elsewhere' : e.target.closest('[data-v="close"]') ? 'cross' : e.target.closest('#viewer') ? 'viewer' : 'elsewhere');
+    for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+      window.addEventListener(type, e => {
+        const on = where(e);
+        // What the steps of the player make up for a long press is not the viewer's.
+        if (!e.isTrusted && on === 'elsewhere') return;
+        if (type === 'pointerdown' && e.isTrusted && on === 'viewer') onViewer.add(e.pointerId);
+        heard.push({ type, id: e.pointerId, kind: e.pointerType, x: e.clientX, y: e.clientY, on, real: e.isTrusted });
+      }, true);
+    }
+    window.addEventListener('wheel', e => {
+      heard.push({ type: 'wheel', x: e.clientX, y: e.clientY, dy: e.deltaY, ctrl: e.ctrlKey, mode: e.deltaMode, on: where(e), real: e.isTrusted });
+    }, { capture: true, passive: true });
+    window.addEventListener('keydown', e => { heard.push({ type: 'keydown', key: e.key, real: e.isTrusted }); }, true);
+    // A finger that went down on the viewer and lifts after the viewer has closed under it: Chromium
+    // taps what is on the page below. See the top of tests/classic-harness.test.cjs.
+    window.addEventListener('click', e => {
+      if (!e.isTrusted || !onViewer.has(e.pointerId) || where(e) !== 'elsewhere') return;
+      e.stopImmediatePropagation();
+      e.preventDefault();
+      through++;
+    }, true);
+    // The classic app measures a figure that is gone, with the viewer closed and a finger of it
+    // still down, and its listener ends there. The case says at which steps (`broke`).
+    window.addEventListener('error', e => {
+      if (!document.getElementById('viewer').hidden || !/getBoundingClientRect/.test(e.message)) return;
+      breaks++;
+      e.preventDefault();
+    });
+  }
 
   // A page long enough for every position a step scrolls to: see the top of tests/classic-harness.test.cjs.
   if (arg.tall) {
@@ -183,9 +284,16 @@ function setUp(arg) {
     goQuiet() { quiet = true; },
     setQuota(q) { if (q === null) session.removeItem(KEY + 'quota'); else session.setItem(KEY + 'quota', String(q)); },
     rawSet: (k, v) => rawSet.call(window.localStorage, k, v),
-    setAnswer(a) { answer = a; },
+    setAnswer(a) { answer = a; asked = null; },
+    get asked() { return asked; },
     asDevice(ua, touch, run) { real.ua = ua; real.touch = touch; try { return run(); } finally { real.ua = null; real.touch = null; } },
     undo: {},
+    viewer: {
+      count: type => heard.filter(e => e.type === type).length,
+      take: () => heard.splice(0),
+      /** How many taps fell through to the page below, and how often the viewer's listener broke off, since this was last asked. */
+      tally() { const t = { through, breaks }; through = 0; breaks = 0; return t; },
+    },
   };
 }
 
@@ -205,6 +313,8 @@ async function doStep({ op, index, restore, grid }) {
   };
   // What Node calls absent must not be on the page.
   const absent = (root, selector) => { if (root && root.querySelector(selector)) out.present = selector; };
+  // Is it there to be seen: neither it nor anything around it is taken off the page or made invisible.
+  const seen = el => el.checkVisibility({ visibilityProperty: true });
   // The scroll events of what has happened so far reach the app before anything is read: the
   // browser sends them with the next frame, and the app's own scrolling goes on for two frames.
   const frames = async n => { for (let i = 0; i < n; i++) await new Promise(done => requestAnimationFrame(done)); };
@@ -266,15 +376,34 @@ async function doStep({ op, index, restore, grid }) {
       }
       case 'setWeight': I.app.setWeight(data.byId[op.ex], op.w); break;
       case 'setTime': I.app.setTime(data.byId[op.ex], op.t); break;
-      case 'p':
-        if (!op.absent) press(player(), `[data-p="${op.act}"]${op.mode ? `[data-mode="${op.mode}"]` : ''}`);
+      case 'p': {
+        if (op.act === 'backdrop') {
+          // Beside the card a finger lands on the overlay itself.
+          if (!seen(player())) { missing('the open player'); break; }
+          player().dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+          break;
+        }
+        const selector = `[data-p="${op.act}"]${op.mode ? `[data-mode="${op.mode}"]` : ''}`;
+        const b = player().querySelector(selector);
+        // A button that is on the page and cannot be seen takes no tap: the one for the exercise
+        // before, at the first of a list, and every button of a player that is closed.
+        if (op.absent) { if (b && seen(b)) out.present = selector; break; }
+        if (!b || !seen(b)) { missing(selector); break; }
+        b.click();
         break;
+      }
       case 'type': {
         H.setAnswer(op.input);
-        const b = player().querySelector('[data-p="wtype"]');
-        if (!b) { missing('[data-p="wtype"]'); break; }
-        b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        const down = player().querySelector('[data-p="wtype"]');
+        if (!down || !seen(down)) { missing('[data-p="wtype"]'); break; }
+        down.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
         await H.advance(500);
+        // The finger lifts where it went down, and the click that follows lands on what is there now.
+        const up = player().querySelector('[data-p="wtype"]');
+        if (!up || !seen(up)) { missing('[data-p="wtype"] at the end of the long press'); break; }
+        up.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+        up.click();
+        out.ret = JSON.stringify(H.asked);
         break;
       }
       case 'advance': await H.advance(op.ms); break;
@@ -385,6 +514,405 @@ function look() {
   return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing };
 }
 
+// Runs in the page: everything that stands on the player's page, or null while the player is
+// closed. The same list that readPlayer of tools/diff/cases.mjs makes from the HTML in Node, made
+// here from the elements themselves: what a browser built from that HTML and what the app has
+// changed in it since. Every element has to be one that is known here, in a place where it
+// belongs, and words that are not read fail the reading.
+function playerOnThePage() {
+  const root = document.getElementById('player');
+  if (root.hidden) return null;
+  const page = [];
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  const label = el => el.getAttribute('aria-label');
+  const seen = el => el.checkVisibility({ visibilityProperty: true });
+  /** The words an element holds itself, outside the elements in it. */
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  /** An element holds these elements, in this order, and no words of its own unless they are read. */
+  const holds = (el, kids, words = false) => {
+    const has = [...el.children].map(k => k.localName).join(' ');
+    if (has !== kids) fail(el, `"${has}" stands where "${kids}" belongs`);
+    if (!words && own(el).trim() !== '') fail(el, 'words that are not read');
+  };
+  /** A number in bold, by the name the app finds it under. */
+  const bold = (el, id) => {
+    const b = el.querySelector(':scope > b');
+    if (!b || b.id !== id) fail(el, `no ${id} in it`);
+    holds(b, '', true);
+    return b;
+  };
+  const drawing = el => {
+    const svg = el.querySelector(':scope > svg');
+    if (!svg || [...svg.children].some(k => k.localName !== 'path') || !svg.children.length || svg.textContent.trim() !== '') fail(el, 'no drawing in it, or more than a drawing');
+  };
+
+  const read = el => {
+    const p = el.dataset.p;
+    const kind = [el.localName, ...el.classList].join('.') + (p ? ` ${p}` : '');
+    switch (kind) {
+      // — the frame —
+      case 'div.p-card': holds(el, [...el.children].some(k => k.matches('.p-done-screen')) ? 'div div' : 'div div div button p'); break;
+      case 'div.p-top': holds(el, [...el.children].length === 3 && el.children[2].localName === 'span' ? 'button span span' : 'button span button'); break;
+      case 'button.iconbtn close': holds(el, 'svg'); drawing(el); page.push(['close', label(el)]); return;
+      case 'span.p-count': holds(el, '', true); page.push(['count', el.textContent]); return;
+      case 'button.iconbtn prev': holds(el, 'svg'); drawing(el); page.push(['prev', label(el), seen(el) ? 1 : 0]); return;
+      case 'span':
+        // Where the button for the exercise before would stand, after the last exercise.
+        if (!el.parentElement.matches('.p-top') || el.getAttribute('style') !== 'width:34px') fail(el, 'a span that is not known');
+        holds(el, '');
+        return;
+      case 'div.p-segments': case 'div.p-segments.many': {
+        const marks = [...el.children];
+        if (own(el).trim() !== '' || marks.some(m => m.localName !== 'i' || m.childNodes.length)) fail(el, 'more than marks');
+        const lit = marks.filter(m => m.classList.contains('done')).length;
+        if (marks.some((m, k) => m.classList.contains('done') !== k < lit)) fail(el, 'a mark that is lit after one that is not');
+        page.push(['marks', lit, marks.length, el.classList.contains('many') ? 1 : 0]);
+        return;
+      }
+      case 'div.p-body': case 'div.p-body.slide': {
+        const kids = [...el.children].map(k => [k.localName, ...k.classList].join('.')).join(' ');
+        if (!/^button\.p-img div\.p-name( div\.p-pt)?( p\.p-cue)? div\.p-badges div\.seg (div\.stepper|button\.p-clock)$/.test(kids)) fail(el, `"${kids}" in the body`);
+        if (own(el).trim() !== '') fail(el, 'words that are not read');
+        page.push(['body', el.classList.contains('slide') ? 1 : 0]);
+        break;
+      }
+      // — the exercise —
+      case 'button.p-img zoom': {
+        holds(el, 'img');
+        const img = el.firstElementChild;
+        if (img.getAttribute('alt') !== '') fail(el, 'a figure with words for a screen reader');
+        page.push(['zoom', label(el), img.getAttribute('src')]);
+        return;
+      }
+      case 'div.p-name': holds(el, '', true); page.push(['name', el.textContent]); return;
+      case 'div.p-pt': holds(el, '', true); page.push(['pt', el.textContent]); return;
+      case 'p.p-cue': holds(el, '', true); page.push(['cue', el.textContent]); return;
+      // — weight, sets, per side, and the button that opens their steppers —
+      case 'div.p-badges': {
+        const kids = [...el.children].map(k => [k.localName, ...k.classList].join('.')).join(' ');
+        if (!/^(div\.wedit |span\.kg )?(div\.wedit |span\.bside )?(span\.bside )?button\.editbtn(\.on)?$/.test(kids)) fail(el, `"${kids}" among the badges`);
+        if (own(el).trim() !== '') fail(el, 'words that are not read');
+        break;
+      }
+      case 'div.wedit': {
+        const kids = [...el.children].map(k => `${k.localName} ${k.dataset.p ?? ''}`).join(', ');
+        if (kids !== 'button wminus, button wtype, button wplus' && kids !== 'button sminus, span , button splus') fail(el, `"${kids}" around a number`);
+        if (own(el).trim() !== '') fail(el, 'words that are not read');
+        break;
+      }
+      case 'button.wbtn wminus': case 'button.wbtn wplus': case 'button.wbtn sminus': case 'button.wbtn splus':
+        holds(el, '', true); page.push([p, label(el)]); return;
+      case 'button.wval wtype': holds(el, 'b', true); page.push(['wtype', label(el), bold(el, 'pWeight').textContent, own(el)]); return;
+      case 'span.kg': holds(el, 'b', true); page.push(['kg', bold(el, 'pWeight').textContent, own(el)]); return;
+      case 'span.wval.flat': holds(el, 'b', true); page.push(['sets', bold(el, 'pSets').textContent, own(el)]); return;
+      case 'span.bside': holds(el, '', true); page.push(['badge', el.textContent]); return;
+      case 'button.editbtn edit': case 'button.editbtn.on edit': {
+        // It says which of the two it will do three times over: its class, its drawing and its word.
+        const on = el.classList.contains('on');
+        holds(el, on ? '' : 'svg', true);
+        if (!on) drawing(el);
+        if (own(el).trim() !== (on ? 'OK' : 'Edit')) fail(el, 'an edit button that does not hang together');
+        page.push(['edit', label(el), own(el).trim(), on ? 1 : 0]);
+        return;
+      }
+      // — how it is counted —
+      case 'div.seg':
+        if (el.getAttribute('role') !== 'group') fail(el, 'no group for a screen reader');
+        holds(el, 'button button');
+        page.push(['seg', label(el)]);
+        break;
+      case 'button mode': case 'button.on mode':
+        holds(el, '', true); page.push(['mode', el.dataset.mode, el.textContent, el.classList.contains('on') ? 1 : 0]); return;
+      case 'div.stepper': {
+        const kids = [...el.children].map(k => `${k.localName} ${k.dataset.p ?? ''}`).join(', ');
+        if (!['div ', 'button minus, div , button plus', 'button tminus, div , button tplus'].includes(kids)) fail(el, `"${kids}" around the count`);
+        if (own(el).trim() !== '') fail(el, 'words that are not read');
+        break;
+      }
+      case 'button minus': case 'button plus': case 'button tminus': case 'button tplus':
+        holds(el, '', true); page.push([p, label(el)]); return;
+      case 'div.val': {
+        holds(el, 'b span');
+        const b = el.firstElementChild;
+        const steppers = [...el.parentElement.children].map(k => k.dataset.p ?? '').join();
+        if (b.id === 'pReps' && steppers !== '' && steppers !== 'minus,,plus') fail(el, 'reps between the wrong buttons');
+        if (b.id === 'pDur' && steppers !== 'tminus,,tplus') fail(el, 'a length between the wrong buttons');
+        if (b.id !== 'pReps' && b.id !== 'pDur') fail(el, 'a count that is not known');
+        holds(b, '', true); holds(el.lastElementChild, '', true);
+        page.push([b.id === 'pReps' ? 'reps' : 'length', b.textContent, el.lastElementChild.textContent]);
+        return;
+      }
+      case 'button.p-clock pausetime': {
+        holds(el, 'b span');
+        const b = bold(el, 'pTime');
+        if ([...b.classList].some(c => c !== 'paused')) fail(el, 'a clock with a class that is not known');
+        holds(el.lastElementChild, '', true);
+        page.push(['pausetime', label(el), b.textContent, el.lastElementChild.textContent, b.classList.contains('paused') ? 1 : 0]);
+        return;
+      }
+      // — the foot —
+      case 'button.donebtn done': holds(el, '', true); page.push(['done', el.textContent]); return;
+      case 'p.p-nextline':
+        if (el.children.length) { holds(el, 'b', true); holds(el.firstElementChild, '', true); page.push(['next', own(el), el.firstElementChild.textContent]); } else page.push(['next', el.textContent]);
+        return;
+      // — after the last exercise —
+      case 'div.p-body.p-done-screen': holds(el, 'h2 p button'); break;
+      case 'h2': holds(el, '', true); page.push(['title', el.textContent]); return;
+      case 'p': holds(el, '', true); page.push(['line', el.textContent]); return;
+      case 'button.donebtn close': holds(el, '', true); page.push(['back', el.textContent]); return;
+      default: fail(el, `"${kind}" is not known on the player's page`);
+    }
+    for (const kid of el.children) read(kid);
+  };
+  if (root.children.length !== 1 || [...root.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.nodeValue.trim() !== '')) fail(root, 'more than one card in the player');
+  read(root.firstElementChild);
+  return page;
+}
+
+// Runs in the page: what the viewer keeps between two events (js/app.js's `vw`), and while it is
+// open what stands in it, as readViewer of tools/diff/cases.mjs makes it from the HTML in Node. Here
+// it is made from the elements: the size is the one the browser laid the figure out at, the
+// transform is the one the browser took, and the box is where the browser says the figure is.
+// Anything in the viewer that is not known here fails the reading.
+function viewerOnThePage() {
+  const root = document.getElementById('viewer');
+  const s = window.__inside.app.vw;
+  const n = x => (Number.isFinite(x) ? x : String(x));
+  const keeps = [
+    n(s.s), n(s.x), n(s.y),
+    [...s.pts.values()].map(p => [p.x, p.y]),
+    s.pinch && [n(s.pinch.d), n(s.pinch.s), s.pinch.m.x, s.pinch.m.y],
+    s.drag && [s.drag.x, s.drag.y, n(s.drag.ox), n(s.drag.oy)],
+    s.lastTap, s.moved ? 1 : 0,
+  ];
+  const fail = why => { throw new Error(`${why}: ${root.outerHTML.replace(/\s+/g, ' ').slice(0, 400)}`); };
+  const names = el => [...el.attributes].map(a => a.name).sort().join(' ');
+  if ([...root.classList].some(c => c !== 'viewer' && c !== 'zoomed') || !root.classList.contains('viewer')) fail('a viewer with a class that is not known');
+  if (root.hidden) {
+    if (root.childNodes.length) fail('a hidden viewer that still holds something');
+    return { keeps, shows: null };
+  }
+  const kids = [...root.childNodes].filter(k => !(k.nodeType === Node.TEXT_NODE && k.nodeValue.trim() === ''));
+  if (kids.length !== 2 || kids[0].localName !== 'button' || kids[1].localName !== 'img') fail('more in the viewer than the cross and the figure');
+  const [cross, img] = kids;
+  if (names(cross) !== 'aria-label class data-v' || cross.className !== 'v-close' || cross.dataset.v !== 'close') fail('a cross that is not known');
+  const drawing = cross.firstElementChild;
+  if (cross.children.length !== 1 || drawing.localName !== 'svg' || !drawing.children.length || [...drawing.children].some(k => k.localName !== 'path') || cross.textContent.trim() !== '') fail('more in the cross than its drawing');
+  if (names(img) !== 'alt draggable src style' || img.getAttribute('draggable') !== 'false') fail('a figure that is not known');
+  const transform = img.getAttribute('style').match(/^transform: translate\((\S+)px, (\S+)px\) scale\((\S+)\);$/);
+  if (!transform || transform.slice(1).some(t => !Number.isFinite(Number(t)))) fail('a figure with a style that is not known');
+  const c = img.getBoundingClientRect();
+  return {
+    keeps,
+    shows: [
+      ['close', cross.getAttribute('aria-label')], ['figure', img.getAttribute('src'), img.getAttribute('alt')], ['box', img.offsetWidth, img.offsetHeight],
+      ['at', Number(transform[1]), Number(transform[2]), Number(transform[3])], ['zoomed', root.classList.contains('zoomed') ? 1 : 0],
+      ['rect', c.left, c.top, c.width, c.height],
+    ],
+    natural: [img.naturalWidth, img.naturalHeight],
+  };
+}
+
+/**
+ * Compares what the viewer keeps and shows in Chromium with Node's. Answers
+ * what differs, or null. `most` is told the largest difference in a place
+ * that was let through.
+ */
+function viewerDiffers(seen, op, most) {
+  const want = { keeps: JSON.parse(op.vs), shows: op.vv ? JSON.parse(op.vv) : null };
+  const whole = `\n      in Chromium: ${JSON.stringify(seen.keeps)} ${JSON.stringify(seen.shows)}\n      in Node:     ${op.vs} ${op.vv ?? 'null'}`;
+  // A number may differ by `by`. A number that is none is written as its name, and has to be the same name.
+  const near = (a, b, by) => {
+    if (typeof a !== 'number' || typeof b !== 'number') return a === b;
+    const off = Math.abs(a - b);
+    if (off > by) return false;
+    if (by >= PLACE && off > most.off) most.off = off;
+    return true;
+  };
+  const list = (a, b, by) => (a === null || b === null ? a === b : a.length === b.length && a.every((x, i) => near(x, b[i], by[i] ?? 0)));
+  const [s, x, y, fingers, pinch, drag, lastTap, moved] = seen.keeps;
+  const [ws, wx, wy, wfingers, wpinch, wdrag, wlastTap, wmoved] = want.keeps;
+  const ok = near(s, ws, 1e-9) && near(x, wx, PLACE) && near(y, wy, PLACE)
+    && JSON.stringify(fingers) === JSON.stringify(wfingers)
+    && list(pinch, wpinch, [1e-9, 1e-9, 0, 0]) && list(drag, wdrag, [0, 0, PLACE, PLACE])
+    && lastTap === wlastTap && moved === wmoved;
+  if (!ok) return `the viewer keeps${whole}`;
+  if (seen.shows === null || want.shows === null) return seen.shows === want.shows ? null : `the viewer ${seen.shows ? 'is open, and in Node it is closed' : 'is closed, and in Node it is open'}${whole}`;
+  const by = { close: [], figure: [], box: [0, 0], at: [PLACE, PLACE, SCALE], zoomed: [0], rect: [PLACE, PLACE, PLACE, PLACE] };
+  const same = seen.shows.length === want.shows.length && seen.shows.every((thing, i) => {
+    const wanted = want.shows[i];
+    return thing[0] === wanted[0] && list(thing.slice(1), wanted.slice(1), by[thing[0]]);
+  });
+  return same ? null : `the viewer shows${whole}`;
+}
+
+/**
+ * One step of a case on the image viewer that a finger, the wheel, a key or
+ * the window makes, sent through the browser's own input and waited for by
+ * what the page hears of it. `hands` keeps the fingers that are down: where
+ * each is, and which pointer the browser made of it. `stamps` keeps the time
+ * that the last touch was said to come at. Answers like doStep.
+ */
+async function viewerInput(page, devtools, op, hands, stamps) {
+  // Every touch is said to come a second after the one before: see "No flick" at the top of this file.
+  const touch = (type, points) => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, p]) => ({ id, x: p.x, y: p.y })), timestamp: (stamps.last += 1) });
+  const down = () => [...hands].map(([f, hand]) => [f, hand]);
+  const hidden = () => page.evaluate(() => document.getElementById('viewer').hidden);
+  /** Waits until the page has heard an event of this type, and takes everything it heard. */
+  const hear = async (type, what) => {
+    try {
+      await page.waitForFunction(t => window.__harness.viewer.count(t) > 0, type, { timeout: 5000 });
+    } catch (e) {
+      throw new Error(`the page did not hear ${what} (no ${type} within five seconds)`);
+    }
+    return page.evaluate(() => window.__harness.viewer.take());
+  };
+  /** What the page heard has to be this and nothing else. */
+  const only = (events, wanted, what) => {
+    const fits = events.length === wanted.length && wanted.every((w, i) => Object.entries(w).every(([k, v]) => events[i][k] === v));
+    return fits ? null : { wrong: `${what}: the page heard ${JSON.stringify(events)}, and ${JSON.stringify(wanted)} was sent` };
+  };
+  /** Handed to the page in the browser's place: see the top of this file. */
+  const makeUp = (type, id, x, y) => page.evaluate(([type, id, x, y]) => {
+    document.getElementById('viewer').dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: 'touch', clientX: x, clientY: y, bubbles: true, cancelable: true }));
+  }, [type, id, x, y]);
+  // A step that came after the viewer had closed by itself: nothing is sent, and the viewer has to be gone here too.
+  const gone = async () => ((await hidden()) ? {} : { present: 'the viewer' });
+
+  if (op.op === 'key') {
+    await page.keyboard.press(op.key);
+    return only(await hear('keydown', 'the key'), [{ type: 'keydown', key: op.key, real: true }], 'the key') || {};
+  }
+  if (op.op === 'resize') {
+    await page.setViewportSize({ width: op.w, height: op.h });
+    await page.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [op.w, op.h]);
+    return {};
+  }
+  if (op.op === 'p') {
+    // The figure on the player's page, tapped by a finger.
+    if (op.absent) {
+      const there = await page.evaluate(() => { const b = document.querySelector('#player [data-p="zoom"]'); return !!b && b.checkVisibility({ visibilityProperty: true }); });
+      return there ? { present: '[data-p="zoom"]' } : {};
+    }
+    // The button has no height until its picture has arrived, and takes no tap before.
+    let at;
+    try {
+      at = await (await page.waitForFunction(() => {
+        const b = document.querySelector('#player [data-p="zoom"]');
+        const i = b && b.querySelector('img');
+        if (!i || !i.complete || !i.naturalWidth) return null;
+        const r = b.getBoundingClientRect();
+        const p = { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) };
+        const under = document.elementFromPoint(p.x, p.y);
+        return { ...p, free: !!under && !!under.closest('[data-p="zoom"]') };
+      }, null, { timeout: 5000 })).jsonValue();
+    } catch (e) {
+      return { missing: '[data-p="zoom"] with its picture' };
+    }
+    if (!at.free) return { wrong: `the figure on the player's page is under something else at ${at.x}, ${at.y}` };
+    if (hands.size) throw new Error('the case taps the figure with a finger down');
+    await touch('touchStart', [[1, at]]);
+    await touch('touchEnd', []);
+    try {
+      await page.waitForFunction(() => { const i = document.querySelector('#viewer img'); return !document.getElementById('viewer').hidden && i && i.complete && i.naturalWidth > 0; }, null, { timeout: 5000 });
+    } catch (e) {
+      return { wrong: `a tap on the figure of the player at ${at.x}, ${at.y} did not open the viewer with its picture. The page heard ${JSON.stringify(await page.evaluate(() => window.__harness.viewer.take()))}` };
+    }
+    const events = await page.evaluate(() => window.__harness.viewer.take());
+    return only(events, [{ type: 'pointerdown', on: 'elsewhere', real: true }, { type: 'pointerup', on: 'elsewhere', real: true }], 'the tap on the figure') || {};
+  }
+
+  const p = { x: op.x, y: op.y };
+  switch (op.act) {
+    case 'down': {
+      if (op.absent) return gone();
+      hands.set(op.f, { ...p, pointer: null });
+      await touch('touchStart', down());
+      const events = await hear('pointerdown', 'the finger come down');
+      hands.get(op.f).pointer = events.length ? events[0].id : null;
+      return only(events, [{ type: 'pointerdown', kind: 'touch', x: op.x, y: op.y, on: 'viewer', real: true }], 'a finger down') || {};
+    }
+    case 'move': {
+      if (op.f === 9) {
+        // A mouse that passes over the viewer.
+        if (op.absent) return gone();
+        await devtools.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: op.x, y: op.y });
+        return only(await hear('pointermove', 'the mouse move'), [{ type: 'pointermove', kind: 'mouse', x: op.x, y: op.y, on: 'viewer', real: true }], 'a mouse passing') || {};
+      }
+      const hand = hands.get(op.f);
+      if (!hand) throw new Error(`the case moves finger ${op.f}, which is not down`);
+      const stays = hand.x === op.x && hand.y === op.y;
+      if (stays) {
+        await makeUp('pointermove', hand.pointer, op.x, op.y);
+      } else {
+        hand.x = op.x;
+        hand.y = op.y;
+        await touch('touchMove', down());
+      }
+      return only(await hear('pointermove', 'the finger move'), [{ type: 'pointermove', id: hand.pointer, x: op.x, y: op.y, on: 'viewer', real: !stays }], 'a finger moving') || {};
+    }
+    case 'up': {
+      if (op.f === 9) {
+        // A pointer that lifts without having gone down on the viewer.
+        if (op.absent) return gone();
+        await makeUp('pointerup', 9, op.x, op.y);
+        return only(await hear('pointerup', 'the lift'), [{ type: 'pointerup', id: 9, on: 'viewer', real: false }], 'a pointer lifting') || {};
+      }
+      const hand = hands.get(op.f);
+      if (!hand) throw new Error(`the case lifts finger ${op.f}, which is not down`);
+      hands.delete(op.f);
+      await touch('touchEnd', [[op.f, p]]);
+      return only(await hear('pointerup', 'the finger lift'), [{ type: 'pointerup', id: hand.pointer, x: op.x, y: op.y, on: 'viewer', real: true }], 'a finger lifting') || {};
+    }
+    case 'cancel': {
+      const hand = hands.get(op.f);
+      if (!hand) throw new Error(`the case takes finger ${op.f} away, which is not down`);
+      if (hand.x !== op.x || hand.y !== op.y) throw new Error('the case takes a finger away at another place than it was');
+      hands.delete(op.f);
+      if (!hands.size) {
+        await touch('touchCancel', []);
+        return only(await hear('pointercancel', 'the finger be taken away'), [{ type: 'pointercancel', id: hand.pointer, x: op.x, y: op.y, on: 'viewer', real: true }], 'a finger taken away') || {};
+      }
+      // One of several: the page is told, and the finger is then lifted for real.
+      await makeUp('pointercancel', hand.pointer, op.x, op.y);
+      const told = only(await hear('pointercancel', 'the finger be taken away'), [{ type: 'pointercancel', id: hand.pointer, on: 'viewer', real: false }], 'a finger taken away');
+      if (told) return told;
+      await touch('touchEnd', [[op.f, p]]);
+      return only(await hear('pointerup', 'the finger lift'), [{ type: 'pointerup', id: hand.pointer, on: 'viewer', real: true }], 'the lift of a finger that was taken away') || {};
+    }
+    case 'wheel': {
+      if (op.absent) return gone();
+      if (op.dy === 0) {
+        // No device says the wheel turned by nothing, and the browser's input sends nothing for it.
+        await page.evaluate(([x, y, ctrl]) => {
+          document.getElementById('viewer').dispatchEvent(new WheelEvent('wheel', { clientX: x, clientY: y, deltaY: 0, ctrlKey: ctrl, bubbles: true, cancelable: true }));
+        }, [op.x, op.y, !!op.ctrl]);
+      } else {
+        await devtools.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: op.x, y: op.y, deltaX: 0, deltaY: op.dy, modifiers: op.ctrl ? 2 : 0 });
+      }
+      const events = await hear('wheel', 'the wheel');
+      if (events.length === 1 && events[0].on === 'cross') events[0].on = 'viewer';   // over the cross the wheel is the viewer's all the same
+      return only(events, [{ type: 'wheel', x: op.x, y: op.y, dy: op.dy, ctrl: !!op.ctrl, mode: 0, on: 'viewer', real: op.dy !== 0 }], 'the wheel') || {};
+    }
+    case 'close': {
+      // A tap on the cross: the finger down, up, and the click that the browser makes of the two.
+      if (op.absent) return gone();
+      if (hands.size) throw new Error('the case taps the cross with a finger down, and a browser sends no click then');
+      await touch('touchStart', [[8, p]]);
+      const landed = only(await hear('pointerdown', 'the finger come down'), [{ type: 'pointerdown', kind: 'touch', x: op.x, y: op.y, on: 'cross', real: true }], `a finger down on the cross at ${op.x}, ${op.y}`);
+      await touch('touchEnd', []);
+      if (landed) return landed;
+      try {
+        await page.waitForFunction(() => document.getElementById('viewer').hidden, null, { timeout: 5000 });
+      } catch (e) {
+        return { wrong: `a tap on the cross at ${op.x}, ${op.y} did not close the viewer. The page heard ${JSON.stringify(await page.evaluate(() => window.__harness.viewer.take()))}` };
+      }
+      return only(await page.evaluate(() => window.__harness.viewer.take()), [{ type: 'pointerup', on: 'cross', real: true }], 'the lift from the cross') || {};
+    }
+    default: throw new Error(`the viewer has no step called ${op.act}`);
+  }
+}
+
 // Runs in the page, after a tap that makes the classic app draw the Exercises screen: is what
 // stands on the page what the app's own functions say should be there? Node reads those functions
 // and never the page, so this is where the two are held together. Answers what differs, or nothing.
@@ -421,7 +949,10 @@ const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length
 async function replay(browser, c, INSIDE, read) {
   // The cases on the Exercises screen: see the top of this file for what is different in them.
   const grid = c.id[0] === 'G';
-  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 390, height: 844 } });
+  // The cases on the image viewer: fingers are the browser's own, and the window is the one the case says.
+  const viewer = c.id[0] === 'V';
+  const [width, height] = c.window || [390, 844];
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height }, hasTouch: viewer });
   const page = await context.newPage();
   // The time zone is set through one session of our own, because a case can move to another zone
   // on the way, and Chromium lets only the session that set a zone change it.
@@ -429,7 +960,7 @@ async function replay(browser, c, INSIDE, read) {
   await devtools.send('Emulation.setTimezoneOverride', { timezoneId: c.zone });
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e)));
-  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid });
+  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid, viewer });
 
   await context.route('**/exercises/__start', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>start</title>' }));
   await context.route('**/exercises/js/launch.js', r => r.fulfill({ contentType: 'application/javascript', body: '// not part of this check' }));
@@ -472,6 +1003,14 @@ async function replay(browser, c, INSIDE, read) {
   let steps = 0;
   let looked = 0;
   let spoken = 0;
+  let pages = 0;
+  let views = 0;
+  let through = 0;
+  let breaks = 0;
+  const most = { off: 0 };
+  const hands = new Map();
+  // An hour ago, and a second more with every touch: a case holds a few hundred of them.
+  const stamps = { last: Date.now() / 1000 - 3600 };
 
   try {
     // A page of the same origin to put the stored state in place from.
@@ -499,6 +1038,10 @@ async function replay(browser, c, INSIDE, read) {
         loaded = true;
       } else if (op.op === 'zone') {
         await devtools.send('Emulation.setTimezoneOverride', { timezoneId: op.zone });
+      } else if (viewer && (op.op === 'v' || op.op === 'key' || op.op === 'resize' || (op.op === 'p' && op.act === 'zoom'))) {
+        out = await viewerInput(page, devtools, op, hands, stamps);
+        const late = await page.evaluate(async () => { await window.__harness.settle(); return window.__harness.errors.splice(0); });
+        if (late.length) out.threw = late.join(' | ');
       } else {
         if (op.op === 'sync') { gist.content = op.remote; gist.fail = op.fail; gist.pushed = []; }
         if (op.rnd !== undefined) await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
@@ -515,6 +1058,7 @@ async function replay(browser, c, INSIDE, read) {
       const seen = await page.evaluate(look);
       const where = `step ${index} (${op.op}${op.act ? ' ' + op.act : ''})`;
       if (out.threw || pageErrors.length) { problem = `${where}: the page threw ${out.threw || pageErrors.join(' | ')}`; break; }
+      if (out.wrong) { problem = `${where}: ${out.wrong}`; break; }
       if (out.missing) { problem = `${where}: ${out.missing} is not on the page, and Node pressed it`; break; }
       if (out.present) { problem = `${where}: ${out.present} is on the page, and Node says it is not there`; break; }
       if (seen.now !== op.at) { problem = `${where}: the clock stands at ${seen.now}, in Node at ${op.at}`; break; }
@@ -531,6 +1075,46 @@ async function replay(browser, c, INSIDE, read) {
       if (seen.ps !== op.ps) { problem = `${where}: the player stands at ${seen.ps}, in Node at ${op.ps}`; break; }
       if (seen.rs !== op.rs) { problem = `${where}: the routine stands at\n      in Chromium: ${brief(seen.rs)}\n      in Node:     ${brief(op.rs)}`; break; }
       if (seen.gs !== op.gs) { problem = `${where}: the screens stand at\n      in Chromium: ${brief(seen.gs)}\n      in Node:     ${brief(op.gs)}`; break; }
+      // The player's page, read from the elements on it, against what Node read from the HTML and
+      // from the changes the stand-in page saw. Both are there in full: a difference is shown whole.
+      let onThePage;
+      try {
+        onThePage = await page.evaluate(playerOnThePage);
+      } catch (e) {
+        problem = `${where}: the player's page holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+        break;
+      }
+      const inChromium = onThePage === null ? null : JSON.stringify(onThePage);
+      if (inChromium !== (op.pp ?? null)) {
+        problem = `${where}: the player's page shows\n      in Chromium: ${inChromium ?? 'nothing, the player is closed'}\n      in Node:     ${op.pp ?? 'nothing, the player is closed'}`;
+        break;
+      }
+      if (inChromium !== null) pages++;
+      if (viewer) {
+        // What the viewer keeps and shows, and whether its listener broke off where Node's did.
+        let onThePage;
+        try {
+          onThePage = await page.evaluate(viewerOnThePage);
+        } catch (e) {
+          problem = `${where}: the viewer holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+          break;
+        }
+        const differs = viewerDiffers(onThePage, op, most);
+        if (differs) { problem = `${where}: ${differs}`; break; }
+        if (onThePage.shows && op.op === 'p' && op.act === 'zoom' && JSON.stringify(onThePage.natural) !== JSON.stringify(op.nat)) {
+          problem = `${where}: the figure is ${onThePage.natural.join(' by ')} by itself, and Node read ${op.nat.join(' by ')} from its file`;
+          break;
+        }
+        const tally = await page.evaluate(() => { const v = window.__harness.viewer; return { ...v.tally(), heard: v.take() }; });
+        if (tally.heard.length) { problem = `${where}: the page heard what the step did not send: ${JSON.stringify(tally.heard)}`; break; }
+        if (tally.breaks !== (op.broke ? 1 : 0)) {
+          problem = `${where}: the viewer's listener broke off ${tally.breaks} times in Chromium, and ${op.broke ? 'once' : 'not'} in Node`;
+          break;
+        }
+        breaks += tally.breaks;
+        through += tally.through;
+        if (onThePage.shows) views++;
+      }
       // What the app said, message for message. And the last of them is what the page shows: Node
       // keeps what was written into the toast, and here that is held to the text that stands in it.
       const say = op.say || [];
@@ -550,7 +1134,7 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, spoken, problem };
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, problem };
 }
 
 (async () => {
@@ -558,22 +1142,31 @@ async function replay(browser, c, INSIDE, read) {
   const { makeCase, readChips, readCells } = await tool('cases.mjs');
   const classic = loadClassic();
   const browser = await chromium.launch();
-  let agree = 0, steps = 0, looked = 0, spoken = 0;
+  let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen.
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player and on the image viewer.
+  const half = Array.from({ length: Math.round(CASES / 2) }, (_, n) => n);
   const todo = ONLY
     ? ONLY
-    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...Array.from({ length: Math.round(CASES / 2) }, (_, n) => ['G', n])];
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n])];
   for (const [family, n] of todo) {
     const c = await makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true });
     if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
-    for (const op of c.ops) kinds.set(op.op === 'g' ? `g ${op.act}` : op.op, (kinds.get(op.op === 'g' ? `g ${op.act}` : op.op) || 0) + 1);
+    for (const op of c.ops) {
+      const kind = op.op === 'g' || op.op === 'p' || op.op === 'v' ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op;
+      kinds.set(kind, (kinds.get(kind) || 0) + 1);
+    }
     const result = await replay(browser, c, INSIDE, { readChips, readCells });
     steps += result.steps;
     looked += result.looked;
     spoken += result.spoken;
+    pages += result.pages;
+    views += result.views;
+    through += result.through;
+    breaks += result.breaks;
+    off = Math.max(off, result.off);
     if (result.problem) {
       problems.push(`${c.id}, ${result.problem}`);
       console.log(`FAIL  ${c.id}  ${result.problem}`);
@@ -584,6 +1177,10 @@ async function replay(browser, c, INSIDE, read) {
   await browser.close();
   const seconds = Math.round((Date.now() - started) / 1000);
   console.log(`\nsteps by kind: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
-  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, the Exercises screen looked at on the page ${looked} times, ${spoken} messages heard on the page, ${seconds} s)`);
+  console.log(`\n${agree} of ${todo.length} cases agree between Chromium and Node (${steps} steps, the Exercises screen looked at on the page ${looked} times, the player's page read from its elements ${pages} times, ${spoken} messages heard on the page, ${seconds} s)`);
+  if (todo.some(([family]) => family === 'V')) {
+    console.log(`the viewer was read from its elements ${views} times while it was open. The figure stood at most ${off.toFixed(6)} px from where Node has it (${PLACE} is let through). `
+      + `Its listener broke off ${breaks} times, where Node's did. ${through} taps fell through to the page below and were stopped.`);
+  }
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

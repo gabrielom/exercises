@@ -35,11 +35,20 @@ internal object Icons {
     val sun = Icon(circle(12f, 12f, 4f) + "M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4")
 
     /** The tick on a tile. Its line is drawn heavier once the exercise is logged. */
-    val check = Path().also { PathParser().parsePathString("M5 12.5l5 5L19 7").toPath(it) }
+    val check = Icon("M5 12.5l5 5L19 7", lineWidth = 2.4f)
+    val checkLogged = Icon("M5 12.5l5 5L19 7", lineWidth = 3f)
 
     val exercises = Icon(box(3f, 3f, 8f, 10f, 2.5f) + box(13f, 3f, 8f, 6f, 2.5f) + box(13f, 11f, 8f, 10f, 2.5f) + box(3f, 15f, 8f, 6f, 2.5f))
     val routine = Icon(circle(12f, 12f, 9f), filled = "M10 8.5l5 3.5-5 3.5z")
     val history = Icon("M4 6h16M4 12h16M4 18h10")
+
+    // The player's.
+    val cross = Icon("M6 6l12 12M18 6L6 18", lineWidth = 2.4f)
+    val back = Icon("M15 5l-7 7 7 7", lineWidth = 2.4f)
+    val pencil = Icon("M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z")
+
+    /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
+    val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 
     /**
      * A stopwatch, for the line under a timed exercise. The classic app
@@ -53,10 +62,25 @@ internal object Icons {
      * it in its name ("Lunge ⇄ Half-split Flow"). Not in the font either.
      */
     val toAndFro = Icon("M3 8h17M15.5 3.5 20 8l-4.5 4.5M21 16H4M8.5 11.5 4 16l4.5 4.5", lineWidth = 2.2f)
+
+    /**
+     * A flexed arm, for the line after the last exercise of a list
+     * ("2/3 exercises logged today. 💪"). The classic app writes the emoji,
+     * which a device draws in its own colours. Here it is a drawing in the
+     * colour of the text, like the other two.
+     */
+    val flexedArm = Icon(
+        "M11 8.2C12.6 7.4 12.6 2.2 8.6 2.2C5.2 2.2 4.4 4.6 4.6 7.2L3.2 15.2C2.8 18.6 5 21.2 8.6 21.2H20.4a1.4 1.4 0 0 0 1.4-1.4V14.2" +
+            "C21.8 10.6 18.6 8.2 15.6 8.2C13.4 8.2 11.8 9.6 11 11.6ZM11 11.6c-.7 1.7-.5 3.4.5 4.6",
+    )
 }
 
-/** Draws [icon] to fill the square this is called in. */
-internal fun DrawScope.draw(icon: Icon, color: Color) {
+/**
+ * The lines of [icon] in the square this is called in, drawn as lines. Only
+ * for a drawing that is kept: lines with round ends are a kind of drawing
+ * that the app does not put on the screen (Kept.kt).
+ */
+internal fun DrawScope.strokes(icon: Icon, color: Color) {
     val k = size.minDimension / 24f
     scale(k, k, pivot = Offset.Zero) {
         drawPath(icon.line, color, style = Stroke(icon.lineWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
@@ -64,10 +88,5 @@ internal fun DrawScope.draw(icon: Icon, color: Color) {
     }
 }
 
-/** Draws the tick of a tile to fill the square this is called in. */
-internal fun DrawScope.drawCheck(color: Color, lineWidth: Float) {
-    val k = size.minDimension / 24f
-    scale(k, k, pivot = Offset.Zero) {
-        drawPath(Icons.check, color, style = Stroke(lineWidth, cap = StrokeCap.Round, join = StrokeJoin.Round))
-    }
-}
+/** Draws [icon] to fill the square this is called in: once as lines, and from then on as the picture kept of that. */
+internal fun DrawScope.draw(icon: Icon, color: Color) = drawKept(icon to color) { strokes(icon, color) }

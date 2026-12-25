@@ -173,6 +173,71 @@ test('the theme the app names is worn by the bar and by the next start\'s splash
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// A fixed layout has nothing to zoom into, and a zoomed page leaves the bar
+// stranded. The classic app refuses what would zoom its page (js/app.js, "no
+// zooming the app itself"), and the shell refuses the same for its own: what
+// each page answers to the events that bring a zoom is compared here, event
+// by event. Real fingers on the real app are in real.spec.cjs.
+test('the page is never zoomed: the shell refuses what the classic app refuses, and takes back a zoom that slipped through', async ({ context, page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await page.goto(server.v2);
+  await started(page);
+  await settled(page);
+  const beside = await context.newPage();
+  await beside.goto(server.classic + '?classic=1');
+  await beside.waitForSelector('nav.tabbar');
+  // The style, which a browser asks before it starts. Not every browser knows the rule.
+  const pans = of => of.evaluate(() => (CSS.supports('touch-action', 'pan-x pan-y') ? getComputedStyle(document.documentElement).touchAction : 'not a rule that this browser knows'));
+  const classicPans = await pans(beside);
+  expect(['pan-x pan-y', 'not a rule that this browser knows'], 'the classic app\'s page lets a browser pan it and nothing more').toContain(classicPans);
+  expect(await pans(page), 'and so does the shell\'s').toBe(classicPans);
+
+  // What a style does not reach is refused event by event. Each event is sent
+  // at the middle of the page, as the browser would send it, and what counts
+  // is whether the page has said that the browser is to do nothing more.
+  const answers = of => of.evaluate(() => {
+    const send = (type, more = {}) => {
+      const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), more);
+      (document.getElementById('app') || document.body).dispatchEvent(event);
+      return event.defaultPrevented ? 'refused' : 'left to the browser';
+    };
+    return {
+      'Safari, as two fingers come down': send('gesturestart'), 'as they move': send('gesturechange'), 'as they lift': send('gestureend'),
+      'the wheel with ctrl held, which is two fingers on a trackpad': send('wheel', { ctrlKey: true }), 'the wheel': send('wheel', { ctrlKey: false }),
+      'a second finger coming down': send('touchstart', { touches: [{}, {}] }), 'two fingers moving': send('touchmove', { touches: [{}, {}] }),
+      'one finger coming down': send('touchstart', { touches: [{}] }), 'one finger moving': send('touchmove', { touches: [{}] }),
+      'a double click': send('dblclick'),
+    };
+  });
+  const classic = await answers(beside);
+  expect(classic, 'the classic app refuses what would zoom its page, and leaves one finger and the wheel alone').toEqual({
+    'Safari, as two fingers come down': 'refused', 'as they move': 'refused', 'as they lift': 'refused',
+    'the wheel with ctrl held, which is two fingers on a trackpad': 'refused', 'the wheel': 'left to the browser',
+    'a second finger coming down': 'refused', 'two fingers moving': 'refused',
+    'one finger coming down': 'left to the browser', 'one finger moving': 'left to the browser',
+    'a double click': 'refused',
+  });
+  expect(await answers(page), 'the shell answers each as the classic app does').toEqual(classic);
+
+  // A zoom that slipped through all the same is taken back by writing the
+  // page's viewport line anew, in two steps. The browser is made to say that
+  // the page is zoomed, and to say so again a moment later.
+  const line = of => of.evaluate(() => document.querySelector('meta[name="viewport"]').content);
+  const own = await line(page);
+  expect(own, 'the shell\'s viewport line is the classic app\'s').toBe(await line(beside));
+  const zoomed = of => of.evaluate(() => {
+    Object.defineProperty(VisualViewport.prototype, 'scale', { configurable: true, get: () => 1.4 });
+    visualViewport.dispatchEvent(new Event('resize'));
+    return document.querySelector('meta[name="viewport"]').content;
+  });
+  const first = await zoomed(beside);
+  expect(first, 'the classic app writes a line that its page has not got already').not.toBe(own);
+  expect(await zoomed(page), 'and so does the shell: the same one').toBe(first);
+  for (const of of [beside, page]) await expect.poll(() => line(of), { message: 'and then its own again' }).toBe(own);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('a first visit with no network says so and offers the classic app', async ({ page, server, context }) => {
   const A = server.build('A', 1000);
   await server.serve(A);

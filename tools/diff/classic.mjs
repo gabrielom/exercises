@@ -10,7 +10,10 @@
 //   timers          setTimeout and setInterval that fire as that clock advances
 //   localStorage    a map, with an optional quota
 //   the page        elements that accept anything and remember what was assigned,
-//                   and a scroll position that only the app and the test move
+//                   a scroll position that only the app and the test move, and for
+//                   the player what the app changed on its page without drawing it again
+//   the viewer      the one part that is laid out: the figure's size in the window and
+//                   where its box stands under the transform the app gave it
 //   sound, haptics  recorded instead of played
 //   the gist        one text in memory instead of GitHub
 //
@@ -27,11 +30,16 @@ import { readFileSync } from 'node:fs';
 
 const ROOT = new URL('../../', import.meta.url);
 const FILE_ORDER = ['data', 'store', 'sync', 'routine', 'app'];
+/** How long the viewer waits to know that a tap was a single one, in ms. */
+const VIEWER_WAIT = 300;
 
 // Names inside each file that the tests look at or call, although the file
 // does not export them. They are read through getters, so `let` variables
 // show their current value. tests/classic-harness.test.cjs reads the same
 // names from the app in a real browser.
+/** In place of an answer to the app's question: OK with nothing typed. */
+export const AS_IT_STANDS = Symbol('the text the question started from');
+
 export const INSIDE = {
   data: [],
   store: ['guessDeviceName'],
@@ -42,6 +50,8 @@ export const INSIDE = {
     'timeFor', 'setTime', 'quickLog', 'openPlayer', 'closePlayer', 'deleteTarget',
     // The Exercises screen: what it shows and what it remembers.
     'filteredList', 'gridCells', 'subchipsInner', 'groupMem', 'scrollMem', 'curScrollKey', 'restoringScroll', 'setTheme',
+    // The image viewer: what it keeps between two events.
+    'vw',
   ],
 };
 
@@ -104,6 +114,10 @@ function surelyAbsent(html, selector) {
  * nothing for a class or id that the HTML does not have. The classic app
  * decides by that whether a screen is already drawn and can be updated in
  * place, or has to be drawn afresh.
+ *
+ * And it tells the page what is assigned to it and what it is called with
+ * (`Page.wrote`), which is how the changes that the app makes to a screen
+ * without drawing it again are kept.
  */
 function element(page, label) {
   const props = new Map();
@@ -126,6 +140,7 @@ function element(page, label) {
     },
     set(_, key, value) {
       props.set(key, value);
+      page.wrote(label, key, value);
       // The toast's Undo button is made on the spot. Its action is kept so that a test can press it.
       if (key === 'onclick' && label === '<button>') page.lastUndo = value;
       // The classic app says something by writing it into the toast. Every such message is kept,
@@ -138,11 +153,160 @@ function element(page, label) {
       props.delete(key);
       return true;
     },
-    apply: () => element(page, `${label}()`),
+    apply: (_, self, args) => {
+      page.wrote(label, '()', args);
+      return element(page, `${label}()`);
+    },
     construct: () => element(page, `new ${label}`),
   });
   page.labels.set(el, label);
   return el;
+}
+
+// ————— the viewer —————
+
+/**
+ * A part of the page that is known here in full. Reading, calling or setting
+ * anything else of it is an error, so that a change to the classic app which
+ * asks more of its page cannot go by unnoticed.
+ */
+function strict(label, known) {
+  return new Proxy(known, {
+    get(target, key) {
+      if (key in target) return target[key];
+      if (typeof key === 'symbol' || key === 'then' || key === 'toJSON') return undefined;
+      throw new Error(`${label} is asked for "${String(key)}", which the stand-in page does not know`);
+    },
+    set(target, key, value) {
+      const own = Object.getOwnPropertyDescriptor(target, key);
+      if (!own || !own.set) throw new Error(`${label} is given "${String(key)}", which the stand-in page does not know`);
+      target[key] = value;
+      return true;
+    },
+  });
+}
+
+/** How large a figure is by itself, as its file says: [width, height]. A WebP file says it in one of three ways. */
+const figureSizes = new Map();
+export function figureSize(src) {
+  if (!figureSizes.has(src)) {
+    if (!/^img\/gen\/[\w-]+\.webp$/.test(src)) throw new Error(`"${src}" is not the address of a figure`);
+    const file = readFileSync(new URL(src, ROOT));
+    const kind = file.toString('latin1', 12, 16);
+    if (file.toString('latin1', 0, 4) !== 'RIFF' || file.toString('latin1', 8, 12) !== 'WEBP') throw new Error(`${src} is not a WebP file`);
+    let size;
+    if (kind === 'VP8X') size = [1 + file.readUIntLE(24, 3), 1 + file.readUIntLE(27, 3)];
+    else if (kind === 'VP8 ') size = [file.readUInt16LE(26) & 0x3fff, file.readUInt16LE(28) & 0x3fff];
+    else if (kind === 'VP8L') size = [1 + (file.readUInt32LE(21) & 0x3fff), 1 + ((file.readUInt32LE(21) >>> 14) & 0x3fff)];
+    else throw new Error(`${src} is a WebP file of a kind this does not read: ${kind}`);
+    figureSizes.set(src, size);
+  }
+  return figureSizes.get(src);
+}
+
+/**
+ * The image viewer's element and the figure in it.
+ *
+ * The viewer is the one part of the classic app that measures its page: how
+ * large the figure is laid out, where its box stands under the transform the
+ * app gave it, how large the window is. So these two are not elements that
+ * accept anything. They know what js/app.js asks of them and nothing more,
+ * and they are laid out as Chromium lays them out. Every number of it is
+ * held to a real page by tests/classic-harness.test.cjs:
+ *
+ *   - The figure is as wide as the window, and never wider than it is by
+ *     itself. It keeps its shape and stands in the middle of the window. In
+ *     a window that is lower than the figure is then high, it starts at the
+ *     top and hangs out below: nothing in the page's styles holds its height
+ *     to the window, whatever "max-height: 100%" was meant to do.
+ *   - Its box is that box, scaled about its middle and then moved, as the
+ *     last transform says that the page took. A transform that is no CSS,
+ *     as one with NaN in it, is not taken, and the one before stays.
+ *   - A figure is there as soon as the app asks for it. In a browser it is
+ *     there a moment later, and that is before a finger can reach it: the
+ *     same picture stands on the player's page, where the tap came from,
+ *     and that button has no height until its picture has arrived.
+ *   - A finger that went down in the viewer is the viewer's until it lifts
+ *     (setPointerCapture). Which events reach the viewer is for whoever
+ *     sends them: see viewerStep in cases.mjs.
+ */
+function viewerPart(page) {
+  const TRANSFORM = /^translate\((\S+)px, (\S+)px\) scale\((\S+)\)$/;
+  const v = { html: '', hidden: true, zoomed: false, figure: null };
+
+  const figure = src => {
+    const [naturalWidth, naturalHeight] = figureSize(src);
+    // What the page shows the figure with: nothing yet, which leaves it where it was laid out.
+    const drawn = { x: 0, y: 0, s: 1 };
+    const box = () => {
+      const { width, height } = page.world;
+      const w = Math.min(naturalWidth, width);
+      const h = w * naturalHeight / naturalWidth;
+      if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`a figure of ${naturalWidth} by ${naturalHeight} in a window of ${width} by ${height} is laid out at parts of a pixel, which the stand-in page was never held to a real one for`);
+      return { w, h, left: (width - w) / 2, top: h <= height ? (height - h) / 2 : 0 };
+    };
+    return strict('the viewer\'s figure', {
+      src,
+      natural: [naturalWidth, naturalHeight],
+      drawn,
+      get offsetWidth() { return box().w; },
+      get offsetHeight() { return box().h; },
+      getBoundingClientRect() {
+        const b = box();
+        return {
+          left: b.left + b.w / 2 + drawn.x - b.w * drawn.s / 2,
+          top: b.top + b.h / 2 + drawn.y - b.h * drawn.s / 2,
+          width: b.w * drawn.s,
+          height: b.h * drawn.s,
+        };
+      },
+      style: strict('the style of the viewer\'s figure', {
+        set transform(text) {
+          const m = String(text).match(TRANSFORM);
+          if (!m) throw new Error(`the viewer wrote a transform that the stand-in page does not read: ${text}`);
+          const [x, y, s] = m.slice(1).map(Number);
+          // A browser takes no number that is none. The transform before stays.
+          if (![x, y, s].every(Number.isFinite)) return;
+          drawn.x = x;
+          drawn.y = y;
+          drawn.s = s;
+        },
+      }),
+    });
+  };
+
+  const el = strict('#viewer', {
+    get hidden() { return v.hidden; },
+    set hidden(on) {
+      if (typeof on !== 'boolean') throw new Error('#viewer.hidden is given something that is neither true nor false');
+      v.hidden = on;
+    },
+    get innerHTML() { return v.html; },
+    set innerHTML(html) {
+      v.html = String(html);
+      const src = v.html.match(/<img src="([^"]*)"/)?.[1];
+      v.figure = src === undefined ? null : figure(src);
+    },
+    querySelector(selector) {
+      if (selector !== 'img') throw new Error(`#viewer is searched for "${selector}", which the stand-in page does not know`);
+      return v.figure;
+    },
+    classList: strict('the classes of #viewer', {
+      toggle(name, on) {
+        if (name !== 'zoomed' || typeof on !== 'boolean') throw new Error(`#viewer's class "${name}" is switched in a way the stand-in page does not know`);
+        v.zoomed = on;
+      },
+    }),
+    setPointerCapture() {},
+    addEventListener(type, fn, options) { page.listen(el, type, fn, options); },
+  });
+  return {
+    el,
+    get hidden() { return v.hidden; },
+    get html() { return v.html; },
+    get zoomed() { return v.zoomed; },
+    get figure() { return v.figure; },
+  };
 }
 
 class Page {
@@ -153,8 +317,13 @@ class Page {
     this.loading = null;
     this.lastUndo = null;
     this.said = [];
+    // What the app has written into parts of the player's page since it last drew that page:
+    // [which part, what of it, the value], in the order it was written. See `wrote`.
+    this.inPlace = [];
     this.visibility = 'visible';
     this.ids = new Map();
+    this.viewer = viewerPart(this);
+    this.ids.set('viewer', this.viewer.el);
     this.tabBar = element(this, '.tabbar');
     this.tabBar.innerHTML = tabBarHtml;
     const page = this;
@@ -177,16 +346,33 @@ class Page {
     for (const id of emptyIds) this.document.getElementById(id).innerHTML = '';
   }
 
+  /**
+   * The classic app draws its player as one piece of HTML and then changes a
+   * few spots of that page without drawing it again: the count of reps, the
+   * weight, the sets, the timer's length, the countdown and whether it is
+   * paused. Each such change is kept here until the page is drawn again, so
+   * that what stands on the page can be read (readPlayer in cases.mjs).
+   */
+  wrote(label, key, value) {
+    if (label === '#player' && key === 'innerHTML') this.inPlace = [];
+    else if (label.startsWith('#player ')) this.inPlace.push([label.slice('#player '.length), key, value]);
+  }
+
   listen(target, type, fn, options, file = this.loading) {
     const capture = options === true || !!options?.capture;
     this.listeners.push({ target, type, fn, capture, file });
   }
 
-  /** Calls what is listening, in the order it was added. `only` names the files to tell. */
+  /**
+   * Calls what is listening, in the order it was added. A listener that asked
+   * to hear an event on its way down hears it first, and what it stops goes
+   * no further. `only` names the files to tell.
+   */
   fire(target, type, event, only = null) {
-    for (const l of [...this.listeners]) {
-      if (l.target === target && l.type === type && !l.capture && (!only || only.includes(l.file))) l.fn(event);
-    }
+    const told = l => l.target === target && l.type === type && (!only || only.includes(l.file));
+    for (const l of [...this.listeners]) if (l.capture && told(l)) l.fn(event);
+    if (event.stopped) return;
+    for (const l of [...this.listeners]) if (!l.capture && told(l)) l.fn(event);
   }
 
   /** What one file sees as `document`: the same page, with its name on what it listens for. */
@@ -202,15 +388,23 @@ class Page {
   }
 }
 
-/** A click as a listener sees it. `hits` maps a selector to what `closest` finds for it. */
+/**
+ * A click as a listener sees it. `hits` maps a selector to what `closest`
+ * finds for it. Without `hits` the click lands on the element itself, which
+ * the classic app's player takes for a tap beside its card. Such a click is
+ * for a listener that asks nothing else of it: a stand-in element answers
+ * `closest` like any other question, with another stand-in.
+ */
 export function click(currentTarget, hits) {
-  return {
+  const event = {
     type: 'click',
-    target: { closest: selector => hits[selector] ?? null },
+    target: hits ? { closest: selector => hits[selector] ?? null } : currentTarget,
     currentTarget,
-    stopPropagation() {},
+    stopped: false,
+    stopPropagation() { event.stopped = true; },
     preventDefault() {},
   };
+  return event;
 }
 
 // ————— storage —————
@@ -265,6 +459,13 @@ export function loadClassic() {
   const emptyIds = [...html.matchAll(/<(\w+) id="([\w-]+)"[^>]*><\/\1>/g)].map(m => m[2]);
   if (!emptyIds.includes('view')) throw new Error('index.html has no empty element called "view"');
 
+  // The viewer waits 300 ms to know that a tap was a single one, and that wait is told apart from
+  // the app's other timers by its length (World.fireTimer). So it has to be the only one that long.
+  const waits = sources.app.split('\n').filter(line => new RegExp(`,\\s*${VIEWER_WAIT}\\)`).test(line));
+  if (waits.length !== 1 || !waits[0].includes('closeViewer()')) {
+    throw new Error(`js/app.js should have one timer of ${VIEWER_WAIT} ms, the viewer's, and has: ${JSON.stringify(waits)}`);
+  }
+
   let world = null;   // the world of the case that is running
 
   const g = {};
@@ -297,6 +498,7 @@ export function loadClassic() {
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
   g.getComputedStyle = () => element(world.page, 'style');
   g.performance = { now: () => 0 };
+  // The window's size is the world's: see World.enter and World.resize.
   g.innerWidth = 390;
   g.innerHeight = 844;
   // Nothing is laid out, so the page is as long as anyone needs: it stands where it was last put.
@@ -304,7 +506,14 @@ export function loadClassic() {
   g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
   g.confirm = () => true;
-  g.prompt = () => { world.prompted = true; return world.promptAnswer; };
+  // What the app asks for, and what it offers to start from, are kept: [the question, the text]. The answer is a
+  // text, null where the question is waved away, or OK with nothing typed, which a browser answers with the text
+  // that the question started from.
+  g.prompt = (question, text) => {
+    world.prompted = true;
+    world.asked = [String(question), String(text)];
+    return world.promptAnswer === AS_IT_STANDS ? String(text) : world.promptAnswer;
+  };
   g.btoa = btoa;
   g.atob = atob;
   g.fetch = async (url, options = {}) => world.request(String(url), options);
@@ -346,6 +555,9 @@ export function loadClassic() {
       this.now = o.now;
       this.zone = o.zone ?? 'Etc/GMT';
       this.random = o.random ?? (() => 0.5);
+      // The window, in CSS pixels: a phone held upright until a step turns it or a case says otherwise.
+      this.width = o.width ?? 390;
+      this.height = o.height ?? 844;
       this.navigator = {
         userAgent: o.userAgent ?? 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148',
         maxTouchPoints: o.maxTouchPoints ?? 5,
@@ -363,6 +575,7 @@ export function loadClassic() {
       this.pushed = [];
       this.promptAnswer = null;
       this.prompted = false;
+      this.asked = null;
       this.reloads = 0;
       this.timers = new Map();
       this.timerIds = 0;
@@ -385,6 +598,8 @@ export function loadClassic() {
       g.localStorage = storageObject(this.storage);
       g.navigator = this.navigator;
       g.scrollY = this.scrollY;
+      g.innerWidth = this.width;
+      g.innerHeight = this.height;
     }
 
     setZone(zone) {
@@ -433,7 +648,7 @@ export function loadClassic() {
       const inert = file === 'sync';
       const add = (fn, ms, period, args) => {
         const id = ++this.timerIds;
-        this.timers.set(id, { id, file, fn, args, at: this.now + (Number(ms) || 0), period, inert });
+        this.timers.set(id, { id, file, fn, args, ms: Number(ms) || 0, at: this.now + (Number(ms) || 0), period, inert });
         return id;
       };
       return {
@@ -454,8 +669,10 @@ export function loadClassic() {
         this.errors.push(e);
       }
       // 'r': the routine's tick. 'p': the player's tick. 't': the long press
-      // on the weight ran out and asked for a number.
-      const kind = t.period !== null ? (t.file === 'routine' ? 'r' : 'p') : this.prompted ? 't' : null;
+      // on the weight ran out and asked for a number. 'v': the viewer has
+      // waited long enough to know that a tap was a single one.
+      const kind = t.period !== null ? (t.file === 'routine' ? 'r' : 'p') : this.prompted ? 't'
+        : t.file === 'app' && t.ms === VIEWER_WAIT ? 'v' : null;
       if (kind) this.ticks.push([this.now, kind]);
       await flush();
     }
@@ -539,6 +756,18 @@ export function loadClassic() {
     async pagehide() {
       this.page.fire(g, 'pagehide', { type: 'pagehide' }, ['routine', 'app']);
       await flush();
+    }
+
+    /** The window takes another size, as when a phone is turned, and the page hears of it. */
+    resize(width, height) {
+      this.width = g.innerWidth = width;
+      this.height = g.innerHeight = height;
+      this.page.fire(g, 'resize', { type: 'resize' }, ['routine', 'app']);
+    }
+
+    /** A key goes down with nothing on the page that would take it, so the window hears it. */
+    key(name) {
+      this.page.fire(g, 'keydown', { type: 'keydown', key: name }, ['routine', 'app']);
     }
 
     /** A finger moves the page to `y`, and the page hears of it as it does in a browser. */

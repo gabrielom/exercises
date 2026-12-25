@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Twenty-six more, learned in milestone 3:
+Fifty-five more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -209,14 +209,66 @@ Twenty-six more, learned in milestone 3:
   it through `esc`.
 - Cases that agree can agree about less than they are for. The test of a
   family of screen cases says how many steps of each kind a case usually
-  holds (`assertTheScreenWasUsed`), and the generator refuses a case whose
-  page shows no screen after a start. Change those numbers together with the
-  generator, and never to get a run through.
+  holds (`assertTheScreenWasUsed`, and `assertThePlayerWasUsed` for the
+  player's), and the generator refuses a case whose page shows no screen
+  after a start. Change those numbers together with the generator, and never
+  to get a run through. A kind of step that is rare is held to five standard
+  deviations under its usual count and not to a share of it, and the rare
+  kinds are counted together as well (`assertItsShare`): a run with another
+  seed must not fail by chance.
 - A change to the stand-in page (`tools/diff/classic.mjs`) or to how a case
   taps is held to a real page before it is believed:
   `node tests/classic-harness.test.cjs`, in Chromium. What a case calls
   absent must not be on the page, and after every tap that draws, the page
   is compared with what the classic app's own functions would draw.
+- A page that the classic app changes in place is changed in place in
+  `core/` as well. The classic app draws its player when an exercise comes
+  on and after two of its buttons, and between two drawings it changes
+  single texts where they stand. So the core's page (`PlayerState.page`, a
+  `PlayerPage`) is what was stored at the last drawing and what was changed
+  since, and what is stored from outside shows at the next drawing. A screen
+  draws that page with the words of `PlayerWords` and reads nothing fresh
+  beside it. The page is the same object while nothing on it changes.
+- The player's page is read from the classic app twice: from the HTML and
+  the changes in place that the stand-in page kept (`readPlayer` in
+  `tools/diff/cases.mjs`), and from the elements of the real page
+  (`playerOnThePage` in `tests/classic-harness.test.cjs`). The core makes
+  the same list from its own page (`playerPage` in `DiffReplay.kt`). A
+  change to one of the three is a change to all three. The two readers stop
+  on anything they do not know: leave them strict.
+- A long press in a case is the whole of what a browser sends: the press,
+  half a second, the lift, and the click that the classic app swallows. The
+  core swallows nothing. A screen of v2 sends no tap after its own long
+  press: it calls `askForWeight`, which opens the keypad (`App.keypad`), and
+  until that is answered the core takes nothing else of the player, because
+  the classic app's question stops the page until it is answered. So a
+  build that has the keypad's rules draws the keypad.
+- The keypad is v2's own, where the classic app has the browser ask. It is
+  held to the classic app at its two ends: what it asks and starts from, and
+  what the classic app makes of the answer. A case answers the classic
+  app's question with a text, and the replay types that text on the keypad
+  key by key wherever its keys can make it (`answer` in `DiffReplay.kt`). A
+  new kind of answer is taught to the generator (`someTypedWeight` in
+  `tools/diff/cases.mjs`). What the keys make in between is held by
+  `KeypadTest`, which walks every text they can reach. Only OK and Cancel
+  close it.
+- A replay can go around the very thing its cases are there to hold, and
+  agree: an answer that is handed over whole is the same answer. So the
+  replay counts how it answered, and a file is asked what share of its
+  typed weights went through the keypad's keys (`keyedAtLeast`). A share
+  and not a count, so that a quick run is asked as well.
+- A key of a keyboard reaches the app at one place, `App.keyboard`, from
+  `BrowserPage.onKeyDown`: under the browser's name for it, and with whether
+  it was pressed alone. Escape is the classic app's one key and is taken
+  however it was pressed. Every other key is v2's own and is taken only when
+  it was pressed alone: with Ctrl, Alt or the command key it is a shortcut,
+  and on a button or in a field it is theirs. A screen hands keys on and
+  decides nothing about them.
+- What only a rare situation shows has a plain test of its own
+  (`PlayerPageTest`): a device that keeps nothing more, a stored value that
+  only reads like a number, a choice that arrives while the page stands. A
+  quick run holds 60 cases of the player and reaches such a thing a few
+  times or not at all, and three planted mistakes went through one that way.
 - The app without its screens is one object, `App` in `core/`: the store,
   the message, the rules, the two engines and what the screens show, each
   made once and in the order in which they need each other. A screen makes
@@ -235,6 +287,48 @@ Twenty-six more, learned in milestone 3:
   emptying the data, keeping a copy of it or putting a copy back does the
   same with the note. Kept beside the data, a note that outlived it would
   have left the app without the classic app's sets and without a word.
+- The image viewer keeps what the classic app keeps between two events
+  (`vw` in `js/app.js`), under the same names and changed in the same order,
+  because that is what decides the next event. What the classic app does
+  with a timer, the core does at the next thing that reaches it (`settle`),
+  and it says when that moment is (`ViewerState.settlesAt`), so that a
+  screen asks for a tick then and keeps no timer. A case ticks at the
+  timer's own moment, so no case shows a tick that is late: that each way
+  into the viewer looks at the wait first is held by plain tests
+  (`ViewerTest`), and a new way in gets one.
+- One thing of the viewer is done differently on purpose: the core fits the
+  figure into the window both ways (behaviour 9), where the classic app
+  lets it hang out below a window that is lower than the figure. The
+  viewer's cases stay in windows where the two agree.
+- The viewer is read from the classic app twice, like the player: what it
+  keeps and what stands in it, from the stand-in page (`viewerState`,
+  `readViewer` in `tools/diff/cases.mjs`) and from the real page
+  (`viewerOnThePage` in `tests/classic-harness.test.cjs`). The core answers
+  the same two (`viewerAgrees` in `DiffReplay.kt`). A change to one of the
+  three is a change to all three. The stand-in page's viewer and its figure
+  are the two elements that are known in full and laid out as Chromium lays
+  them out: they stop on anything `js/app.js` asks that they do not know.
+- A finger in a case is what a browser sends, and in Chromium it is sent
+  through the browser's own input. So a place is given as a screen says it:
+  single precision for a finger, whole pixels and a turn in single
+  precision for the wheel. A finger comes down in the window and 20 px or
+  more from the cross, and nothing is sent to a closed viewer that a
+  browser would not send there.
+- Chromium gives no click to a tap that follows a flick, takes a finger
+  beside a button for one on it, sends the click of a finger whose layer
+  has gone to what lies below, gives no click to a second finger while
+  a first is down, and tells a page nothing of a finger that presses harder
+  where it is (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
+  "What Chromium does with a finger"). A phone sends a move of no length
+  for the last, so a test says that one event itself (`harder` in
+  `tests/v2/real.spec.cjs`). A test that sends touches through
+  the DevTools protocol gives each a time of its own, a second after the
+  one before. A screen of v2 acts on pointers and never waits for a click.
+- What a family of cases is bent towards is counted in cases that reach it
+  and not in steps (`reached` in `DiffReplay.kt`): one case that reaches
+  such a thing stays in it for many steps. `-Pexercises.diff.tally` prints
+  what a file holds of every kind, which is where the usual counts of
+  `assertTheViewerWasUsed` come from.
 - `app/` draws, and nothing else. What a screen shows and what a tap does
   comes from `App` in `core/`, and what is asked of the browser goes through
   `platform/`: a composable collects the core's values and calls the core's
@@ -295,6 +389,104 @@ Twenty-six more, learned in milestone 3:
   id what it is a report of.
 - Frames counted in the Chromium of a build machine say nothing: it draws
   without a graphics card. The scroll test is for a device.
+- The app keeps to four kinds of drawing before its first frame, and a fifth
+  after it: a plain rectangle, a field with round corners, text, a picture,
+  and a soft shadow (`Kept.kt` in `app/`). For every further kind the
+  browser builds a program while the screen stands still. What is none of
+  these is drawn once and kept as a picture (`drawKept`), a line around a
+  field is two fields (`lined`), and a picture is never cut to a shape,
+  drawn half transparent or smoothed at its edge. The tests of the real app
+  count the programs (`countKindsOfDrawing`). A new kind is a decision and
+  not a fix.
+- Nothing slides and nothing fades over a running countdown (rule 6): an
+  exercise that comes on with its countdown running stands in its place at
+  once, and the message is there and gone at once (`still` in `Bars.kt`).
+  The classic app does both. That, whole badges on a second row where the
+  classic app squeezes them, and a figure whose corners are not cut are the
+  three things the player's screen does otherwise on purpose
+  (`docs/rewrite/M3.md`, "The player's screen").
+- Every finger and every turn of the wheel reaches `Fingers`
+  (`ViewerScreen.kt`) before any screen. The viewer holds on to a finger
+  until it lifts, also when it has closed under it, and the wait after a
+  single tap is looked at before every event that is handed on. Two fingers
+  outside the viewer are nobody's until all have lifted, except on the
+  keypad, where each is a key. A screen that needs a second finger says so
+  there.
+- A key of the keypad is taken as its finger comes down, so that two thumbs
+  type. Every other button of the app is pressed as the finger lifts.
+- Compose's canvas holds a finger to be down until the browser says that
+  its pointer lifted or was taken away, and names it with every finger
+  after it. A lift that a browser leaves out would stay down for good, and
+  every tap after it would be two fingers. So the shell asks the browser's
+  own list of touches and, when it is empty, says the missing lift itself:
+  a `pointercancel` to the element the finger came down on (`shell/boot.js`,
+  "a finger that left without a word"). It is counted for the Diagnostics
+  report (`lostFingers`). The last step of its test in the real app keeps
+  the shell's word back and shows the app deaf: when that step fails,
+  Compose sees to its fingers itself and the shell's part can go.
+- The page of v2 is never zoomed. The shell refuses what the classic app
+  refuses, each in the classic app's way (`shell/boot.js`, "no zooming the
+  page", and the root's style in `shell/index.html`), and
+  `tests/v2/install.spec.cjs` asks each of them beside the classic app's
+  answer. Real fingers do not tell them apart: any one of them keeps
+  Chromium from zooming.
+- While the Diagnostics screen is open, the shell hands no key of a keyboard
+  on to the app: one pressed on something of the screen stops at the screen,
+  any other at the window (`shell/boot.js`). What the screen itself does with
+  a key is listened for on an element of `#panel`.
+- What is told to a screen reader as one thing is told whole and as large as
+  it is drawn: a badge with its unit, the keypad's number, a tile with its
+  tick inside it. A test compares that box with the classic app's element.
+  The keypad is a dialog that is named by its question, and while it, the
+  player or the figure's screen is open, nothing under it is told
+  (`Root.kt`).
+- A cell of the grid is told to a screen reader only while the grid shows
+  it (`toldOnScreen` in `ExercisesScreen.kt`). Compose 1.13 tells of the
+  cells that a grid keeps ready beside the screen as well, each where
+  another last stood. 1.14 does not: take `toldOnScreen` out with it.
+- From the player on, a test of the real app has the classic app's own page
+  open beside the app at the same size, does each step to both (`onBoth`)
+  and compares the two after it (`standsAs`, `twoViewers`). Where time
+  decides, both run on the test browser's clock, which the test stops and
+  moves (`stop`, `go`). What the app tells a screen reader follows a frame
+  by a tenth of a second after the screen has come to rest, on that clock
+  as well: read 120 to 200 ms later, and 600 ms after anything that brings
+  a message on.
+- A touch that a test sends through the DevTools protocol is answered
+  before a page that has no say in the gesture has heard it, which the
+  classic app's viewer is. A test sends a touch and waits until its page
+  has heard it (`heard` in `tests/v2/real.spec.cjs`), a finger counted as a
+  pointer as well: the lift of a finger whose element has gone arrives with
+  no touch event.
+- What the app draws is compared at the screen's own pixels (`drawnFine`)
+  and held to under half of what a mistake comes to on the classic app's
+  own page. A window that a test has changed is the canvas's at the
+  browser's next frame, which no clock of a test moves: wait for it
+  (`canvasSized`).
+- One run of the browser tests at a time on one machine. The tests of the
+  real app read `v2/`, and some wait for the browser's own frames. One of
+  them installs the build that is live first (`origin/main:v2/`, so
+  `git fetch origin main` once) and lets it meet the commit's build: a
+  merge that changes the build has passed it.
+- What Compose does with an event is read in its sources and not guessed.
+  They are published beside the library (`ui-wasm-js-<version>-sources.jar`
+  under `org/jetbrains/compose/ui` on Maven Central). A line of `Fingers`
+  that was written on a guess did nothing for as long as it stood, and
+  only a planted mistake showed it.
+- A test step that is written because a planted mistake went through is
+  run on the unchanged app first, and the mistake is then planted again
+  against it. A step can look where the mistake shows nothing, and a step
+  that fails by itself "notices" every mistake. What a planted mistake
+  fails by is read each time: one that fails at a neighbour's step, with
+  that step's words, is not noticed yet.
+- The readings of one comparison are not taken at one moment: the classic
+  app's page is read before the app's, and the app's thing by thing. After
+  anything that the pages take in their own time (a turn of the wheel, a
+  window that changes), a step asks first for what changes last, reads the
+  two pages only once that has changed, and waits for the very thing that
+  it taps next (`pushedToItsEnd` in `tests/v2/real.spec.cjs`;
+  `docs/rewrite/M3.md`, "Two pages read a moment apart"). A new step is
+  run several times on the unchanged app before it is believed.
 
 ## Building v2
 
@@ -341,10 +533,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 11,042 generated cases
+./gradlew :core:jvmTest                                   # all 13,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -394,6 +586,7 @@ These measure and judge nothing. Their numbers are quoted in
 ```
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
+node tests/chromium-touch.cjs                             # what Chromium does with a finger, with an empty page and no server
 node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```

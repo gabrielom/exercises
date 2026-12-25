@@ -853,6 +853,10 @@ const ROUND = ['lessWeight', 'moreWeight', 'fewerSets', 'moreSets'];
 const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'back'];
 const ROW = ['lessWeight', 'kg', 'weight', 'moreWeight', 'fewerSets', 'sets', 'setsBetween', 'moreSets', 'side', 'edit'];
 const BESIDE = ['less', 'more'];
+// What stands in the middle of the page in both apps, whatever the font makes
+// of its width: the count between the cross and the arrow, which keeps its
+// place when there is no arrow, and each line that is written in the middle.
+const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine'];
 function differences(model, app) {
   const out = [], off = (a, b) => Math.abs(a - b) > 2, r = n => Math.round(n * 10) / 10;
   for (const name of [...new Set([...Object.keys(model), ...Object.keys(app)])]) {
@@ -865,6 +869,7 @@ function differences(model, app) {
       if (off(m[2], a[2]) || off(m[3], a[3])) wrong.push(`${r(a[2])} by ${r(a[3])}, in the classic app ${r(m[2])} by ${r(m[3])}`);
     }
     if (ROUND.includes(name) && off(m[3], a[3])) wrong.push(`${r(a[3])} high, in the classic app ${r(m[3])}`);
+    if (MIDDLE.includes(name) && off(m[0], a[0])) wrong.push(`its middle ${r(a[0])} across, in the classic app ${r(m[0])}`);
     if (WORDS.includes(name) && m[4] !== a[4]) wrong.push(`says "${a[4]}", in the classic app "${m[4]}"`);
     if (wrong.length) out.push(`${name}: ${wrong.join(', ')}`);
   }
@@ -1122,6 +1127,23 @@ test('a tap on a tile opens the player, which stands as the classic app\'s does 
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
   await expect(button(page, 'Undo today’s set of ' + last), 'its button goes back to the list, where the last exercise is ticked').toHaveCount(1);
 
+  // ————— a tile under a finger —————
+  // A tile is drawn a little smaller while it is pressed, and its figure and
+  // its tick then stand between the screen's pixels. A picture whose edge is
+  // smoothed there is a kind of drawing of its own, which the browser would
+  // build at the first press of a visit, while the finger is down.
+  const pressedTile = await tileOf(page, (await settledTiles(page))[0][0]).boundingBox();
+  const itsPlace = { x: Math.round(pressedTile.x), y: Math.round(pressedTile.y), width: Math.round(pressedTile.width), height: Math.round(pressedTile.height) };
+  const unpressed = await drawnFine(page, itsPlace), kindsBefore = (await kindsOfDrawing(page)).length;
+  await page.mouse.move(pressedTile.x + pressedTile.width / 2, pressedTile.y + pressedTile.height - 18);
+  await page.mouse.down();
+  await expect.poll(async () => apart(await drawnFine(page, itsPlace), unpressed), { message: 'a tile is drawn smaller while it is pressed: this test can see a pressed tile' }).toBeGreaterThan(0.5);
+  expect.soft((await kindsOfDrawing(page)).length - kindsBefore, 'a tile that is drawn smaller under a finger asks the browser for no new kind of drawing').toBe(0);
+  // The press lifts beside the tile, which is no tap.
+  await page.mouse.move(pressedTile.x + pressedTile.width / 2, pressedTile.y + pressedTile.height + 60, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => apart(await drawnFine(page, itsPlace), unpressed), { message: 'lifted beside the tile, the press is no tap: the tile is drawn as before, and nothing has opened over it' }).toBe(0);
+
   // ————— the kinds of drawing, after all of it —————
   const kinds = await kindsOfDrawing(page);
   expect.soft(kinds.length, 'through the grid and every state of the player the app asked the browser for five kinds of drawing in all: ' + JSON.stringify(kinds.map(Math.round))).toBeLessThanOrEqual(5);
@@ -1174,6 +1196,10 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   // rest: a share of that line's points. An exercise that slides in is still
   // on its way after four frames, aside of its place and under a veil. The
   // foot of the screen is watched meanwhile, where a strip of it is named.
+  // And how dark the darkest point of that line is, then and at rest: under
+  // its veil a name is written paler, wherever on the line it stands. And
+  // how far to the right of its place the name begins on its way: a name
+  // that only fades in begins where it will stand.
   const nameMoves = async (locator, foot) => {
     await tap(page, locator);
     await go(64);
@@ -1181,14 +1207,25 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
     const seen = foot ? await watch(foot, 46) : [];
     if (!foot) await go(1500);
     const rest = pixelsOf(await page.screenshot({ scale: 'css' })), line = await page.getByRole('heading').boundingBox();
-    let moved = 0, all = 0;
+    const light = ([red, green, blue]) => (red + green + blue) / 3;
+    let moved = 0, all = 0, darkestEarly = 255, darkestAtRest = 255;
     for (let y = Math.ceil(line.y); y < Math.floor(line.y + line.height); y++) {
       for (let x = 20; x < page.viewportSize().width - 20; x++) {
         all++;
         if (!near(early.at(x, y), rest.at(x, y))) moved++;
+        darkestEarly = Math.min(darkestEarly, light(early.at(x, y)));
+        darkestAtRest = Math.min(darkestAtRest, light(rest.at(x, y)));
       }
     }
-    return { share: moved / all, foot: seen };
+    // Where the line's ink begins, from the left: the first point that is not of the page's own colour.
+    const ground = rest.at(4, Math.ceil(line.y));
+    const begins = picture => {
+      for (let x = 20; x < page.viewportSize().width - 20; x++) {
+        for (let y = Math.ceil(line.y); y < Math.floor(line.y + line.height); y++) if (!near(picture.at(x, y), ground)) return x;
+      }
+      return null;
+    };
+    return { share: moved / all, foot: seen, ink: { early: Math.round(darkestEarly), atRest: Math.round(darkestAtRest) }, aside: begins(early) - begins(rest) };
   };
   // What a countdown is written in, in both apps: the colour of most points of its digits, and the colour the classic app's page names.
   const inks = async () => {
@@ -1202,6 +1239,14 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await stop();
   const slid = await nameMoves(button(page, 'Done'));
   expect(slid.share, 'after Done on an exercise that is counted in reps the next one comes in from the side: this test can see a slide').toBeGreaterThan(0.02);
+  // The classic app's exercise fades in while it slides. Four frames into
+  // its 220 ms the app's stands under about half of its veil: its name is
+  // written much paler than at rest, which a slide alone would not do.
+  expect.soft(slid.ink.atRest, 'at rest the name is written in the page\'s dark ink').toBeLessThan(80);
+  expect.soft(slid.ink.early - slid.ink.atRest, `and it fades in as it comes: on its way the name's darkest point is ${slid.ink.early} of 255, at rest ${slid.ink.atRest}`).toBeGreaterThan(50);
+  // And it comes from the right, from no further than the classic app's 26: a fade alone leaves the name where it will stand.
+  expect.soft(slid.aside, 'on its way the name begins to the right of its place').toBeGreaterThan(5);
+  expect.soft(slid.aside, 'by no more than the 26 that the classic app\'s exercise comes from').toBeLessThanOrEqual(26);
   // The message of that Done has gone by now. The next one fades in, as in the classic app.
   await go(700);
   const foot = await strip();
@@ -1216,7 +1261,7 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await tap(page, tab(page, 'Stretching'));
   await expect(tab(page, 'Stretching')).toHaveAttribute('aria-selected', 'true');
   await beside.locator('.chip[data-cat="stretch"]').click();
-  const [one, two, three, four] = (await settledTiles(page)).map(tile => tile[0]);
+  const [one, two, three, four, five] = (await settledTiles(page)).map(tile => tile[0]);
   expect(await beside.locator('.gcard .g-name').first().textContent(), 'both lists begin with the same exercise').toBe(one);
   // Both players are opened at one moment of the stopped clock, so their countdowns begin together.
   await stop();
@@ -1237,6 +1282,18 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   const running = await clocks();
   expect(running.app, 'a second later both show a second less').toBe(running.classic);
   expect(seconds(running.app)).toBe(seconds(begun.app) - 1);
+  // A browser lets a page start its sound inside a touch, and a countdown
+  // runs out by itself. So the tap that opened the player has woken the
+  // sound: the app looks once a second while something counts down, and
+  // what it saw is that sound runs before anything has chimed.
+  const woken = await page.evaluate(() => globalThis.__exv2.values.effects || {});
+  expect.soft([woken.sound, woken.chimes], 'the tap that opened the player has woken the sound, before anything chimed').toEqual(['running', 0]);
+  // And at each of those looks it notes what the browser has answered to
+  // the wish that the screen stay on: a test browser refuses, a phone holds
+  // it, and neither says nothing while a countdown runs.
+  const answered = /^(held|asking|refused \(.+\))$/;
+  expect.soft(woken.screenWhileCounting && woken.screenWhileCounting.length, 'while the countdown runs the app notes what the browser answers to the wish that the screen stay on').toBeGreaterThan(0);
+  for (const answer of woken.screenWhileCounting || []) expect.soft(answer, 'an answer of the browser\'s').toMatch(answered);
 
   // ————— a tap holds it —————
   await onBoth(page, beside, '[data-p="pausetime"]', button(page, 'Pause or resume'));
@@ -1302,14 +1359,25 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   expect(model && model.name, 'in the classic app it is still the figure that was opened, of the exercise before').toBe(two);
   const screen = { x: 0, y: 0, width: page.viewportSize().width, height: page.viewportSize().height - appTop };
   expect.soft(apart(await drawnFine(page, { ...screen, y: appTop }), await drawnFine(beside, screen)), 'and the app still draws it: the figure of an exercise that has left the player is held for as long as it is on the screen').toBeLessThan(0.5);
+  // The exercise that came on under the figure runs out as well. The figure
+  // on the screen is then neither the player's nor the one before or after
+  // it, which the player holds anyway: it is held because it is on the screen.
+  const [setsUnderThree, classicSetsUnderThree] = [await lengthOf(page, 'exv2.data.log'), await lengthOf(page, 'exercises.log')];
+  await go(seconds(words(await beside.locator('#pTime').textContent())) * 1000);
+  expect(await beside.locator('#player .p-name').textContent(), 'under its viewer the classic app has gone on once more when that countdown ran out').toBe(four);
+  expect(await lengthOf(page, 'exv2.data.log') - setsUnderThree, 'and the app has logged those sets as well, as many as the classic app').toBe(await lengthOf(page, 'exercises.log') - classicSetsUnderThree);
+  [model, shown] = await viewers();
+  expect(viewersDiffer(model, shown).join(' · '), 'the figure still stands on the screen as it was').toBe('');
+  expect(model && model.name, 'and in the classic app it is still the figure that was opened, of the exercise two before').toBe(two);
+  expect.soft(apart(await drawnFine(page, { ...screen, y: appTop }), await drawnFine(beside, screen)), 'and the app still draws it, two exercises on').toBeLessThan(0.5);
   const cross = [model.cross[0] + model.cross[2] / 2, model.cross[1] + model.cross[3] / 2];
   const covered = seconds(words(await beside.locator('#pTime').textContent()));
   await page.mouse.click(cross[0], cross[1] + appTop);
   await beside.mouse.click(cross[0], cross[1]);
   await go(1000);
   const under3 = await names();
-  expect(under3.classic, 'closed by its cross, the classic app\'s viewer leaves the player on the exercise that came on under it').toBe(three);
-  expect(under3.app, 'and so does the app\'s').toBe(three);
+  expect(under3.classic, 'closed by its cross, the classic app\'s viewer leaves the player on the exercise that came on under it').toBe(four);
+  expect(under3.app, 'and so does the app\'s').toBe(four);
   const counting = await clocks();
   expect(counting.app, 'the countdown of that exercise has been running under the figure, as the classic app\'s has').toBe(counting.classic);
   expect(seconds(counting.app), 'a second on from what the classic app\'s player showed under its viewer a second ago').toBe(covered - 1);
@@ -1325,7 +1393,7 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await beside.click('#player [data-p="done"]');
   const moved = await nameMoves(button(page, 'Done early'), under);
   expect(moved.share, 'an exercise that comes on with its countdown running stands in its place at once').toBe(0);
-  expect((await names()).app, 'that was the fourth exercise coming on').toBe(four);
+  expect((await names()).app, 'that was the fifth exercise coming on').toBe(five);
   expect(moved.foot[0], 'the message that the sets are logged is there at the first look').not.toBe(without);
   expect(ways([without, ...moved.foot]), 'it is drawn in one way for as long as it is there: it does not fade over a countdown').toBe(2);
   expect(moved.foot.at(-1), 'and then it has gone').toBe(without);
@@ -1333,9 +1401,9 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   // ————— closed —————
   await context.clock.resume();
   // A figure at its full size is 2.4 MB of memory: the player holds the one that shows, the next and the one before.
-  await expect.poll(async () => (await shellOf(page)).values.playerFigures.held, { message: 'with the fourth exercise on the screen, three figures are held at their full size and no more' }).toBe(3);
+  await expect.poll(async () => (await shellOf(page)).values.playerFigures.held, { message: 'with the fifth exercise on the screen, three figures are held at their full size and no more' }).toBe(3);
   await tap(page, button(page, 'Close'));
-  for (const name of [one, two, three]) await expect(button(page, 'Undo today’s set of ' + name), 'closed, the tile of ' + name + ' is ticked').toHaveCount(1);
+  for (const name of [one, two, three, four]) await expect(button(page, 'Undo today’s set of ' + name), 'closed, the tile of ' + name + ' is ticked').toHaveCount(1);
   expect.soft(await quiet(page), 'and nothing is running any more').toBe(true);
   await expect.poll(async () => (await shellOf(page)).values.playerFigures.held, { message: 'and no figure is held at its full size' }).toBe(0);
   // What the player did with sound and with the screen is on the Diagnostics screen, for a report from a phone.
@@ -1343,7 +1411,7 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await openPanel(page);
   const panel = await panelText(page);
   expect.soft(panel, 'the chime at the end of the countdown').toMatch(/Chimes\s*\d+ chimes? · /);
-  expect.soft(panel, 'and what the browser answered to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*\S/);
+  expect.soft(panel, 'and what the browser answered to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*(held|asking|refused \()/);
   await closePanel(page);
   expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
@@ -1354,6 +1422,7 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   test.setTimeout(240_000);
   const real = realBuild(tmp);
   await server.serve(real);
+  await countKindsOfDrawing(page);
   page.setDefaultTimeout(20000);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto(server.v2);
@@ -1441,8 +1510,59 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   await sized(320, 568 - appTop);
   await stands('on a small phone the figure is as large as the classic app\'s, and everything else stands as there');
   await info.attach('3-small-phone', { body: await page.screenshot(), contentType: 'image/png' });
+
+  // ————— a page that was pushed starts at its top again —————
+  // The classic app makes its card anew at every drawing: after Edit, after
+  // Reps and Timer, and when another exercise comes on. A page that was
+  // pushed up stands at its top again after each of them, and so does the
+  // app's. A phone held on its side is low enough for the page to be pushed
+  // far, and wide enough for the row of badges to be one row in both apps.
+  await sized(568, 400);
+  const pushedBy = () => beside.evaluate(() => Math.round(document.querySelector('#player .p-card').scrollTop));
+  const bothPlayers = async () => [await classicPlayer(beside), await appPlayer(page, appTop, {})];
+  const asFarDown = (model, app, name) => !!model[name] && !!app[name] && Math.abs(model[name][1] - app[name][1]) <= 2;
+  const atItsTop = when => agree(async () => {
+    const [model, app] = await bothPlayers(), pushed = await pushedBy();
+    return [pushed === 0 && asFarDown(model, app, 'close') && asFarDown(model, app, 'figure'),
+      JSON.stringify({ pushed, classic: [model.close, model.figure], app: [app.close, app.figure] })];
+  }, when + ' the page stands at its top, as the classic app\'s does');
+  // Both pages take a turn of the wheel a moment after it was sent, and the
+  // app tells a screen reader of it a moment after that. So the classic
+  // app's page is asked first how far it was pushed, and only a page that was
+  // pushed is read: read before, it stands as the app is still told to
+  // stand, and the two would agree about a page that neither has pushed yet.
+  // The thing that is tapped next is asked for by name, and the wide button
+  // under it, which the app is asked for last.
+  const pushedToItsEnd = async next => {
+    await page.mouse.move(284, appTop + 200);
+    await page.mouse.wheel(0, 900);
+    await beside.mouse.move(284, 200);
+    await beside.mouse.wheel(0, 900);
+    await agree(async () => {
+      const pushed = await pushedBy();
+      if (pushed <= 100) return [false, 'the classic app\'s page is pushed by ' + pushed];
+      const [model, app] = await bothPlayers();
+      return [asFarDown(model, app, next) && asFarDown(model, app, 'done'),
+        JSON.stringify({ pushed, classic: [model[next], model.done], app: [app[next], app.done] })];
+    }, 'pushed to its end, the page ends where the classic app\'s ends');
+  };
+  await atItsTop('in a low window');
+  for (const [when, next, classicThing, appThing] of [
+    ['after Edit', 'edit', '[data-p="edit"]', () => button(page, 'Edit weight, reps and timer')],
+    ['after Timer', 'timer', '[data-mode="time"]', () => tab(page, 'Timer')],
+    ['after Reps', 'reps', '[data-mode="reps"]', () => tab(page, 'Reps')],
+    ['after the end of editing', 'edit', '[data-p="edit"]', () => button(page, 'Finish editing')],
+    ['when the next exercise has come on', 'done', '.p-card > .donebtn', () => page.getByRole('button', { name: /^Done( early)?$/ })],
+  ]) {
+    await pushedToItsEnd(next);
+    await onBoth(page, beside, classicThing, appThing());
+    await atItsTop(when);
+  }
+
   await tap(page, button(page, 'Close'));
   await expect(page.getByRole('heading', { name: sided, exact: true })).toHaveCount(0);
+  await beside.click('#player .p-top [data-p="close"]');
+  await expect(beside.locator('#player')).toBeHidden();
   for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0, bottomMax: 0 } });
 
   // ————— the same row on a phone —————
@@ -1478,6 +1598,9 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   await tap(page, button(page, 'Finish editing'));
   await tap(page, button(page, 'Close'));
   await expect(page.getByRole('heading', { name: sided, exact: true })).toHaveCount(0);
+  // The card throws a shadow, as the tab bar does, and a shadow is one kind of drawing however wide it falls.
+  const kinds = await kindsOfDrawing(page);
+  expect.soft(kinds.length, 'as a card, in a wide window and in small ones, the player asked the browser for no kind of drawing beyond the five: ' + JSON.stringify(kinds.map(Math.round))).toBeLessThanOrEqual(5);
   expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
@@ -1588,9 +1711,18 @@ const canvasSized = (page, width, height) => until(page, ([across, down]) => {
 // app's viewer, closed by a wait that ran out) arrives as a pointer alone.
 const hearsTouches = of => of.evaluate(() => {
   globalThis.__touchesHeard = 0;
+  // The pointer of every finger that is down, in the order in which they came down.
+  globalThis.__fingersDown = [];
   const count = () => { globalThis.__touchesHeard++; };
   for (const kind of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(kind, count, { capture: true, passive: true });
-  for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) addEventListener(kind, event => { if (event.pointerType === 'touch') count(); }, { capture: true, passive: true });
+  for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
+    addEventListener(kind, event => {
+      if (event.pointerType !== 'touch') return;
+      count();
+      if (kind === 'pointerdown') globalThis.__fingersDown.push(event.pointerId);
+      else if (kind !== 'pointermove') globalThis.__fingersDown = globalThis.__fingersDown.filter(id => id !== event.pointerId);
+    }, { capture: true, passive: true });
+  }
 });
 async function heard(of, send) {
   const before = await of.evaluate(() => globalThis.__touchesHeard);
@@ -1665,6 +1797,22 @@ async function twoViewers(context, page, server) {
   const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
   const lift = async finger => { const at = fingers.get(finger); fingers.delete(finger); await touch('touchEnd', [[finger, at]]); };
   const fingerTap = async (x, y) => { await down(1, x, y); await lift(1); };
+  // A finger that presses harder where it is. A phone tells a page of that
+  // as a move of no length. Chromium tells a page nothing of it through its
+  // own input, whatever force or size the touch is given
+  // (tests/chromium-touch.cjs). So this one event is said in the browser's
+  // place: a move of the finger's own pointer, where the finger is, to what
+  // hears the viewer's pointers on each page.
+  const harder = async finger => {
+    const [x, y] = fingers.get(finger), nth = [...fingers.keys()].indexOf(finger);
+    for (const [, top, of] of devtools) {
+      await heard(of, () => of.evaluate(([nth, x, y]) => {
+        const host = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot);
+        const hears = host ? host.shadowRoot.querySelector('canvas') : document.getElementById('viewer');
+        hears.dispatchEvent(new PointerEvent('pointermove', { pointerId: globalThis.__fingersDown[nth], pointerType: 'touch', clientX: x, clientY: y, pressure: 0.8, bubbles: true, composed: true }));
+      }, [nth, x, y + top]));
+    }
+  };
 
   // As each is drawn: the whole of the screen, every pixel of it. A picture
   // that the browser has made smaller says less: it makes a canvas smaller
@@ -1706,7 +1854,7 @@ async function twoViewers(context, page, server) {
     const halfTheShadow = apart(await classicWith('.v-close { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.09) !important; }', () => cornerOf(beside, 0)), classicCorner, beyond);
     return { wrong, shadow: apart(appCorner, classicCorner, beyond), halfTheShadow };
   };
-  return { beside, appTop, sized, stop, go, both, same, resize, click, drag, wheel, down, move, lift, fingerTap, figuresApart, aPointAside, crossesApart };
+  return { beside, appTop, sized, stop, go, both, same, resize, click, drag, wheel, down, move, lift, harder, fingerTap, figuresApart, aPointAside, crossesApart };
 }
 // ————— the keypad —————
 // The keypad as a screen reader is told it, or null while there is none:
@@ -1737,9 +1885,11 @@ const KEYS = [...DIGITS, 'Decimal point', 'Delete'];
 // and no lower than 40 where the window is low), and the keys stand as on a
 // telephone, four rows of three. `under` is how far its card ends above the
 // bottom edge, where that is said. `how` is 'foot' for a phone (the card at
-// the foot of the screen, as wide as the screen but for 12 at either side,
-// the number over the keys and Cancel and OK under them), 'beside' for a
-// low window (the keys beside the number) and 'middle' for a wide one.
+// the foot of the screen, as wide as the screen but for 12 at either side
+// and 400 at most, the number over the keys and Cancel and OK under them),
+// 'low' for the same in a window that is low, 'beside' for a low window that
+// is wide enough for the keys to stand beside the number, and 'middle' for a
+// wide one.
 function keysDiffer(board, size, under, how = 'foot') {
   if (!board) return ['there is no keypad'];
   const wrong = [], r = n => Math.round(n * 10) / 10, [left, top, width, height] = board.at, names = Object.keys(board.keys);
@@ -1747,13 +1897,14 @@ function keysDiffer(board, size, under, how = 'foot') {
   if (left < 0 || top < 0 || right > size.width || bottom > size.height) wrong.push(`the card (${board.at.map(r).join(' ')}) is not on a screen of ${size.width} by ${size.height}`);
   if (off(left + width / 2, size.width / 2)) wrong.push(`the card's middle is ${r(left + width / 2)} across, and the screen's ${size.width / 2}`);
   if (under !== null && off(size.height - bottom, under)) wrong.push(`the card ends ${r(size.height - bottom)} above the bottom edge, not ${under}`);
-  if (how === 'foot' && (off(left, 12) || off(size.width - right, 12))) wrong.push(`the card is ${r(left)} and ${r(size.width - right)} from the sides, not 12`);
+  const side = Math.max(12, (size.width - 400) / 2);
+  if ((how === 'foot' || how === 'low') && (off(left, side) || off(size.width - right, side))) wrong.push(`the card is ${r(left)} and ${r(size.width - right)} from the sides, not ${side}`);
   if (how === 'middle' && off(top + height / 2, size.height / 2)) wrong.push(`the card's middle is ${r(top + height / 2)} down, and the screen's ${size.height / 2}`);
   const within = ([x, y, w, h]) => x >= left + 15 && y >= top + 15 && x + w <= right - 15 && y + h <= bottom - 15;
   for (const name of names) if (!within(board.keys[name].at)) wrong.push(`${name} is not within the card`);
   if (!board.numberAt || !within(board.numberAt)) wrong.push('the number is not within the card');
   for (const name of names) {
-    const [, , w, h] = board.keys[name].at, least = how === 'beside' ? 40 : 44;
+    const [, , w, h] = board.keys[name].at, least = how === 'beside' || how === 'low' ? 40 : 44;
     if (w < 44 || h < least) wrong.push(`${name} is ${r(w)} by ${r(h)}: too small for a finger`);
   }
   const overlap = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3];
@@ -1806,7 +1957,7 @@ test.describe('on a touch screen', () => {
     await context.clock.install();
     await page.goto(server.v2);
     await started(page);
-    const { beside, appTop, sized, stop, go, same, click, drag, wheel, down, move, lift, fingerTap, figuresApart, aPointAside, crossesApart } = await twoViewers(context, page, server);
+    const { beside, appTop, sized, stop, go, same, click, drag, wheel, down, move, lift, harder, fingerTap, figuresApart, aPointAside, crossesApart } = await twoViewers(context, page, server);
     const size = sized();
     const shot = async name => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
     // The moment itself, where a tenth of a second is too long to wait: what
@@ -1849,7 +2000,13 @@ test.describe('on a touch screen', () => {
 
     // ————— opened by a mouse —————
     await click(figureX, figureY);
+    // The clock goes on by less than a frame at a time until the figure's
+    // screen is there, and that frame is kept: the figure has to be in it,
+    // and not come one frame later.
+    for (let steps = 0; steps < 30 && await playerShows(); steps++) await go(4);
+    const firstFrame = await drawnFine(page, { x: 0, y: appTop, ...size });
     let model = await same('a tap on the figure shows it on a screen of its own: as large as the window lets it be and in its middle, with the cross where the classic app has it');
+    expect.soft(apart(firstFrame, await drawnFine(page, { x: 0, y: appTop, ...size })), 'the first frame of the figure\'s screen has the figure in it, as it stands from then on').toBeLessThan(0.3);
     expect(isOpen(model), 'the classic app opens its viewer at a tap on the figure: this test can see one').toBe(true);
     expect(model.name, 'and calls the picture by the exercise\'s name').toBe(first);
     for (const name of ['Done', 'View image full screen', 'Edit weight, reps and timer']) await expect.soft(button(page, name), 'a screen reader is told of nothing under the figure: ' + name).toHaveCount(0);
@@ -1918,11 +2075,47 @@ test.describe('on a touch screen', () => {
     await expect(button(page, 'Done'), 'and is told of the player again').toHaveCount(1);
     await standsAs(page, beside, appTop, 'the player under the figure is as it was: no tap and no turn of the wheel reached it');
 
-    // ————— the cross —————
+    // ————— a press that comes after the wait, before the app has come back for it —————
+    // The wait after a tap is the core's, which keeps no timer: the screen
+    // comes back for it with a timer of the page. A page that was busy hears
+    // of a press after the wait has run out and before that timer. The screen
+    // asks the core about the wait before it looks at what has arrived, so
+    // the figure's screen is closed from that moment on, and not from the
+    // moment the press lifts or the timer comes: here the press is on the
+    // cross and stays down. The classic app's timer has no such moment to be
+    // asked in, so the app is asked alone: its clock is set on and no timer
+    // fires.
     await click(figureX, figureY);
     model = await same('opened again');
     expect(isOpen(model)).toBe(true);
+    await page.mouse.click(200, appTop + 650);
+    await go(100);
+    await context.clock.setSystemTime(await page.evaluate(() => Date.now() + 400));
+    await page.mouse.move(model.cross[0] + model.cross[2] / 2, model.cross[1] + model.cross[3] / 2 + appTop);
+    await page.mouse.down();
+    expect(await now(), 'a press on the cross that arrives 500 ms after a tap, before the app has come back for the wait, finds the figure\'s screen closed: it is gone while the button is still down (the classic app\'s was not tapped)').toEqual({ app: 'closed', classic: 'open' });
+    await page.mouse.up();
+    await page.mouse.click(figureX, figureY + appTop);
+    model = await same('the figure is opened again and stays, as it stands in the classic app, where it was open all the while', 400);
+    expect(isOpen(model)).toBe(true);
+
+    // ————— the cross —————
     const [crossX, crossY] = [model.cross[0] + model.cross[2] / 2, model.cross[1] + model.cross[3] / 2];
+    // A press on the cross that lifts beside it is no tap on the cross and none on the figure.
+    for (const [of, top] of [[page, appTop], [beside, 0]]) {
+      await of.mouse.move(crossX, crossY + top);
+      await of.mouse.down();
+      await of.mouse.move(crossX - 120, crossY + 150 + top, { steps: 4 });
+      await of.mouse.up();
+    }
+    model = await same('a press on the cross that lifts beside it closes nothing, at once or 300 ms later, as in the classic app', 400);
+    expect(isOpen(model), 'the classic app keeps its viewer open when a press on its cross lifts elsewhere').toBe(true);
+    await down(1, crossX, crossY);
+    await move(1, crossX - 60, crossY + 80);
+    await move(1, crossX - 120, crossY + 150);
+    await lift(1);
+    model = await same('and so with a finger that comes down on the cross and lifts beside it', 400);
+    expect(isOpen(model), 'the classic app keeps its viewer open then as well').toBe(true);
     await click(crossX, crossY);
     expect(await now(), 'a tap on the cross closes the figure\'s screen at once, as in the classic app').toEqual(CLOSED);
     await same('and a screen reader is told so');
@@ -1930,6 +2123,34 @@ test.describe('on a touch screen', () => {
     await same('opened once more');
     model = await same('and it stays: the tap on the cross was no tap on the figure, so no wait was left over', 400);
     expect(isOpen(model)).toBe(true);
+
+    // ————— two fingers that stay where they are —————
+    // Two fingers that come down and lift again are a tap to the classic app,
+    // and it closes after its wait. With one of them pressing harder in
+    // between they are none: a phone tells a page of that as a move, and the
+    // classic app takes every move of two fingers for one, whether or not
+    // anything moved.
+    await down(1, 150, 400);
+    await down(2, 250, 400);
+    await lift(2);
+    await lift(1);
+    await go(250);
+    expect(await now(), 'two fingers that come down and lift where they are: a little under 300 ms after the second lift the figure is still there').toEqual(OPEN);
+    await go(16);
+    expect(await now(), 'and 300 ms after it its screen has closed, as in the classic app: the two were a tap').toEqual(CLOSED);
+    await same('and a screen reader is told so');
+    await click(figureX, figureY);
+    model = await same('opened again', 400);
+    expect(isOpen(model)).toBe(true);
+    await down(1, 150, 400);
+    await down(2, 250, 400);
+    await harder(1);
+    await lift(2);
+    await lift(1);
+    await go(300);
+    expect(await now(), 'with one of the two pressing harder in between, which is a move of no length, they are no tap: 300 ms after the second lift the figure is still there, as in the classic app').toEqual(OPEN);
+    model = await same('and it stays', 400);
+    expect(isOpen(model), 'the classic app\'s stays').toBe(true);
 
     // ————— two fingers —————
     await down(1, 150, 400);
@@ -2115,6 +2336,105 @@ test.describe('on a touch screen', () => {
     expect.soft(seen.errors, 'no page errors').toEqual([]);
   });
 
+  // ————— a finger that left without a word —————
+  //
+  // Compose holds a finger to be down until the browser says that its pointer
+  // lifted or was taken away, and names it with every finger that comes
+  // after it. The app takes two fingers on a screen for nobody's. So a
+  // browser that leaves one lift out would leave the app deaf to every touch
+  // after it, until it is closed, and Compose's own sources say of Safari on
+  // iOS 27 that it can leave one out. The shell asks the browser's own list
+  // of fingers and says the missing lift itself (shell/boot.js, "a finger
+  // that left without a word"). What it makes of each order of events is in
+  // diagnostics.spec.cjs, in both browsers. Here a real finger is taken away
+  // under the real app. What the browser is to have left out is kept back by
+  // listeners that are on the page before any of its own.
+  test('a finger that the browser takes off the screen without a word is told to the app by the page: the tap after it opens the player, and with the page\'s word kept back as well the app takes no touch any more', async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(120_000);
+    await page.addInitScript(() => {
+      globalThis.__leftOut = [];
+      for (const kind of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) {
+        addEventListener(kind, event => { if (globalThis.__leftOut.includes(kind)) event.stopImmediatePropagation(); }, true);
+      }
+    });
+    const real = realBuild(tmp);
+    await server.serve(real);
+    page.setDefaultTimeout(20000);
+    await page.goto(server.v2);
+    await started(page);
+    const tiles = await settledTiles(page);
+    const appTop = await page.evaluate(() => document.getElementById('app').getBoundingClientRect().top);
+    const fingers = await context.newCDPSession(page);
+    // Each touch with a time of its own, a second after the one before. A lift names the finger that lifts.
+    let stamp = Date.now() / 1000;
+    const touch = async (type, ...points) => { stamp += 1; await fingers.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, x, y]) => ({ id, x, y })), timestamp: stamp }); };
+    const leaveOut = (...kinds) => page.evaluate(kinds => { globalThis.__leftOut = kinds; }, kinds);
+    const lost = () => page.evaluate(() => globalThis.__exv2.lostFingers);
+    // The grid's edges, where a tap does nothing, and the first tile's name, where one opens the player.
+    const left = [5, appTop + 300], right = [page.viewportSize().width - 5, appTop + 300];
+    const firstTile = await tileOf(page, tiles[0][0]).boundingBox();
+    const onItsName = [Math.round(firstTile.x + firstTile.width / 2), Math.round(firstTile.y + firstTile.height - 18)];
+    const itsPlayer = page.getByRole('heading', { name: tiles[0][0], exact: true });
+    const aTapOpensThePlayer = async why => {
+      await touch('touchStart', [3, ...onItsName]);
+      await touch('touchEnd', [3, ...onItsName]);
+      await expect(itsPlayer, why).toHaveCount(1);
+      await tap(page, button(page, 'Close'));
+      await expect(itsPlayer).toHaveCount(0);
+    };
+    await aTapOpensThePlayer('a finger\'s tap on a tile opens the player');
+    expect(await lost(), 'and no finger has been lost').toBe(0);
+
+    // ————— the pointer does not lift, the touch ends —————
+    await leaveOut('pointerup');
+    await touch('touchStart', [1, ...left]);
+    await touch('touchEnd', [1, ...left]);
+    await leaveOut();
+    await expect.poll(lost, 'a finger whose pointer never lifted, with no finger left in the browser\'s list: the page says the lift').toBe(1);
+    await aTapOpensThePlayer('and the tap after it opens the player');
+
+    // ————— no word at all —————
+    await leaveOut('pointerup', 'touchend');
+    await touch('touchStart', [1, ...left]);
+    await touch('touchEnd', [1, ...left]);
+    await leaveOut();
+    await sleep(300);
+    expect(await lost(), 'a finger that went with no word at all: nothing has told the page yet').toBe(1);
+    await touch('touchStart', [2, ...left]);
+    await touch('touchEnd', [2, ...left]);
+    await expect.poll(lost, 'the next finger has come and gone, the list is empty, and the page says the lift of the one before').toBe(2);
+    await aTapOpensThePlayer('and the tap after that opens the player');
+
+    // ————— one of two —————
+    await touch('touchStart', [1, ...left]);
+    await touch('touchStart', [1, ...left], [2, ...right]);
+    await leaveOut('pointerup', 'touchend');
+    await touch('touchEnd', [2, ...right]);
+    await leaveOut();
+    await touch('touchEnd', [1, ...left]);
+    await expect.poll(lost, 'of two fingers, one went with no word while the other was down: the page says its lift when the other has lifted').toBe(3);
+    await aTapOpensThePlayer('and the tap after it opens the player');
+    expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
+    expect.soft(seen.errors, 'no page errors').toEqual([]);
+
+    // ————— and what the page's word is for —————
+    // The same finger as at first, and this time the page's word is kept from
+    // the app as well. This is the app as Compose alone leaves it: the day
+    // this stops holding, Compose sees to its fingers itself and the shell
+    // need not.
+    await leaveOut('pointerup', 'pointercancel');
+    await touch('touchStart', [1, ...left]);
+    await touch('touchEnd', [1, ...left]);
+    await expect.poll(lost, 'the page has said the lift, and this time the app has not heard it').toBe(4);
+    await leaveOut();
+    await touch('touchStart', [3, ...onItsName]);
+    await touch('touchEnd', [3, ...onItsName]);
+    await sleep(800);
+    await expect(itsPlayer, 'without the page\'s word the app holds the lost finger to be down, takes the tap for a second finger, and opens nothing').toHaveCount(0);
+    await expect(page.getByRole('list'), 'the grid stands as it stood').toHaveCount(1);
+    await fingers.detach();
+  });
+
   // ————— the keypad —————
   //
   // A long press on the player's weight asks for the weight as a whole. The
@@ -2234,6 +2554,26 @@ test.describe('on a touch screen', () => {
     expect.soft([board.keypads, board.modal, board.told], 'a screen reader is told of one question that waits for its answer, and is told the number again whenever it changes').toEqual([1, 'true', 'polite']);
     expect.soft(Object.keys(board.keys).sort(), 'its keys are the ten digits, the point, the key that erases, Cancel and OK').toEqual([...KEYS, 'Cancel', 'OK'].sort());
     expect.soft(dimmed(board), 'and no key is dimmed while the stored weight stands there').toEqual([]);
+    // How the number is written, which no screen reader is told. While no key
+    // was taken the stored weight stands there whole, in the ink that the
+    // classic app writes on its soft tint. Once a key was taken it is written
+    // in the page's ink, and a line in the accent colour, 30 high, stands
+    // where the next character goes. The tallest digit is lower than that
+    // line, so the longest run down of that colour tells the two apart.
+    const numberBox = { x: board.numberAt[0], y: board.numberAt[1] + appTop, width: board.numberAt[2], height: board.numberAt[3] };
+    const [tintInk, accent] = [await classicColour(beside, '--accent-dark'), await classicColour(beside, '--accent')];
+    const lineDown = async () => {
+      const picture = await drawn(page, { x: Math.round(numberBox.x), y: Math.round(numberBox.y), width: Math.round(numberBox.width), height: Math.round(numberBox.height) });
+      let longest = 0;
+      for (let across = 0; across < picture.width; across++) for (let down = 0, run = 0; down < picture.height; down++) {
+        run = near(picture.at(across, down), accent) ? run + 1 : 0;
+        longest = Math.max(longest, run);
+      }
+      return longest;
+    };
+    expect.soft([await pointsOf(page, numberBox, tintInk) > 20, await pointsOf(page, numberBox, ink)], 'the stored weight is written in the ink of the classic app\'s tint, and none of it in the page\'s ink').toEqual([true, 0]);
+    expect.soft(await lineDown(), 'with no line after it, as nothing was typed yet').toBeLessThan(26);
+    const pointToBeHad = await darkestOn('Decimal point');
     for (const name of ['Done', 'Close', 'Finish editing', 'More weight', 'Weight — long-press to type']) await expect.soft(button(page, name), 'a screen reader is told of nothing under the keypad: ' + name).toHaveCount(0);
     expect.soft(await quiet(page), 'a weight that is being typed is not to be interrupted by a build that waits').toBe(false);
     expect.soft(keysDiffer(board, size, 12), 'on a phone the keypad stands at the foot of the screen, 12 from its edges, with its keys in four rows of three under the number and Cancel and OK under them').toEqual([]);
@@ -2242,11 +2582,15 @@ test.describe('on a touch screen', () => {
     // ————— typed by taps —————
     await press('7');
     expect(await number(), 'the first key takes the place of the stored weight, as it would in the browser\'s question, where that text stands selected').toBe('7 kg');
+    expect.soft([await pointsOf(page, numberBox, ink) > 20, await pointsOf(page, numberBox, tintInk)], 'what is typed is written in the page\'s ink, and none of it in the tint\'s').toEqual([true, 0]);
+    expect.soft(await lineDown(), 'and a line stands where the next character goes').toBeGreaterThanOrEqual(28);
     await press('2');
     await press('Decimal point');
     board = await keypad();
     expect(board.number, 'a digit and the point are added').toBe('72. kg');
     expect.soft(dimmed(board), 'a number has one point: its key is dimmed once it was taken').toEqual(['Decimal point']);
+    const pointTaken = await darkestOn('Decimal point');
+    expect.soft(sum(pointToBeHad) < 400 && sum(pointTaken) > sum(pointToBeHad) + 200, `and it is written much paler from then on (${pointTaken}) than while it was to be had (${pointToBeHad})`).toBe(true);
     await press('Decimal point');
     expect(await number(), 'and does nothing').toBe('72. kg');
     await press('5');
@@ -2264,8 +2608,15 @@ test.describe('on a touch screen', () => {
     expect.soft(dimmed(board), 'after which no digit is taken and no point: they are dimmed').toEqual([...DIGITS, 'Decimal point']);
     expect.soft([near(lit, soft), near(await fieldOfFive(), ground)], `a key that was taken is lit while the finger is on it, in the classic app's soft tint (${lit}, and that tint is ${soft}), and not after`).toEqual([true, true]);
     const pale = await darkestOn('8');
-    await press('9');
+    // A dimmed key under a finger: nothing is taken, so nothing is lit either.
+    const nine = (await appKeypad(page, appTop)).keys['9'].at, fieldOfNine = async () => (await drawn(page, { x: Math.round(nine[0] + 8), y: Math.round(nine[1] + appTop + 8), width: 1, height: 1 })).at(0, 0);
+    await page.mouse.move(...await middleOf('9'));
+    await page.mouse.down();
+    await go(50);
+    const underADimmedKey = await fieldOfNine();
+    await page.mouse.up();
     expect(await number(), 'a dimmed key does nothing').toBe('72.55 kg');
+    expect.soft(near(underADimmedKey, ground), `and is not lit while the finger is on it (${underADimmedKey}, and the page's ground is ${ground})`).toBe(true);
     await press('Delete');
     board = await keypad();
     expect(board.number, 'the key that erases takes the last character').toBe('72.5 kg');
@@ -2274,15 +2625,39 @@ test.describe('on a touch screen', () => {
     expect.soft(sum(dark) < sum(ink) + 60 && sum(pale) > sum(dark) + 250, `a digit that is to be had is written in the page's ink (${dark}, ink ${ink}), and a dimmed one much paler (${pale})`).toBe(true);
 
     // ————— only OK and Cancel close it —————
+    // The player's cross lies beside the keypad, under what dims the screen.
+    // The core would take no tap of the player's while the keypad is open,
+    // but a button that a press reaches is drawn pressed: so the screen is
+    // looked at while the mouse button is down there.
     const cross = await beside.locator('#player .p-top [data-p="close"]').boundingBox();
-    await page.mouse.click(cross.x + cross.width / 2, cross.y + cross.height / 2 + appTop);
-    expect((await keypad(600) || {}).number, 'a tap beside the keypad, where the player\'s cross lies under it, closes nothing and changes nothing').toBe('72.5 kg');
+    const aroundTheCross = { x: Math.round(cross.x) - 4, y: Math.round(cross.y + appTop) - 4, width: Math.round(cross.width) + 8, height: Math.round(cross.height) + 8 };
+    const untouched = await drawnFine(page, aroundTheCross);
+    await page.mouse.move(cross.x + cross.width / 2, cross.y + cross.height / 2 + appTop);
+    await page.mouse.down();
+    await go(60);
+    const pressedThere = await drawnFine(page, aroundTheCross);
+    await page.mouse.up();
+    expect.soft(apart(pressedThere, untouched), 'a press beside the keypad, where the player\'s cross lies under it, does not reach that cross: it is drawn as before while the button is down').toBe(0);
+    expect((await keypad(600) || {}).number, 'and the tap closes nothing and changes nothing').toBe('72.5 kg');
     await shot('2-keypad-typed');
     await press('OK');
     expect(await keypad(600), 'OK closes the keypad').toBe(null);
     await stands('and the player shows the weight that the classic app shows after the same answer to its question');
     expect(await appSays(words), `and says what the classic app said: "${words}"`).toBe(1);
     expect.soft(await playersOpen(), 'the player is still there, in both').toEqual([true, true]);
+    // With the keypad gone, the same press does show on the cross, so this
+    // test can see a button that is pressed. It lifts beside the cross, which
+    // is no tap.
+    const bare = await drawnFine(page, aroundTheCross);
+    await page.mouse.move(cross.x + cross.width / 2, cross.y + cross.height / 2 + appTop);
+    await page.mouse.down();
+    await go(60);
+    const pressedBare = await drawnFine(page, aroundTheCross);
+    await page.mouse.move(cross.x + cross.width / 2, cross.y + cross.height / 2 + appTop + 120, { steps: 3 });
+    await page.mouse.up();
+    expect(apart(pressedBare, bare), 'with the keypad gone the same press shows on the cross: this test can see a button that is pressed').toBeGreaterThan(0.5);
+    await go(100);
+    expect.soft(await playersOpen(), 'and a press that lifts beside the cross is no tap: the player is still there').toEqual([true, true]);
 
     // ————— a keyboard —————
     await go(4000);
@@ -2431,12 +2806,47 @@ test.describe('on a touch screen', () => {
     board = await sized(760, 390 - appTop);
     expect.soft(keysDiffer(board, { width: 760, height: 390 - appTop }, 34, 'beside'), 'on a phone that lies on its side the keys stand beside the number, and all of it is on the screen, with keys of a finger\'s size').toEqual([]);
     await shot('3-keypad-on-a-phone-on-its-side');
+    // The player's page is longer than this window, and lies under the keypad:
+    // a turn of the wheel beside the keypad pushes nothing there.
+    const lowWindow = { x: 0, y: appTop, width: 760, height: 390 - appTop };
+    const underTheKeypad = await drawnFine(page, lowWindow);
+    await page.mouse.move(30, appTop + 60);
+    await page.mouse.wheel(0, 200);
+    await go(500);
+    expect.soft(apart(await drawnFine(page, lowWindow), underTheKeypad), 'a turn of the wheel beside the keypad pushes nothing that lies under it').toBe(0);
     board = await sized(568, 320 - appTop);
     expect.soft(keysDiffer(board, { width: 568, height: 320 - appTop }, 34, 'beside'), 'and so on a small phone on its side, where the keys are lower and still a finger\'s').toEqual([]);
     await edges({ bottom: 0, bottomMax: 0 });
+    board = await sized(400, 430);
+    expect.soft(keysDiffer(board, { width: 400, height: 430 }, 12, 'low'), 'in a window that is low and too narrow for the keys to stand beside the number, the keys are lower and all of the keypad is still on the screen').toEqual([]);
+    board = await sized(600, 800);
+    expect.soft(keysDiffer(board, { width: 600, height: 800 }, 12), 'in a window that is wider than a phone and no tablet\'s, the keypad is 400 wide and stands in the middle, at the foot').toEqual([]);
     board = await sized(820, 1100);
     expect.soft(keysDiffer(board, { width: 820, height: 1100 }, null, 'middle'), 'in a wide window the keypad stands in the middle').toEqual([]);
     await shot('4-keypad-in-a-wide-window');
+    await press('Cancel');
+    expect(await keypad(600)).toBe(null);
+
+    // ————— a finger that has asked, and then moves —————
+    // In a window that is lower than the player's page, a finger that moves
+    // up the page pushes the page. One that has rested on the weight until
+    // the keypad came does not: whatever that finger still does belongs to
+    // the long press, and the page under the keypad stays where it is.
+    await sized(390, 600);
+    const lowPhone = { x: 0, y: appTop, width: 390, height: 600 };
+    const restsAt = (await weightAt()).app.map(Math.round);
+    expect(restsAt[1], 'the weight is on the screen of a low phone').toBeLessThan(appTop + 560);
+    await touch('touchStart', [[1, restsAt]]);
+    await go(520);
+    expect((await keypad() || {}).number, 'in the low window a finger that rests on the weight opens the keypad').toBeTruthy();
+    const underTheFinger = await drawnFine(page, lowPhone);
+    await touch('touchMove', [[1, [restsAt[0], restsAt[1] - 30]]]);
+    await touch('touchMove', [[1, [restsAt[0], restsAt[1] - 90]]]);
+    await go(200);
+    expect.soft(apart(await drawnFine(page, lowPhone), underTheFinger), 'the finger that asked moves up the screen: the player\'s page under the keypad is not pushed by it').toBe(0);
+    await touch('touchEnd', [[1, [restsAt[0], restsAt[1] - 90]]]);
+    await go(200);
+    expect.soft(apart(await drawnFine(page, lowPhone), underTheFinger), 'nor does anything happen at its lift').toBe(0);
     await press('Cancel');
     expect(await keypad(600)).toBe(null);
 
@@ -2446,12 +2856,26 @@ test.describe('on a touch screen', () => {
     for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 47, rightMax: 47 } });
     await beside.setViewportSize({ width: 760, height: 390 - appTop });
     await sized(760, 390 - appTop);
+    // With the keypad gone, the turn of the wheel that pushed nothing under it
+    // does push the player's page: this test can see a page move. A turn back
+    // puts it where it was.
+    const atRest = await drawnFine(page, lowWindow);
+    await page.mouse.move(30, appTop + 60);
+    await page.mouse.wheel(0, 200);
+    await go(500);
+    expect(apart(await drawnFine(page, lowWindow), atRest), 'with the keypad gone the same turn of the wheel pushes the player\'s page: this test can see a page move').toBeGreaterThan(1);
+    await page.mouse.wheel(0, -200);
+    await go(500);
+    expect.soft(apart(await drawnFine(page, lowWindow), atRest), 'and a turn back puts it where it was').toBe(0);
     const lying = await button(page, 'View image full screen').boundingBox();
     await beside.locator('#player .p-img').click();
     await page.mouse.click(lying.x + lying.width / 2, lying.y + lying.height / 2);
     await go(300);
     viewers = [await classicViewer(beside), await appViewer(page, appTop)];
     expect(viewers.map(viewer => viewer && viewer.cross.map(Math.round)), 'with 47 kept of the right edge, the classic app\'s cross stands 55 from it, and the app\'s where the classic app\'s stands').toEqual([[760 - 55 - 38, 14, 38, 38], [760 - 55 - 38, 14, 38, 38]]);
+    // And it is drawn there, not only told to be: the corner as each app draws it.
+    const crossThere = { x: 760 - 55 - 38 - 4, y: 14 - 4, width: 46, height: 46 };
+    expect.soft(apart(await drawnFine(page, { ...crossThere, y: crossThere.y + appTop }), await drawnFine(beside, crossThere)), 'and the app draws its cross there, as the classic app draws its own').toBeLessThan(3);
     for (const [of, top] of [[beside, 0], [page, appTop]]) await of.mouse.click(760 - 55 - 19, 14 + 19 + top);
     await go(200);
     expect([await classicViewer(beside), await appViewer(page, appTop)], 'and a tap on it there closes the figure\'s screen at once, in both').toEqual([null, null]);

@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Forty-two more, learned in milestone 3:
+Fifty-eight more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -342,9 +342,12 @@ Forty-two more, learned in milestone 3:
   browser would not send there.
 - Chromium gives no click to a tap that follows a flick, takes a finger
   beside a button for one on it, sends the click of a finger whose layer
-  has gone to what lies below, and gives no click to a second finger while
-  a first is down (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
-  "What Chromium does with a finger"). A test that sends touches through
+  has gone to what lies below, gives no click to a second finger while
+  a first is down, and tells a page nothing of a finger that presses harder
+  where it is (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
+  "What Chromium does with a finger"). A phone sends a move of no length
+  for the last, so a test says that one event itself (`harder` in
+  `tests/v2/real.spec.cjs`). A test that sends touches through
   the DevTools protocol gives each a time of its own, a second after the
   one before. A screen of v2 acts on pointers and never waits for a click.
 - What a family of cases is bent towards is counted in cases that reach it
@@ -412,6 +415,104 @@ Forty-two more, learned in milestone 3:
   id what it is a report of.
 - Frames counted in the Chromium of a build machine say nothing: it draws
   without a graphics card. The scroll test is for a device.
+- The app keeps to four kinds of drawing before its first frame, and a fifth
+  after it: a plain rectangle, a field with round corners, text, a picture,
+  and a soft shadow (`Kept.kt` in `app/`). For every further kind the
+  browser builds a program while the screen stands still. What is none of
+  these is drawn once and kept as a picture (`drawKept`), a line around a
+  field is two fields (`lined`), and a picture is never cut to a shape,
+  drawn half transparent or smoothed at its edge. The tests of the real app
+  count the programs (`countKindsOfDrawing`). A new kind is a decision and
+  not a fix.
+- Nothing slides and nothing fades over a running countdown (rule 6): an
+  exercise that comes on with its countdown running stands in its place at
+  once, and the message is there and gone at once (`still` in `Bars.kt`).
+  The classic app does both. That, whole badges on a second row where the
+  classic app squeezes them, and a figure whose corners are not cut are the
+  three things the player's screen does otherwise on purpose
+  (`docs/rewrite/M3.md`, "The player's screen").
+- Every finger and every turn of the wheel reaches `Fingers`
+  (`ViewerScreen.kt`) before any screen. The viewer holds on to a finger
+  until it lifts, also when it has closed under it, and the wait after a
+  single tap is looked at before every event that is handed on. Two fingers
+  outside the viewer are nobody's until all have lifted, except on the
+  keypad, where each is a key. A screen that needs a second finger says so
+  there.
+- A key of the keypad is taken as its finger comes down, so that two thumbs
+  type. Every other button of the app is pressed as the finger lifts.
+- Compose's canvas holds a finger to be down until the browser says that
+  its pointer lifted or was taken away, and names it with every finger
+  after it. A lift that a browser leaves out would stay down for good, and
+  every tap after it would be two fingers. So the shell asks the browser's
+  own list of touches and, when it is empty, says the missing lift itself:
+  a `pointercancel` to the element the finger came down on (`shell/boot.js`,
+  "a finger that left without a word"). It is counted for the Diagnostics
+  report (`lostFingers`). The last step of its test in the real app keeps
+  the shell's word back and shows the app deaf: when that step fails,
+  Compose sees to its fingers itself and the shell's part can go.
+- The page of v2 is never zoomed. The shell refuses what the classic app
+  refuses, each in the classic app's way (`shell/boot.js`, "no zooming the
+  page", and the root's style in `shell/index.html`), and
+  `tests/v2/install.spec.cjs` asks each of them beside the classic app's
+  answer. Real fingers do not tell them apart: any one of them keeps
+  Chromium from zooming.
+- While the Diagnostics screen is open, the shell hands no key of a keyboard
+  on to the app: one pressed on something of the screen stops at the screen,
+  any other at the window (`shell/boot.js`). What the screen itself does with
+  a key is listened for on an element of `#panel`.
+- What is told to a screen reader as one thing is told whole and as large as
+  it is drawn: a badge with its unit, the keypad's number, a tile with its
+  tick inside it. A test compares that box with the classic app's element.
+  The keypad is a dialog that is named by its question, and while it, the
+  player or the figure's screen is open, nothing under it is told
+  (`Root.kt`).
+- A cell of the grid is told to a screen reader only while the grid shows
+  it (`toldOnScreen` in `ExercisesScreen.kt`). Compose 1.13 tells of the
+  cells that a grid keeps ready beside the screen as well, each where
+  another last stood. 1.14 does not: take `toldOnScreen` out with it.
+- From the player on, a test of the real app has the classic app's own page
+  open beside the app at the same size, does each step to both (`onBoth`)
+  and compares the two after it (`standsAs`, `twoViewers`). Where time
+  decides, both run on the test browser's clock, which the test stops and
+  moves (`stop`, `go`). What the app tells a screen reader follows a frame
+  by a tenth of a second after the screen has come to rest, on that clock
+  as well: read 120 to 200 ms later, and 600 ms after anything that brings
+  a message on.
+- A touch that a test sends through the DevTools protocol is answered
+  before a page that has no say in the gesture has heard it, which the
+  classic app's viewer is. A test sends a touch and waits until its page
+  has heard it (`heard` in `tests/v2/real.spec.cjs`), a finger counted as a
+  pointer as well: the lift of a finger whose element has gone arrives with
+  no touch event.
+- What the app draws is compared at the screen's own pixels (`drawnFine`)
+  and held to under half of what a mistake comes to on the classic app's
+  own page. A window that a test has changed is the canvas's at the
+  browser's next frame, which no clock of a test moves: wait for it
+  (`canvasSized`).
+- One run of the browser tests at a time on one machine. The tests of the
+  real app read `v2/`, and some wait for the browser's own frames. One of
+  them installs the build that is live first (`origin/main:v2/`, so
+  `git fetch origin main` once) and lets it meet the commit's build: a
+  merge that changes the build has passed it.
+- What Compose does with an event is read in its sources and not guessed.
+  They are published beside the library (`ui-wasm-js-<version>-sources.jar`
+  under `org/jetbrains/compose/ui` on Maven Central). A line of `Fingers`
+  that was written on a guess did nothing for as long as it stood, and
+  only a planted mistake showed it.
+- A test step that is written because a planted mistake went through is
+  run on the unchanged app first, and the mistake is then planted again
+  against it. A step can look where the mistake shows nothing, and a step
+  that fails by itself "notices" every mistake. What a planted mistake
+  fails by is read each time: one that fails at a neighbour's step, with
+  that step's words, is not noticed yet.
+- The readings of one comparison are not taken at one moment: the classic
+  app's page is read before the app's, and the app's thing by thing. After
+  anything that the pages take in their own time (a turn of the wheel, a
+  window that changes), a step asks first for what changes last, reads the
+  two pages only once that has changed, and waits for the very thing that
+  it taps next (`pushedToItsEnd` in `tests/v2/real.spec.cjs`;
+  `docs/rewrite/M3.md`, "Two pages read a moment apart"). A new step is
+  run several times on the unchanged app before it is believed.
 
 Eleven more, learned in milestone 4:
 
@@ -485,10 +586,13 @@ Eleven more, learned in milestone 4:
   the files in `shell/fonts/` are what it cuts. A character that the
   typeface has is added to that list and cut in, as the minus sign of
   "−25:30" was. `Words` draws only what the typeface lacks.
-- A second run of the browser tests on one machine is given another first
-  port (`EXV2_TEST_PORT=8790 playwright test …`). Each worker starts its
-  server on a port counted from 8770, and two runs that count from the same
-  port take each other's.
+- Two runs of the browser tests on one machine take each other's ports:
+  each worker starts its server on a port counted from 8770. Where two have
+  to go at once, as a planted mistake beside a run that is going, the
+  second is given another first port (`EXV2_TEST_PORT=8790 playwright test
+  …`). That is for the tests of the shell and of the platform module. The
+  tests of the real app want the machine to themselves, as milestone 3
+  found.
 
 ## Building v2
 

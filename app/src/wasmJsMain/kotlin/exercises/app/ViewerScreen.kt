@@ -210,13 +210,13 @@ internal class Fingers(private val viewer: Viewer, private val keypad: Keypad) {
             val (id, at) = held.entries.first()
             viewer.move(id, (at.x / density).toDouble(), (at.y / density).toDouble())
         }
-        // The screen's own fingers. Compose names every finger that is down whenever it
-        // tells of one, so a finger that it names no more has gone, whatever became of
-        // its lift: one that stayed in the count would make a pinch of every tap after it.
-        if (onScreen.isNotEmpty() && event.changes.any { it.type != PointerType.Mouse }) {
-            onScreen.retainAll { id -> event.changes.any { it.id.value == id } }
-        }
-        // With a second one down they are a pinch, which is nobody's.
+        // The screen's own fingers. With a second one down they are a pinch, which is
+        // nobody's. Compose holds a finger to be down until the browser says that it
+        // lifted or was taken away, and names it with every finger after it. A lift
+        // that a browser left out would so make a pinch of every tap after it, for
+        // good. The page sees to that: it asks the browser's own list of fingers and
+        // says the lift that is missing (shell/boot.js, "a finger that left without a
+        // word"), which arrives here like any other.
         if (onScreen.size >= 2) pinched = true
         for (change in event.changes) {
             val id = change.id.value

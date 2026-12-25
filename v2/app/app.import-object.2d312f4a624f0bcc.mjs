@@ -495,7 +495,7 @@ const js_code = {
     'kotlinx.browser.window_$external_prop_getter' : () => window,
     'kotlinx.browser.document_$external_prop_getter' : () => document,
     'org.w3c.dom.length_$external_prop_getter' : (_this) => _this.length,
-    'androidx.compose.runtime.internal.weakMap_js_code' : () => (new WeakMap()),
+    'androidx.compose.runtime.internal.weakMap_js_code' : () => { const numbers = new WeakMap(); let made = 0; return { get(it) { let n = numbers.get(it); if (n === undefined) numbers.set(it, n = Math.imul(++made, 0x9E3779B1)); return n }, set(it, n) { numbers.set(it, n) } } },
     'androidx.compose.runtime.internal.set_$external_fun' : (_this, p0, p1) => _this.set(p0, p1),
     'androidx.compose.runtime.internal.get_$external_fun' : (_this, p0) => _this.get(p0),
     'androidx.compose.runtime.internal.WeakRef_$external_fun' : (p0) => new WeakRef(p0),

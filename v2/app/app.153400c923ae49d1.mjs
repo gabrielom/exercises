@@ -1,6 +1,6 @@
 
 
-import { importObject } from './app.import-object.9927767cf9930173.mjs'
+import { importObject } from './app.import-object.2d312f4a624f0bcc.mjs'
 
 let wasmInstance;
 

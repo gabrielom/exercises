@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Fifty-eight more, learned in milestone 3:
+Fifty-nine more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -282,6 +282,13 @@ Fifty-eight more, learned in milestone 3:
   `tests/v2/platform.spec.cjs`). A test browser's Back is not the button
   that jumps, so no test shows the jump: the stand-in trail of the core's
   tests does what the browsers' sources say (`FakeHistory.jumps`).
+- A tap reaches the core in the page's turn at the browser's own event:
+  Compose calls its scene inside its listener, and a screen calls the core
+  from there. Nothing between a tap and the core waits for a frame, a
+  timer or a coroutine that starts later, or the entry that the tap makes
+  is made with no touch in hand. The test of Back in the built app reads
+  the event in hand at each new entry (`watchTheTrail` in
+  `tests/v2/real.spec.cjs`).
 - A browser walks a moment after it is asked to, and tells the page of it
   as it tells of the user's own Back. The core waits for that word
   (`WayBack.WALK_MS`) and takes the first walk it hears of for its own.

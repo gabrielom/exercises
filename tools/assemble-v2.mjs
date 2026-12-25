@@ -20,7 +20,8 @@
 //   1. gathers shell/ (without its probe sources), the app's files (following
 //      the imports from its entry module, so that only files the browser will
 //      ask for are shipped) and the logic-only build;
-//   2. applies the Safari workaround to the Skia runtime's loader (see below);
+//   2. applies the Safari workaround to the Skia runtime's loader, and gives
+//      Compose scattered numbers to tell objects apart by (see below for both);
 //   3. names every file after its content, and rewrites the references between
 //      them to match (see "names" below);
 //   4. hashes every file, figure and thumbnail, measures them compressed, and
@@ -185,6 +186,46 @@ function alreadyWithoutTailCalls(source) {
   return { text: source, patched: wrappers.length };
 }
 
+// ————— the numbers Compose tells objects apart by —————
+// Compose keeps a derived value (the items of a lazy grid, whether the player
+// is open) for as long as nothing it was worked out from has changed. It sees
+// that by one number, which it makes of every record the value was read from:
+//
+//   number = 31 * (31 * number + the record's identity number) + its snapshot
+//
+// On the JVM an identity number is any of hundreds of millions. On the web
+// Compose counts them: 1, 2, 3. Two records of one thing are used in turn, and
+// with numbers that lie, say, 4 apart they come out alike whenever 124 (4 × 31)
+// snapshots were taken between them. The value is then held for the old one,
+// and the change is not drawn: a grid kept yesterday's ticks that way
+// (docs/rewrite/M3.md, "A change that was taken for none").
+//
+// The numbers are kept in a WeakMap that Kotlin's glue makes, and Compose
+// counts on when the map has none for an object. The map that it is handed
+// here has one for every object, spread by the golden ratio over all there
+// are, so Compose never counts by itself. Two numbers made d apart then need
+// at least a hundred million / d snapshots between their records to come out
+// alike, where it was 31 × d.
+//
+// If the glue's shape ever changes, this fails the build. Remove it when
+// Compose spreads its numbers itself: the first half of
+// tests/v2/numbers.spec.cjs fails when it does.
+const COMPOSE_MAP = "androidx.compose.runtime.internal.weakMap_js_code";
+const SCATTER = "Math.imul(++made, 0x9E3779B1)";    // 2 to the 32nd, divided by the golden ratio, as an odd number
+function withScatteredNumbers(source) {
+  const made = `'${COMPOSE_MAP}' : () => (new WeakMap()),`;
+  const asked = [
+    "'androidx.compose.runtime.internal.set_$external_fun' : (_this, p0, p1) => _this.set(p0, p1),",
+    "'androidx.compose.runtime.internal.get_$external_fun' : (_this, p0) => _this.get(p0),",
+  ];
+  for (const line of [made, ...asked]) {
+    if (source.split(line).length !== 2) throw new Error(`the app's glue does not have this line once: ${line} Check how Compose numbers objects now, then update withScatteredNumbers().`);
+  }
+  return source.replace(made, () => `'${COMPOSE_MAP}' : () => { `
+    + "const numbers = new WeakMap(); let made = 0; "
+    + "return { get(it) { let n = numbers.get(it); if (n === undefined) numbers.set(it, n = " + SCATTER + "); return n }, set(it, n) { numbers.set(it, n) } } },");
+}
+
 // ————— 0. a clean output folder —————
 // Only ever wipe a folder this script made.
 if (exists(OUT)) {
@@ -215,6 +256,7 @@ const earlier = PREBUILT && exists(path.join(PREBUILT, "release.json")) ? JSON.p
 if (PREBUILT && (!earlier || earlier.name !== NAME)) throw new Error(`${PREBUILT} is not an assembled v2 folder`);
 const settled = !!(earlier && earlier.names);      // its files are named after their content already
 let patchedWrappers = 0;
+let scattered = 0;                                 // files whose numbers for objects are scattered
 
 function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } = {}) {
   if (prebuilt && settled) {
@@ -225,6 +267,7 @@ function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } =
     for (const [name, as] of mine) {
       const bytes = read(path.join(PREBUILT, as));
       if (skia && name === folder + "/skiko.mjs") patchedWrappers = alreadyWithoutTailCalls(bytes.toString("utf8")).patched;
+      if (isScript(name) && bytes.includes(COMPOSE_MAP) && bytes.includes(SCATTER)) scattered++;
       gather(name, bytes, as);
     }
     return true;
@@ -251,8 +294,13 @@ function gatherBuild(folder, entry, source, { skia = false, prebuilt = false } =
       patchedWrappers = fixed.patched;
       bytes = Buffer.from(fixed.text, "utf8");
     }
+    if (isScript(rel) && bytes.includes(COMPOSE_MAP)) {
+      bytes = Buffer.from(withScatteredNumbers(bytes.toString("utf8")), "utf8");
+      scattered++;
+    }
     gather(folder + "/" + rel, bytes);
   }
+  if (skia && !args.standin && scattered !== 1) throw new Error(`the app's glue makes Compose's map of numbers in ${scattered} files, and not in one: is withScatteredNumbers() still what is needed?`);
   // What the build produced and is deliberately left out. Anything else that is
   // new stops the build, so that it gets looked at once.
   const KNOWN_UNUSED = [
@@ -455,3 +503,4 @@ for (const [p, f] of Object.entries(optional)) console.log(line(p, f));
 console.log(`  figures: ${release.totals.figures.files} files, ${kb(release.totals.figures.size).trim()}`);
 if (release.totals.thumbs) console.log(`  thumbnails: ${release.totals.thumbs.files} files, ${kb(release.totals.thumbs.size).trim()}`);
 console.log(`  Safari workaround applied to ${patchedWrappers} Skia wrappers`);
+if (!args.standin) console.log(scattered ? "  Compose tells objects apart by scattered numbers" : "  Compose counts its objects: this prebuilt app is from before that was cured");

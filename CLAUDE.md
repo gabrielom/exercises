@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Fifty-nine more, learned in milestone 3:
+Sixty more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -522,6 +522,13 @@ Fifty-nine more, learned in milestone 3:
   it taps next (`pushedToItsEnd` in `tests/v2/real.spec.cjs`;
   `docs/rewrite/M3.md`, "Two pages read a moment apart"). A new step is
   run several times on the unchanged app before it is believed.
+- Compose for the web can take a change for none and not draw it: it tells a
+  record from another by a number that it only counts (`docs/rewrite/M3.md`,
+  "A change that was taken for none"). The assembler spreads those numbers
+  (`withScatteredNumbers`), and `tests/v2/numbers.spec.cjs` shows the fault
+  with that kept back and none with it. A test of the built app that finds
+  the old picture now and then is looked into and not run again: this one
+  failed once in 229.
 
 ## Building v2
 
@@ -604,9 +611,10 @@ on GitHub:
 playwright test -c tests --project chromium platform
 ```
 
-`tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
-only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
-install it and then update to today's. Do not change it.
+`tests/v2/real.spec.cjs` and `tests/v2/numbers.spec.cjs` run the built app
+committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
+milestone 0 shipped it: the tests install it and then update to today's. Do
+not change it.
 
 The classic app, as plain scripts against a server started by hand:
 

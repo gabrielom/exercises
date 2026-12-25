@@ -327,9 +327,10 @@ const test = base.test.extend({
     fs.rmSync(dir, { recursive: true, force: true });
   }, { scope: 'worker' }],
 
-  // tests/server.mjs, one per worker, on a port of its own.
+  // tests/server.mjs, one per worker, on a port of its own: 8770 and up. Two runs at once on one
+  // machine would take the same ports, so the second is given another first port (EXV2_TEST_PORT).
   serverProcess: [async ({}, use, info) => {
-    const port = 8770 + info.parallelIndex;
+    const port = Number(process.env.EXV2_TEST_PORT || 8770) + info.parallelIndex;
     const child = spawn(process.execPath, [path.join(REPO, 'tests', 'server.mjs'), REPO, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
     await new Promise((resolve, reject) => {
       child.stdout.once('data', resolve);

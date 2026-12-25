@@ -54,7 +54,9 @@ class App(
     /** The keypad for a weight that is typed in full, which a long press on the player's weight opens. */
     val keypad: Keypad = player.keypad
     val routine = RoutineEngine(store, clock, routineEffects, toast)
-    val screens = Screens()
+
+    /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine hears from it when its screen comes on. */
+    val screens = Screens(routine)
     val grid = Grid(screens, store, rules, player)
     val theme = Theme(store, toast)
 
@@ -90,9 +92,13 @@ class App(
         player.state.value == null && viewer.state.value == null && routine.state.value == null && toast.state.value?.undo == null
 
     /**
-     * A countdown is running, so [tick] is wanted about four times a second.
-     * The viewer's wait after a single tap is not counted here: it is short
-     * and ends at a moment that the viewer names ([ViewerState.settlesAt]).
+     * A countdown is running, so [tick] is wanted about four times a second,
+     * which is how often the classic app looks at its clock. One tick more
+     * is wanted at the moment the countdown ends, so that the chime comes
+     * then and not at the next look: the player's countdown and the routine
+     * name that moment ([PlayerTimer.endsAt], [RoutineState.endsAt]). The
+     * viewer's wait after a single tap is not counted here: it is short and
+     * ends at a moment that the viewer names ([ViewerState.settlesAt]).
      */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 

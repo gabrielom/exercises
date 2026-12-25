@@ -29,11 +29,14 @@ class ScreensState(
  *
  * A tap on what the classic app would not be showing does nothing here: a tab
  * that does not exist, a chip of another screen, a sub-group of another
- * category. One thing is left to whoever draws the bar: while a série of the
- * routine is live, the classic app's tab bar holds the routine's buttons and
- * no tabs.
+ * category, and any tab while a série of the routine is live, because the
+ * bar then holds the routine's buttons and no tabs ([bar]).
+ *
+ * @param routine the routine, whose screen is one of the three: it is told
+ *   when its screen comes on and when another does, and it says whether a
+ *   série is live. Without one the bar always holds the tabs.
  */
-class Screens {
+class Screens(private val routine: RoutineEngine? = null) {
     companion object {
         const val EXERCISES = "exercises"
         const val ROUTINE = "routine"
@@ -41,6 +44,9 @@ class Screens {
 
         /** The tabs, in the order of the bar. */
         val TABS = listOf(EXERCISES, ROUTINE, HISTORY)
+
+        /** What each tab is called, on the bar and for a screen reader. */
+        val TAB_NAMES = mapOf(EXERCISES to "Exercises", ROUTINE to "Routine", HISTORY to "History")
 
         /** The chip for every category, and the one for every sub-group of a category. */
         const val ALL = "all"
@@ -53,11 +59,31 @@ class Screens {
     /** The sub-group each category was left on, so that coming back to Gym shows the série one was on. */
     private val leftOn = HashMap<String, String>()
 
-    /** A tap on a tab. */
+    /**
+     * A tap on a tab. The classic app draws the screen afresh at every such
+     * tap, also at one on the tab that shows: so the routine's overview is
+     * drawn again here, which is what brings a card's "today" up to date.
+     */
     fun show(tab: String) {
         if (tab !in TABS) return
+        // The bar holds no tabs while a série is live.
+        if (routine?.state?.value != null) return
         val now = published.value
         published.value = ScreensState(tab, now.category, now.group)
+        if (tab == ROUTINE) routine?.mount() else routine?.leave()
+    }
+
+    /**
+     * What the bar at the foot of the screen holds right now: the three
+     * tabs, or the routine's buttons for as long as a série is live. Like
+     * the grid it is worked out when it is asked for, so a screen asks again
+     * when [state] or the routine's state changes.
+     */
+    fun bar(): Bar {
+        val live = routine?.state?.value
+        if (live != null) return TransportBar(live.running)
+        val chosen = published.value.tab
+        return TabsBar(TABS.map { BarTab(it, TAB_NAMES.getValue(it), it == chosen) })
     }
 
     /** A tap on a chip of the first bar: "all" or a category. It comes back on the sub-group it was left on. */

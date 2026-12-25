@@ -21,7 +21,7 @@ class DiffCasesFileTest {
      */
     private class Tally(
         val cases: Int, val steps: Int, val kinds: Map<String, Int>, val pages: Int, val closingPages: Int,
-        val views: Int = 0, val zoomedViews: Int = 0,
+        val views: Int = 0, val zoomedViews: Int = 0, val routinePages: Int = 0,
     )
 
     private fun replay(name: String): Tally {
@@ -32,6 +32,7 @@ class DiffCasesFileTest {
         var closingPages = 0
         var views = 0
         var zoomedViews = 0
+        var routinePages = 0
         val kinds = HashMap<String, Int>()
         val wrong = ArrayList<String>()
         GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -45,19 +46,27 @@ class DiffCasesFileTest {
                 closingPages += replay.closingPages
                 views += replay.views
                 zoomedViews += replay.zoomedViews
+                routinePages += replay.routinePages
                 for ((kind, n) in replay.kinds) kinds[kind] = (kinds[kind] ?: 0) + n
                 for (what in replay.reached) kinds["a case with $what"] = (kinds["a case with $what"] ?: 0) + 1
                 if (problem != null) wrong.add(problem)
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of $cases cases in $name disagree with the classic app. The first:\n" + wrong.take(8).joinToString("\n\n"))
-        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps" + (if (views > 0) ", the viewer open at $views" else ""))
+        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps, the Routine screen at $routinePages" + (if (views > 0) ", the viewer open at $views" else ""))
         if (System.getProperty("exercises.diff.tally") != null) {
             println("  per case: " + kinds.entries.sortedBy { it.key }.joinToString { "\"${it.key}\" to ${"%.3f".format(it.value.toDouble() / cases)}" })
-            println("  per case: pages ${pages.toDouble() / cases}, closing pages ${closingPages.toDouble() / cases}, views ${views.toDouble() / cases}, zoomed views ${zoomedViews.toDouble() / cases}")
+            println("  per case: pages ${pages.toDouble() / cases}, closing pages ${closingPages.toDouble() / cases}, views ${views.toDouble() / cases}, zoomed views ${zoomedViews.toDouble() / cases}, routine pages ${routinePages.toDouble() / cases}")
         }
-        return Tally(cases, steps, kinds, pages, closingPages, views, zoomedViews)
+        return Tally(cases, steps, kinds, pages, closingPages, views, zoomedViews, routinePages)
     }
+
+    /** What the Routine screen shows only of values that the app does not write itself: a file that was edited by hand holds them, or another device sends them. */
+    private val onlyAnEditedFile = setOf(
+        "a case with a ring that begins late", "a case with holds that do not add up", "a case with a bar whose width the page did not take",
+        "a case with a bar that is more than full", "a case with a clock the page did not take", "a case with a clock that is no time",
+        "a case with a série done at no time at all",
+    )
 
     /**
      * Cases that agree say nothing if they have stopped doing what they are
@@ -76,8 +85,11 @@ class DiffCasesFileTest {
      * it. So the kinds that are rare one by one are counted together as
      * well (`together`), and a small file still says whether they happen.
      */
-    private fun assertItsShare(name: String, tally: Tally, perCase: Map<String, Double>, together: Pair<String, (String) -> Boolean>, look: String) {
-        val counts = tally.kinds + (together.first to tally.kinds.filterKeys(together.second).values.sum())
+    private fun assertItsShare(
+        name: String, tally: Tally, perCase: Map<String, Double>, together: Pair<String, (String) -> Boolean>, look: String,
+        alsoTogether: Pair<String, (String) -> Boolean>? = null,
+    ) {
+        val counts = tally.kinds + listOfNotNull(together, alsoTogether).map { (kind, among) -> kind to tally.kinds.filterKeys(among).values.sum() }
         val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
         val short = perCase.mapNotNull { (kind, each) ->
             val usual = each * tally.cases
@@ -187,6 +199,52 @@ class DiffCasesFileTest {
         )
     }
 
+    /**
+     * The same for the cases on the Routine screen. They have to tap every
+     * button the routine has, on its cards, on the page after a série and
+     * in the bar, let time pass with the page awake and with the phone
+     * asleep, start the page again, and come to each of the three pages.
+     * What they are bent towards is counted in cases, as for the viewer: a
+     * série that ends and a cycle that ends, and what only a file that was
+     * edited by hand stores, which is rare kind by kind and so is counted
+     * together as well.
+     */
+    private fun assertTheRoutineWasUsed(name: String, tally: Tally) {
+        // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
+        assertItsShare(
+            name, tally,
+            mapOf(
+                "r start" to 3.2, "r resume" to 4.3, "r playpause" to 8.7, "r skip" to 6.8, "r back" to 3.1, "r exit" to 3.1, "r overview" to 0.75,
+                "tab" to 3.0, "tab absent" to 1.7, "advance" to 12.0, "sleep" to 3.0, "vis" to 1.5, "pagehide" to 0.84, "load" to 2.1,
+                "the overview compared" to 8.5, "a série's page compared" to 42.0, "the page after a série compared" to 0.80,
+                "the bar compared with the tabs in it" to 12.4, "the bar compared with the routine's buttons in it" to 43.8,
+                "a case with a side" to 0.99, "a case with a paused série" to 0.99, "a case with a rest" to 0.97,
+                "a case with a série to carry on" to 0.97, "a case with a série that is done" to 0.87, "a case with a série done weeks ago" to 0.69,
+                "a case with fewer than six to come" to 0.62, "a case with the last hold" to 0.53,
+                "a case with a série done with one to follow" to 0.40, "a case with the last série done" to 0.14, "a case with every série done" to 0.25,
+                "a case with the overview over a série that is live" to 0.26, "a case with a série that runs under another screen" to 0.075,
+                "a case with another screen drawn over the routine's" to 0.14,
+                "a case with a ring that begins late" to 0.15, "a case with holds that do not add up" to 0.12,
+                "a case with a bar whose width the page did not take" to 0.11, "a case with a bar that is more than full" to 0.031,
+                "a case with a clock the page did not take" to 0.054, "a case with a clock that is no time" to 0.034,
+                "a case with a série done at no time at all" to 0.045,
+                // A case counts here once for each of these that it comes to.
+                "what only an edited file stores" to 0.55,
+                // A série that ended while a finger was on its way to the bar: the tap found no button.
+                "a tap on a button of the routine that had gone" to 0.054,
+            ),
+            together = "what only an edited file stores" to { kind -> kind in onlyAnEditedFile },
+            look = "The cases may have stopped reaching the Routine screen: look at what a case does (node tools/diff-gen.mjs --explain R00000).",
+            alsoTogether = "a tap on a button of the routine that had gone" to { kind -> kind.startsWith("r ") && kind.endsWith(" absent") },
+        )
+        // A case usually has the Routine screen on, and compared, at 51 of its steps.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
+        assertTrue(
+            tally.routinePages >= 51 * share * tally.cases,
+            "$name: the Routine screen was compared at ${tally.routinePages} steps of ${tally.cases} cases. ${51 * tally.cases} is usual.",
+        )
+    }
+
     /** How many cases the build asked for. The milestone asks for 10,000. */
     private val asked: Int get() = System.getProperty("exercises.diff.cases")?.toInt() ?: 10_000
 
@@ -231,6 +289,18 @@ class DiffCasesFileTest {
         if (tally.cases >= 40) assertTheViewerWasUsed("viewer.jsonl.gz", tally)
     }
 
+    /**
+     * The Routine screen: its overview, a série in its player with the
+     * clock ticking, the page after its last hold, and the bar at the foot
+     * with the tabs or the routine's buttons. After every step all that
+     * stands on the screen is compared with the classic app's.
+     */
+    @Test fun theRoutineScreenAgreesWithTheClassicApp() {
+        val tally = replay("routine.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        if (tally.cases >= 40) assertTheRoutineWasUsed("routine.jsonl.gz", tally)
+    }
+
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {
         val tally = replay("corpo.jsonl.gz")
         assertTrue(tally.cases == 2 && tally.steps > 600, "${tally.cases} cases, ${tally.steps} steps")
@@ -269,6 +339,16 @@ class DiffCasesFileTest {
         val tally = replay("export-player.jsonl.gz")
         assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
         assertThePlayerWasUsed("export-player.jsonl.gz", tally)
+    }
+
+    @Test fun theRoutineScreenFromARealBackupFileAgrees() {
+        if (!File(DiffFiles.dir, "export-routine.jsonl.gz").exists()) {
+            println("export-routine.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
+            return
+        }
+        val tally = replay("export-routine.jsonl.gz")
+        assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
+        assertTheRoutineWasUsed("export-routine.jsonl.gz", tally)
     }
 
     @Test fun theViewerFromARealBackupFileAgrees() {

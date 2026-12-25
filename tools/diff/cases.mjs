@@ -43,6 +43,17 @@
 //      cycle, tabs tapped while they are there and where they were, and
 //      other screens that the classic app draws over the routine's.
 //   T  the same from a real backup file, given with --export.
+//   L  the History screen: the whole app as in A, started mostly on the log
+//      of somebody who trains (weeks, months or years of it, a few sets, or
+//      weight changes and no set), a third of them in a time zone whose
+//      clocks are put forward and back, often within days of that, and some
+//      with days, weights, counts and ids that only an edited backup file
+//      could hold. Then mostly used: days opened and closed, the tile for
+//      the weight changes, Settings and the way back, deletes with the
+//      button that a swiped row shows, the Undo under any tab, time that
+//      passes midnight, sets logged under the screen, and the player opened
+//      over it and closed.
+//   K  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
@@ -70,6 +81,15 @@
 // the core makes in the same order, so they are compared as they are
 // written, to the last digit. Where the classic app has drawn another screen
 // over the routine's, the step says that and no more (`ro`).
+//
+// While the History tab is the chosen one, a step says everything that
+// stands on the History screen (readHistory): the three tiles, every square
+// of the heat map with the day and the count that it is titled with, every
+// day with its line and its chips, the exercises of the day that is open
+// with the six bars of each, or the weight changes month by month. Where a
+// step has drawn the grid over it, it says that and no more (`ho`). Days and
+// numbers are written there in the words of the device. The stand-in page
+// writes them in English (classic.mjs).
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -101,7 +121,13 @@
 // tap, after the step's wait, because the last hold of a série can end in
 // that wait. And while a série runs, time passes for four minutes at most
 // with the page awake: a clock that was stored with no end in sight would
-// tick four times a second all the way.
+// tick four times a second all the way. For the History screen: a set or a
+// weight change whose day is no text, over which the classic app breaks and
+// shows nothing, and a delete of a day or an exercise with a colon in its
+// name, which the classic app cannot find again by the address it gave the
+// row. The weight changes of a day that is odd are asked for all the same.
+// And a swipe itself: a row's delete button is tapped where it lies, under
+// the row. What a finger does to bring it out is no part of these cases.
 
 import { rng } from './rng.mjs';
 import { click, AS_IT_STANDS } from './classic.mjs';
@@ -125,6 +151,64 @@ export function hash(text) {
 
 // Time zones without daylight saving, with their minutes east of UTC.
 const ZONES = [['Etc/GMT+3', -180], ['Etc/GMT', 0], ['Etc/GMT-14', 840], ['Etc/GMT+12', -720], ['Asia/Kolkata', 330], ['Asia/Kathmandu', 345], ['Etc/GMT-1', 60]];
+
+// Zones whose clocks are put forward and back, where one day of the year has 23 hours and another 25. In Santiago
+// and in Cairo that happens at midnight, so one day of the year begins at one o'clock, and on Lord Howe it is half
+// an hour. The History screen counts from midnight to midnight, and in steps of 24 hours.
+const TURNING_ZONES = ['America/New_York', 'Europe/Lisbon', 'America/Santiago', 'Africa/Cairo', 'Australia/Lord_Howe'];
+
+const turnsKnown = new Map();
+
+/**
+ * What a zone's clocks were set to, and when: { first, turns }, the
+ * milliseconds east of UTC at the beginning of 1850, and then every moment
+ * at which that changed, as [the moment, the milliseconds from then on], up
+ * to 2060. Asked of this engine's own calendar, which is the one the classic
+ * app's code runs on here. The Kotlin tests have no calendar of the world's
+ * zones on every target, and are handed this table (zoneTable).
+ */
+function turnsOf(zone) {
+  if (turnsKnown.has(zone)) return turnsKnown.get(zone);
+  const before = process.env.TZ;
+  process.env.TZ = zone;
+  const east = ms => {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()) - ms;
+  };
+  const from = Date.UTC(1850, 0, 1);
+  const to = Date.UTC(2060, 0, 1);
+  const first = east(from);
+  const turns = [];
+  // Looked at every ten days: no zone of these lists goes forward and back within less.
+  for (let at = from, now = first; at < to; at += 10 * DAY) {
+    const next = east(at + 10 * DAY);
+    if (next === now) continue;
+    let low = at, high = at + 10 * DAY;
+    while (high - low > 1) { const middle = Math.floor((low + high) / 2); if (east(middle) === now) low = middle; else high = middle; }
+    turns.push([high, next]);
+    now = next;
+  }
+  if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+  const known = { first, turns };
+  turnsKnown.set(zone, known);
+  return known;
+}
+
+/** Every zone of the cases, one to a line: its name, its milliseconds east of UTC at first, and every turn as "moment:milliseconds". */
+export function zoneTable() {
+  return [...ZONES.map(([zone]) => zone), ...TURNING_ZONES].map(zone => {
+    const { first, turns } = turnsOf(zone);
+    return [zone, first, ...turns.map(([at, east]) => `${at}:${east}`)].join('\t');
+  });
+}
+
+/** How far a zone is from UTC at a moment, in minutes. */
+function eastAt(zone, ms) {
+  const { first, turns } = turnsOf(zone);
+  let east = first;
+  for (const [at, next] of turns) { if (at > ms) break; east = next; }
+  return east / 60000;
+}
 
 export const AGENTS = [
   ['Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1', 5],
@@ -174,7 +258,7 @@ function environment(r, classic, index) {
 }
 
 /** The calendar day of a moment, in the case's time zone unless another offset is given. */
-function dayOf(env, ms, off = env.offset) {
+function dayOf(env, ms, off = env.turning ? eastAt(env.zone, ms) : env.offset) {
   return new Date(ms + off * 60000).toISOString().slice(0, 10);
 }
 
@@ -560,6 +644,10 @@ class Recording {
       const routine = this.routinePage();
       if (routine === 'over') x.ro = 1;
       else if (routine) x.rp = this.text(JSON.stringify(routine));
+      // While the History screen shows: everything on it.
+      const history = this.historyPage();
+      if (history === 'over') x.ho = 1;
+      else if (history) x.hp = this.text(history);
       x.tb = this.text(JSON.stringify(this.barOnThePage()));
       if (this.viewerCases) {
         // What the viewer keeps, and while it is open what stands in it. Never a fingerprint: these are compared as numbers.
@@ -623,10 +711,30 @@ class Recording {
     if (this.inside.state.tab !== 'routine') return null;
     const html = String(this.viewEl().innerHTML);
     if (!/^\s*<div class="routine-wrap[ "]/.test(html)) {
-      if (!/^\s*<div class="(history-wrap|topbar)">/.test(html)) throw new Error(`under the Routine tab stands something that is not the routine, History or the grid: ${html.slice(0, 300)}`);
+      if (!/^\s*<div class="(history-wrap|settings-wrap|topbar)">/.test(html)) throw new Error(`under the Routine tab stands something that is not the routine, History or the grid: ${html.slice(0, 300)}`);
       return 'over';
     }
     return readRoutine(html, this.w.page.viewInPlace);
+  }
+
+  /**
+   * What stands on the History screen, as the text of its list, or null
+   * while another tab is the chosen one.
+   *
+   * One thing draws another screen over it: a tick on a tile, which the
+   * cases also make as a call of the app's function, on whatever screen the
+   * app is. It draws the grid. Until the History screen is drawn again this
+   * gives 'over', and nothing of the screen is compared.
+   */
+  historyPage() {
+    if (this.inside.state.tab !== 'history') return null;
+    const html = String(this.viewEl().innerHTML);
+    const inPlace = this.w.page.viewInPlace;
+    // The page is the same one until it is drawn again, and most steps draw nothing.
+    if (this.historyRead?.html === html && this.historyRead.inPlace === inPlace) return this.historyRead.list;
+    const list = /^\s*<div class="topbar">/.test(html) ? 'over' : JSON.stringify(readHistory(html, inPlace));
+    this.historyRead = { html, inPlace, list };
+    return list;
   }
 
   /** What the bar at the foot of the screen holds. */
@@ -919,7 +1027,7 @@ const DATA_STEPS = [
   }],
   [0.5, async (rec, r) => {
     const [zone, offset] = r.pick(ZONES);
-    await rec.step({ op: 'zone', zone, offset }, () => { rec.w.setZone(zone); rec.env.offset = offset; });
+    await rec.step({ op: 'zone', zone, offset }, () => { rec.w.setZone(zone); rec.env.offset = offset; rec.env.turning = false; });
   }],
   [0.6, async (rec, r) => {
     const [ua, touch] = r.pick(AGENTS);
@@ -1642,6 +1750,229 @@ export function readRoutine(html, inPlace = []) {
   for (const t of everyOne(g.rail, ROUTINE_RAIL, 'figures of what comes next')) page.push(['rail', t.img, t.label, t.side ?? '', t.now ? 1 : 0]);
   return page;
 }
+
+// ————— the History screen —————
+
+/**
+ * Reads a text from its beginning to its end, one piece after another. A
+ * piece is a pattern that has to match right where the last one ended, but
+ * for white space. So nothing on a page is passed over: what is not asked
+ * for stops the reading.
+ */
+class Reading {
+  constructor(text, what) {
+    this.text = text;
+    this.what = what;
+    this.at = 0;
+  }
+
+  /** The named groups of the piece if it stands here, and then it is read. Null if something else does. */
+  may(piece) {
+    piece.lastIndex = this.at;
+    const m = piece.exec(this.text);
+    if (!m) return null;
+    this.at = piece.lastIndex;
+    return m.groups ?? {};
+  }
+
+  /** The same for a piece that has to stand here. */
+  must(piece) {
+    const g = this.may(piece);
+    if (!g) throw new Error(`${this.what} holds something this does not read, at: ${this.text.slice(this.at, this.at + 400)}`);
+    return g;
+  }
+
+  /** Everything is read. */
+  end() {
+    if (this.text.slice(this.at).trim() !== '') throw new Error(`${this.what} holds more than this reads: ${this.text.slice(this.at, this.at + 400)}`);
+  }
+}
+
+/** A piece for Reading: its parts one after another, with any white space in front of each. */
+const piece = (...parts) => new RegExp(parts.map(p => `\\s*${p}`).join(''), 'y');
+
+// A drawing that is more than paths: the theme button's and the gear's.
+const SHAPES = '<svg [^>]*>(?:\\s*<(?:path|circle) [^>]*?(?:/>|></(?:path|circle)>))+\\s*</svg>';
+
+// The pieces of the History screen, as renderHistory, swipeRow and weightRowsHTML of js/app.js write them.
+const H = {
+  head: piece('<div class="h-head"><h2 class="h-title">(?<title>[^<]*)</h2>', '<div class="h-actions">',
+    '<button class="themebtn" data-act="theme" aria-label="(?<theme>[^"]*)" title="(?<themeTitle>[^"]*)">', SHAPES, '</button>',
+    '<button class="iconbtn" data-act="gear" aria-label="(?<gear>[^"]*)">', SHAPES, '</button>', '</div>', '</div>'),
+  nothing: piece('<div class="empty">(?<first>[^<]*)<br>(?<before>[^<]*)<b>(?<word>[^<]*)</b>(?<after>[^<]*)</div>'),
+  tiles: piece('<div class="h-tiles">',
+    '<button class="h-tile link (?<on>on)?" data-act="weights" aria-pressed="(?<pressed>true|false)">',
+    '<b class="sage">(?<added>[^<]*)</b><span>(?<addedOf>[^<]*)</span>', '<i class="t-chev (?<open>open)?">', DRAWING, '</i>', '</button>',
+    '<div class="h-tile"><b class="sage">(?<streak>[^<]*)</b><span>(?<streakOf>[^<]*)</span></div>',
+    '<div class="h-tile"><b>(?<sessions>[^<]*)</b><span>(?<sessionsOf>[^<]*)</span></div>', '</div>'),
+  heat: piece('<div class="h-card heat">',
+    '<div class="heat-top"><span>(?<since>[^<]*)</span>',
+    '<span class="heat-legend">(?<less>[^<]*)<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i>(?<more>[^<]*)</span>', '</div>',
+    '<div class="heat-heads"><span></span>(?<heads>(?:<span>[^<]*</span>){7})</div>', '<div class="heat-scroll"><div class="heat-grid">'),
+  week: piece('<span class="heat-mon">(?<label>[^<]*)</span>'),
+  cell: piece('<i class="l(?<level>[0-3])(?<future> fut)?" title="(?<title>[^"]*)"></i>'),
+  heatEnd: piece('</div></div>', '</div>'),
+  lab: piece('<div class="h-lab">(?<text>[^<]*)</div>'),
+  list: piece('<div class="h-card list">'),
+  close: piece('</div>'),
+  none: piece('<div class="empty sm">(?<before>[^<]*)(?:<b>(?<word>[^<]*)</b>(?<after>[^<]*))?</div>'),
+  // A row that can be swiped aside. The two addresses in it have to be the same one.
+  swipe: piece('<div class="swipe" data-target="(?<target>[^"]*)">', `<button class="swipe-del" data-del="(?<del>[^"]*)" aria-label="(?<says>[^"]*)">${DRAWING}</button>`, '<div class="swipe-body">'),
+  swipeEnd: piece('</div>', '</div>'),
+  day: piece('<button class="d-row(?<head> head)?" data-day="(?<day>[^"]*)">', '<span class="d-main"><b>(?<label>[^<]*)</b><small>(?<meta>[^<]*)</small></span>',
+    '<span class="d-chips">(?<chips>(?:<span class="d-chip">[^<]*</span>)*)(?<more><span class="d-chip d-more" hidden>…</span>)?</span>',
+    '<i class="d-chev(?<open> open)?">', DRAWING, '</i>', '</button>'),
+  open: piece('<div class="d-open">'),
+  xhead: piece('<div class="x-head">(?<label>[^<]*)</div>'),
+  ex: piece('<button class="x-row" data-xrow="(?<row>[^"]*)">', '<span class="x-main"><b>(?<name>[^<]*)</b><small>(?<detail>[^<]*)</small></span>',
+    '<span class="x-bars">(?<bars>(?:<i [^>]*></i>){6})</span>', '<span class="x-w">(?:<b>(?<kg>[^<]*)</b>)?</span>', '</button>'),
+  month: piece('<div class="h-lab sub">(?<title>[^<]*)</div>', '<div class="h-card list">'),
+  change: piece('<div class="w-row">', '<span class="x-main"><b>(?<name>[^<]*)</b><small>(?<line>[^<]*)</small></span>',
+    '<span class="x-w"><b>(?<change>[^<]*)</b><small><span class="wchip (?<way>up|down|flat)">(?<delta>[^<]*)</span></small></span>', '</div>'),
+};
+const H_CHIP = /<span class="d-chip">([^<]*)<\/span>/g;
+const H_BAR = /<i (?:class="(none)"|style="height:([^%"]*)%") title="([^"]*)"><\/i>/g;
+
+/** "day:2026-12-25" or "ex:2026-12-25:goblet-squat", in its parts. A day or an id with a colon in it cannot be told apart, and no case has one. */
+function targetParts(text) {
+  const parts = text.split(':');
+  if (parts.length !== (parts[0] === 'day' ? 2 : 3) || !['day', 'ex', 'wc'].includes(parts[0])) throw new Error(`a row of History has an address that is not known: ${text}`);
+  return parts;
+}
+
+/**
+ * Everything that stands on the History screen, in the order it stands
+ * there. Settings are a page of this screen that is not read yet: they are
+ * [["settings"]] and nothing more.
+ *
+ *   ["head", "History", "Toggle theme", "Settings"]
+ *
+ * and with nothing logged and no weight changed:
+ *
+ *   ["nothing", "No sets logged yet.", "Open any exercise and tap ", "Done", ", or run the Corpo routine."]
+ *
+ * otherwise:
+ *
+ *   ["tile", "+12.5", "kg · weight changes", 1 while the list below shows them]
+ *   ["tile", "3", "day streak"]  ["tile", "2", "sessions this week"]
+ *   ["heat", "Since Aug 2026", "less", "more", "M", "T", "W", "T", "F", "S", "S"]
+ *   ["week", "Aug" or "", [level, 1 if it is to come, "2026-08-03 · 3 sets"], and six more]      from the oldest on
+ *   ["lab", "Recent"]
+ *   ["day", day, "Today", "3 sets · 90 reps · 2,700 kg", ["Série E"], 0]      a day that is closed
+ *   ["day", day, "Today", …, 1]                                              the one that is open, and under it
+ *   ["xhead", "Série E · Lower body"]                                        only where the day has several of them
+ *   ["ex", day, exercise, name, "3 sets · 30 reps", [bar, five more], "42.5 kg" or ""]
+ *   ["lab", "Weight changes"]
+ *   ["month", "December 2026"]
+ *   ["change", "wc" or "ex", day, exercise, name, "Today · Série E", "40 → 42.5 kg", "up", "down" or "flat", "+2.5"]
+ *   ["none", text, "Done", text] or ["none", text]                           in place of an empty list
+ *
+ * A bar is [height, title]: the height in hundredths as the classic app
+ * wrote it, null where a browser takes none, and "none" for two months with
+ * no sets. What stands on a row to be swiped aside is known by its address,
+ * so a row says which day and which exercise it is about.
+ *
+ * What the app does to the page after it has drawn it is to measure it: how
+ * high five weeks are, and where the newest one is. That has no numbers
+ * here, where nothing is laid out, and is all that `inPlace` may hold.
+ *
+ * tests/classic-harness.test.cjs reads the same from a real page, element by
+ * element, and the Kotlin tests make the same from what the core says.
+ */
+export function readHistory(html, inPlace = []) {
+  const what = 'the History screen';
+  if (/^\s*<div class="settings-wrap">/.test(html)) return [['settings']];
+  const read = new Reading(html, what);
+  read.must(HISTORY_START);
+  const head = read.must(H.head);
+  if (head.themeTitle !== 'Theme') throw new Error(`the theme button of History is called "${head.themeTitle}"`);
+  const page = [['head', head.title, head.theme, head.gear]];
+
+  const nothing = read.may(H.nothing);
+  if (nothing) {
+    page.push(['nothing', nothing.first, nothing.before, nothing.word, nothing.after]);
+    read.must(H.close);
+    read.end();
+    if (inPlace.length) throw new Error(`${what} was changed in place with nothing on it: ${JSON.stringify(inPlace)}`);
+    return page;
+  }
+
+  const t = read.must(H.tiles);
+  const weights = !!t.on;
+  if (weights !== (t.pressed === 'true') || weights !== !!t.open) throw new Error(`the tile for the weight changes does not hang together: ${html.slice(0, 2000)}`);
+  page.push(['tile', t.added, t.addedOf, weights ? 1 : 0], ['tile', t.streak, t.streakOf], ['tile', t.sessions, t.sessionsOf]);
+
+  const heat = read.must(H.heat);
+  page.push(['heat', heat.since, heat.less, heat.more, ...[...heat.heads.matchAll(/<span>([^<]*)<\/span>/g)].map(m => m[1])]);
+  for (let week; (week = read.may(H.week));) {
+    const row = ['week', week.label];
+    for (let i = 0; i < 7; i++) {
+      const c = read.must(H.cell);
+      row.push([Number(c.level), c.future ? 1 : 0, c.title]);
+    }
+    page.push(row);
+  }
+  read.must(H.heatEnd);
+
+  /** A row that can be swiped aside: what it is about, and what `inner` reads in it. */
+  const swiped = inner => {
+    const s = read.must(H.swipe);
+    if (s.target !== s.del || s.says !== 'Delete') throw new Error(`a row of History does not hang together: ${s.target}, ${s.del}, ${s.says}`);
+    inner(targetParts(s.target));
+    read.must(H.swipeEnd);
+  };
+  const day = (d, open) => page.push(['day', d.day, d.label, d.meta, [...d.chips.matchAll(H_CHIP)].map(m => m[1]), open ? 1 : 0]);
+
+  page.push(['lab', read.must(H.lab).text]);
+  if (weights) {
+    for (let month; (month = read.may(H.month));) {
+      page.push(['month', month.title]);
+      while (!read.may(H.close)) {
+        swiped(([kind, d, ex]) => {
+          if (kind === 'day') throw new Error('a weight change that would delete a day');
+          const c = read.must(H.change);
+          page.push(['change', kind, d, ex, c.name, c.line, c.change, c.way, c.delta]);
+        });
+      }
+    }
+  } else if (read.may(H.list)) {
+    while (!read.may(H.close)) {
+      if (!read.may(H.open)) {
+        swiped(([kind, d]) => {
+          const row = read.must(H.day);
+          if (kind !== 'day' || row.day !== d || row.head || row.open || !row.more) throw new Error(`a closed day of History does not hang together: ${JSON.stringify(row)}`);
+          day(row, false);
+        });
+        continue;
+      }
+      const row = read.must(H.day);
+      if (!row.head || !row.open || row.more) throw new Error(`the open day of History does not hang together: ${JSON.stringify(row)}`);
+      day(row, true);
+      while (!read.may(H.close)) {
+        const label = read.may(H.xhead);
+        if (label) { page.push(['xhead', label.label]); continue; }
+        swiped(([kind, d, ex]) => {
+          const x = read.must(H.ex);
+          if (kind !== 'ex' || x.row !== `${d}|${ex}` || d !== row.day) throw new Error(`an exercise of a day does not hang together: ${d}, ${ex}, ${x.row}`);
+          const bars = [...x.bars.matchAll(H_BAR)].map(([, none, height, title]) => [none ? 'none' : takenWidth(height), title]);
+          if (bars.length !== 6) throw new Error(`the bars of an exercise are not read: ${x.bars}`);
+          page.push(['ex', d, ex, x.name, x.detail, bars, x.kg ?? '']);
+        });
+      }
+    }
+  }
+  const none = read.may(H.none);
+  if (none) page.push(none.word === undefined ? ['none', none.before] : ['none', none.before, none.word, none.after]);
+  read.must(H.close);
+  read.end();
+
+  // The stand-in page finds a square to measure on every page, also where a first day that is no day leaves no week. A
+  // browser finds none there and measures nothing, and neither can be seen.
+  const measured = inPlace.map(([part, key]) => `${part} ${key}`).join(', ');
+  if (measured !== '.heat-scroll i.getBoundingClientRect (), .heat-scroll.style maxHeight, .heat-scroll scrollTop') throw new Error(`${what} was changed in place in a way this does not read: ${measured}`);
+  return page;
+}
+const HISTORY_START = piece('<div class="history-wrap">');
 
 // The three tabs, as index.html has them.
 const BAR_TAB = /<button data-tab="(?<id>\w+)"(?: class="on")? aria-label="(?<says>[^"]*)">\s*<svg [^>]*>[\s\S]*?<\/svg>\s*<span>(?<label>[^<]*)<\/span>\s*<\/button>/g;
@@ -2657,6 +2988,319 @@ async function routineCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+// ————— family L: the History screen —————
+
+// A day as only an edited backup file could hold it, or a device whose calendar stood wrong. The classic app takes
+// a day apart at its hyphens and hands the three numbers to JavaScript's calendar, which counts on from a month or a
+// day that does not exist, and takes a year below 100 for one of the last century.
+const ODD_DAYS = [
+  'x', '', '2026-13-45', '2025-02-30', '2026-7-4', '2026-07', '2026--07', '2026-1e1-5', ' 2026-07-04', '2026-07-04T10', '2026-07-4.7',
+  'Infinity-1-1', '275760-09-12', '275760-09-14', '2031-05-05', '20260704', '2026-00-10', '2026-07-00', '2026-07-32', '2026-12-25-9', 'today',
+];
+// Days so long ago that the heat map has thousands of weeks. Rare, because each of its squares is read and compared.
+const ANCIENT_DAYS = ['0-1-1', '99-12-31', '1999-12-31', '1970-01-01'];
+
+// What a set can hold that the app never writes. Sums and ranges are JavaScript's: a text is joined on in one place and counted in the next.
+const ODD_SETS = {
+  v: ['12', ' 7', '1e1', 'many', '', null, true, [8], [1, 2], {}, 0, -3, 2.5, 0.1, 1e21, 123456.789, undefined],
+  w: ['42.5', ' 40 ', 'heavy', true, [40], {}, 0.1 + 0.2, -5, 1e6, 1234.5678, '0', '', 0.04],
+  mode: ['weird', undefined, null, 'Reps', '', 'time'],
+  ex: [7, null, undefined, 'x|y'],
+};
+
+/** The groups of the catalog that a session is made of: the séries of the gym, the blocks of stretching, and calisthenics. */
+function groupsOf(env) {
+  if (!env.groups) {
+    const by = new Map();
+    for (const e of env.data.EXERCISES) {
+      const key = `${e.cat}:${e.group ?? ''}`;
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(e);
+    }
+    env.groups = [...by.values()];
+  }
+  return env.groups;
+}
+
+/**
+ * The log of somebody who trains, with one session for each number of days
+ * ago in `back`: a série or two, or blocks of stretching, a few sets of
+ * each exercise, and weights that climb. Some of the new weights were set
+ * by hand first, which leaves a record of its own. Gives { log, wlog }.
+ */
+function someSessions(r, env, back) {
+  const log = [];
+  const wlog = [];
+  const weighs = {};
+  const groups = groupsOf(env);
+  // Most people have a few séries that they come back to.
+  const own = r.shuffle(groups).slice(0, r.between(2, 5));
+  for (const days of [...back].sort((a, b) => b - a)) {
+    let t = env.now - days * DAY - r.weighted([[3, r.int(3 * 3600000)], [1, r.int(20 * 3600000)]]);
+    const d = someDay(r, env, t);
+    const start = log.length;
+    for (const group of r.shuffle(own).slice(0, r.weighted([[6, 1], [3, 2], [1, 3]]))) {
+      for (const info of r.shuffle(group).slice(0, r.between(1, 4))) {
+        const mode = r.chance(0.93) ? info.mode : r.pick(['reps', 'time']);
+        const v = mode === 'reps' ? r.weighted([[3, info.mode === 'reps' ? info.target : 10], [2, r.between(3, 20)]]) : r.pick([30, 45, 60, 60, 90, 3600]);
+        const e = { ex: info.id, mode, v };
+        if (info.weight !== undefined && r.chance(0.95)) {
+          const from = weighs[info.id] ?? info.weight;
+          const to = r.chance(0.3) ? Math.max(0, from + r.pick([-5, -1, 0.5, 1, 1, 2.5, 2.5, 5])) : from;
+          if (to !== from && r.chance(0.5)) wlog.push({ t: t - 1000, d, ex: info.id, from, to });
+          weighs[info.id] = to;
+          if (to) e.w = to;
+        }
+        const sets = r.weighted([[6, info.sets ?? 3], [2, 1], [2, r.between(1, 4)]]);
+        for (let i = 0; i < sets; i++) {
+          const one = { t: t + i, d, ...e };
+          // Now and then the sets of an exercise are not alike.
+          if (r.chance(0.08)) one.v += r.pick([-2, -1, 1, 2]);
+          if (one.w && r.chance(0.04)) one.w += r.pick([-2.5, 2.5]);
+          log.push(one);
+        }
+        t += r.between(60000, 600000);
+      }
+    }
+    // The heat map changes its shade after 11 sets and after 23.
+    if (r.chance(0.12) && log.length > start) {
+      const wanted = r.pick([11, 12, 23, 24]);
+      while (log.length - start < wanted) log.push({ ...log[log.length - 1], t: log[log.length - 1].t + 1 });
+      log.length = start + wanted;
+    }
+  }
+  log.sort((a, b) => a.t - b.t);
+  wlog.sort((a, b) => a.t - b.t);
+  return { log, wlog };
+}
+
+/** Some numbers of days ago, each once: `n` of them within the last `most`. */
+function someDaysAgo(r, n, most) {
+  const out = new Set();
+  for (let i = 0; i < n; i++) out.add(r.between(0, most));
+  return [...out];
+}
+
+/** What a case of the History screen finds stored: { log, wlog, deleted }, or null to leave it as it came (initialState). */
+function someHistoryState(r, env) {
+  const how = r.weighted([[30, 'weeks'], [16, 'months'], [6, 'years'], [12, 'few'], [8, 'weights'], [5, 'nothing'], [18, 'as it comes']]);
+  if (how === 'as it comes') return null;
+  let back = [];
+  if (how === 'weeks') {
+    // A row of days without a gap, up to today or yesterday, and both sides of the seven days that the third tile counts.
+    const from = r.pick([0, 0, 1, 1, 2]);
+    back = [...Array.from({ length: r.between(0, 8) }, (_, i) => from + i), ...someDaysAgo(r, r.between(2, 9), 60), ...(r.chance(0.5) ? [6, 7] : [])];
+  } else if (how === 'months') back = someDaysAgo(r, r.between(10, 38), 250);
+  else if (how === 'years') back = someDaysAgo(r, r.between(35, 60), 900);
+  else if (how === 'few') back = someDaysAgo(r, r.between(1, 4), r.pick([3, 40, 400]));
+  const { log, wlog } = someSessions(r, env, [...new Set(back)]);
+  if (how === 'weights') wlog.push(...someWeightLog(r, env, r.between(1, 14)));
+  else if (how !== 'nothing' && r.chance(0.4)) wlog.push(...someWeightLog(r, env, r.between(1, 6)));
+  // A list in which every weight change was deleted again.
+  if (how === 'nothing' && r.chance(0.5)) wlog.push(...someWeightLog(r, env, 4).map(({ t, d, ex }) => ({ t, d, ex, deleted: true })));
+  // Several weights changed on one day: the heat map's other scale changes its shade after one and after three.
+  if (how !== 'nothing' && r.chance(0.35)) {
+    const t = env.now - r.int(30 * DAY);
+    const d = dayOf(env, t);
+    for (const ex of r.shuffle(env.gym).slice(0, r.pick([1, 2, 3, 4, 5]))) {
+      const from = someWeight(r, env.byId[ex]);
+      wlog.push({ t: t + wlog.length, d, ex, from, to: r.chance(0.1) ? from + 0.04 : from + r.pick([-5, -2.5, 1, 2.5, 7.25]) });
+    }
+  }
+  if (r.chance(0.22)) {
+    // What only an edited backup file could hold, in a few places.
+    for (let i = r.between(1, 5); i > 0; i--) {
+      const list = wlog.length && r.chance(0.3) ? wlog : log;
+      if (!list.length) break;
+      const e = r.pick(list);
+      if (r.chance(0.35)) {
+        const day = r.chance(0.02) ? r.pick(ANCIENT_DAYS) : r.pick(ODD_DAYS);
+        // A whole day of it, or one entry.
+        for (const x of r.chance(0.5) ? list.filter(o => o.d === e.d) : [e]) x.d = day;
+      } else if (list === wlog) {
+        e[r.pick(['from', 'to'])] = r.pick([...ODD_SETS.w, null, undefined]);
+      } else {
+        const what = r.weighted([[4, 'v'], [4, 'w'], [2, 'mode'], [1, 'ex']]);
+        const value = r.pick(ODD_SETS[what]);
+        for (const x of r.chance(0.5) ? list.filter(o => o.d === e.d && o.ex === e.ex) : [e]) x[what] = value;
+      }
+    }
+  }
+  wlog.sort((a, b) => a.t - b.t);
+  return { log, wlog, deleted: someDeleted(r, env, log) };
+}
+
+/** The address of a thing that can be deleted, unless the classic app could not find it by that address: its parts are held apart by colons. */
+const nameable = e => typeof e.d === 'string' && typeof e.ex === 'string' && !e.d.includes(':') && !e.ex.includes(':');
+
+/** Everything that can be tapped on the History screen, read from the HTML the classic app drew. */
+function historyButtons(rec) {
+  if (rec.inside.state.tab !== 'history') return { days: [], deletes: [], acts: [] };
+  const html = String(rec.viewEl().innerHTML);
+  const every = pattern => [...html.matchAll(pattern)].map(m => m[1]);
+  return { days: every(/ data-day="([^"]*)"/g), deletes: every(/ data-del="([^"]*)"/g), acts: every(/<button\b[^>]* data-act="([\w-]+)"/g) };
+}
+
+/**
+ * A tap on the History screen: on a day ("day"), on the tile for the weight
+ * changes ("weights"), on the gear ("gear"), on Settings' way back ("back"),
+ * or on the button that a row shows once it is swiped aside ("del").
+ * Whether it is there is asked at the moment of the tap. If it is not, the
+ * step is marked absent and nothing is sent.
+ */
+async function tapHistory(rec, act, address) {
+  const op = { op: 'h', act };
+  if (act === 'day') op.d = address;
+  if (act === 'del') { op.target = address; rec.w.page.lastUndo = null; }
+  const done = await rec.step(op, async () => {
+    // The gear and the way back put the page to its top. For 140 ms after a tab has put it where it was left, the
+    // classic app would put it there again: the cases wait that out, as they do before a scroll.
+    if ((act === 'gear' || act === 'back') && rec.inside.restoringScroll) await rec.w.advance(141);
+    const { days, deletes, acts } = historyButtons(rec);
+    const view = rec.viewEl();
+    const tap = hits => {
+      const stood = rec.w.scrollY;
+      rec.w.page.fire(view, 'click', click(view, hits));
+      // A page that is put somewhere else hears of it, as it does when a finger has moved it.
+      if (rec.w.scrollY !== stood) rec.w.scroll(rec.w.scrollY);
+    };
+    if (act === 'day' && days.includes(address)) tap({ '[data-day]': { dataset: { day: address } } });
+    else if (act === 'del' && deletes.includes(address)) tap({ '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: address } } });
+    else if (act === 'weights' && acts.includes('weights')) tap({ 'button[data-act]': { dataset: { act: 'weights' } } });
+    else if (act === 'gear' && acts.includes('gear')) tap({ 'button[data-act]': { dataset: { act: 'gear' } } });
+    else if (act === 'back' && acts.includes('h-back')) tap({ 'button[data-act]': { dataset: { act: 'h-back' } } });
+    else op.absent = true;
+  });
+  // A delete that removed something shows a toast with Undo, which stays until something else is said.
+  if (act === 'del' && done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+/** The Undo in the message at the foot, for the last thing that was deleted. */
+async function undoDelete(rec) {
+  const { from, run } = rec.undo;
+  rec.undo = null;
+  await rec.step({ op: 'undo', from }, () => { run(); });
+}
+
+/** One step of a case on the History screen. */
+async function historyStep(rec, r, env) {
+  const i = rec.inside;
+  if (i.player.open) {
+    // Closed under the History tab the player draws History again, with the sets that were logged in it.
+    return r.chance(0.45) ? press(rec, { act: 'close' }) : playerStep(rec, r, env);
+  }
+  const roll = r.float();
+  if (rec.undo && r.chance(0.22)) return undoDelete(rec);
+  if (i.state.tab !== 'history') {
+    if (!rec.tabsShowing()) return rec.step({ op: 'r', act: 'exit' }, () => { rec.f.routine.exports.routineControl('exit'); });
+    if (roll < 0.72) return tab(rec, 'history');
+    if (roll < 0.8) return tab(rec, r.pick(['exercises', 'routine']));
+    if (roll < 0.87) return scrollStep(rec, r);
+    if (roll < 0.91) return tapHistory(rec, r.pick(['weights', 'gear', 'back', 'day']), dayOf(env, rec.w.now));
+    return rec.gridShowing() ? gridStep(rec, r, env) : passTime(rec, r);
+  }
+
+  if (roll < 0.05) return r.weighted(DATA_STEPS)(rec, r, env);
+  if (roll < 0.1) {
+    // Something is logged while the screen stands there, as by another device: it shows when the screen is drawn again.
+    const info = r.pick(r.pick(groupsOf(env)));
+    const entry = { ex: info.id, mode: info.mode, v: info.target };
+    if (info.weight !== undefined) entry.w = info.weight + r.pick([0, 0, 2.5, -2.5]);
+    await rec.step({ op: 'logSets', entry, n: info.sets ?? 3 }, () => { rec.store.logSets(rec.w.value(JSON.stringify(entry)), info.sets ?? 3); });
+    return r.chance(0.6) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.17) {
+    // Time goes by, often past midnight: what was "Today" is "Yesterday" once the screen is drawn again.
+    const ms = r.weighted([[4, r.between(1, 90000)], [3, r.between(1, 30) * 3600000], [2, r.between(1, 9) * DAY - r.int(DAY)], [1, r.between(10, 70) * DAY]]);
+    await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+    return r.chance(0.6) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.22) return scrollStep(rec, r);
+  if (roll < 0.27) return tab(rec, 'history');
+  if (roll < 0.31) return tab(rec, r.pick(['exercises', 'routine']));
+  if (roll < 0.325) return themeButton(rec);
+  if (roll < 0.34) {
+    const ex = r.pick(env.favorites);
+    return rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
+  }
+
+  const { days, deletes, acts } = historyButtons(rec);
+  if (roll < 0.365) {
+    // What is not there now. Nothing may happen.
+    const gone = existing(rec, 'log').filter(e => typeof e.d === 'string' && !days.includes(e.d)).map(e => e.d);
+    const absent = [['day', gone.length && r.chance(0.6) ? r.pick(gone) : 'nope'], ...['weights', 'gear', 'back'].filter(a => !acts.includes(a === 'back' ? 'h-back' : a)).map(a => [a])];
+    return tapHistory(rec, ...r.pick(absent));
+  }
+  if (roll < 0.385) {
+    // An exercise of a day is opened in the player, among the others of that day, as the day's own card will do.
+    const e = existing(rec, 'log').filter(nameable).filter(x => env.byId[x.ex]);
+    if (e.length) {
+      const one = r.pick(e);
+      const ids = [...new Set(e.filter(x => x.d === one.d).map(x => x.ex))];
+      const idx = ids.indexOf(one.ex);
+      return rec.step({ op: 'open', list: ids, idx }, () => { rec.inside.openPlayer(ids, idx); });
+    }
+  }
+  if (acts.includes('h-back')) return r.chance(0.75) ? tapHistory(rec, 'back') : tab(rec, r.pick(['history', 'exercises']));
+
+  const kind = r.weighted([[days.length ? 9 : 0, 'day'], [deletes.length ? 6 : 0, 'del'], [acts.includes('weights') ? (i.state.hView === 'weights' ? 5 : 3) : 0, 'weights'], [1.2, 'gear'], [0.5, 'other del']]);
+  // Mostly one of the days at the top of the list, and often the one that is open.
+  if (kind === 'day') return tapHistory(rec, 'day', r.weighted([[5, r.pick(days.slice(0, 5))], [2, r.pick(days)], [days.includes(i.state.openDay) ? 3 : 0, i.state.openDay]]));
+  if (kind === 'del') {
+    // An exercise of the open day more often than a whole day.
+    const target = r.weighted(deletes.map(t => [t.startsWith('day:') ? 1 : 3, t]));
+    const done = await tapHistory(rec, 'del', target);
+    if (rec.undo && r.chance(0.35)) return undoDelete(rec);
+    return done;
+  }
+  if (kind === 'weights') return tapHistory(rec, 'weights');
+  if (kind === 'gear') return tapHistory(rec, 'gear');
+  // The function behind the delete button, called for something that no row on the screen is about.
+  const from = existing(rec, r.pick(['log', 'wlog'])).filter(nameable);
+  const e = from.length ? r.pick(from) : { d: dayOf(env, rec.w.now), ex: r.pick(env.favorites) };
+  const target = r.pick([`day:${e.d}`, `ex:${e.d}:${e.ex}`, `wc:${e.d}:${e.ex}`]);
+  rec.w.page.lastUndo = null;
+  const done = await rec.step({ op: 'del', target }, () => { rec.inside.deleteTarget(target); });
+  if (done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+async function historySteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    if (r.chance(0.012)) {
+      if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+      await rec.load();
+      continue;
+    }
+    await historyStep(rec, r, env);
+  }
+}
+
+async function historyCase(classic, r, env, id, options) {
+  if (r.chance(0.3)) {
+    // A zone whose clocks turn, and half the time within days of such a turn.
+    env.zone = r.pick(TURNING_ZONES);
+    env.turning = true;
+    const near = turnsOf(env.zone).turns.map(([at]) => at).filter(at => at > Date.UTC(2024, 0, 1) && at < Date.UTC(2031, 0, 1));
+    if (r.chance(0.6)) env.now = r.pick(near) + r.weighted([[3, r.int(9 * DAY)], [2, r.int(60 * DAY)], [1, r.between(-2, 2) * 3600000]]);
+    env.offset = eastAt(env.zone, env.now);
+  }
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  const state = someHistoryState(r, env);
+  if (state) {
+    for (const [k, v] of Object.entries(state)) {
+      const key = `exercises.${k}`;
+      if (v.length || r.chance(0.5)) rec.initial[key] = JSON.stringify(v); else delete rec.initial[key];
+    }
+    rec.w.storage.map.clear();
+    for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  }
+  await rec.load();
+  await historySteps(rec, r, env, r.between(25, 70));
+  return rec.finish();
+}
+
 /**
  * Every hold and rest of all four séries with the clock ticking as it does in
  * the app, four times a second. With `reloads`, the page also goes away and
@@ -2720,7 +3364,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || env.index % 2 === 1;
+  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || !!options.history || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose, viewer: !!options.viewer });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -2745,6 +3389,7 @@ async function backupCase(classic, r, env, id, options) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
     if (options.routine) await routineSteps(rec, r, env, r.between(25, 80));
+    else if (options.history) await historySteps(rec, r, env, r.between(25, 70));
     else if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
     else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
@@ -2773,7 +3418,7 @@ async function madeBackup(classic, r, env) {
 
 const FAMILY_SALT = {
   S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
-  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19,
+  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19, L: 0x428a2f99, K: 0x71374491,
 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
@@ -2789,9 +3434,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'P') return playerCase(classic, r, env, id, options);
   if (family === 'V') return viewerCase(classic, r, env, id, options);
   if (family === 'R') return routineCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W' || family === 'T') {
+  if (family === 'L') return historyCase(classic, r, env, id, options);
+  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W' || family === 'T' || family === 'K') {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T', history: family === 'K' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

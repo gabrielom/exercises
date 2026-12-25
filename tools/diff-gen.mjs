@@ -8,10 +8,13 @@
 //
 //   node tools/diff-gen.mjs --out <folder> [--fixture <file.kt>]
 //                           [--cases 10000] [--seed 1] [--export <backup.json>]
+//                           [--helpers <one for each processor>]
 //   node tools/diff-gen.mjs --explain <case id> [--seed 1]
 //
 // Gradle runs it before the core's tests (task generateDiffCases), so nothing
-// here is checked in. It needs Node 20 or newer and nothing else.
+// here is checked in. It needs Node 20 or newer and nothing else. The cases are
+// made in several processes (tools/diff/helper.mjs) and written in their order:
+// the files are the same, byte for byte, with one helper and with eight.
 //
 // What it writes:
 //   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine screen writes
@@ -35,11 +38,14 @@
 // --explain prints one case with every text in full instead of fingerprints:
 // what to read when a Kotlin test names a case that disagrees.
 
+import { fork } from 'node:child_process';
 import { createWriteStream, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { dirname, join } from 'node:path';
 import { createGzip } from 'node:zlib';
 import { pipeline } from 'node:stream/promises';
 import { Readable } from 'node:stream';
+import { fileURLToPath } from 'node:url';
 import { rng } from './diff/rng.mjs';
 import { valueVectors } from './diff/values.mjs';
 import { loadClassic } from './diff/classic.mjs';
@@ -64,7 +70,7 @@ if (explain) {
 
 const out = opt('out');
 if (!out) {
-  console.error('usage: node tools/diff-gen.mjs --out <folder> [--fixture <file.kt>] [--cases 10000] [--seed 1] [--export <backup.json>]');
+  console.error('usage: node tools/diff-gen.mjs --out <folder> [--fixture <file.kt>] [--cases 10000] [--seed 1] [--export <backup.json>] [--helpers <n>]');
   process.exit(2);
 }
 const cases = Number(opt('cases', '10000'));
@@ -73,6 +79,51 @@ const exportFile = opt('export');
 const started = Date.now();
 
 mkdirSync(out, { recursive: true });
+
+/** The processes that the cases are made in. Each makes a run of them at a time, and takes the next run that is waiting. */
+const helpers = (() => {
+  const count = Math.max(1, Number(opt('helpers', availableParallelism())));
+  const waiting = [];
+  const idle = [];
+  const give = () => {
+    while (idle.length && waiting.length) {
+      const helper = idle.pop();
+      helper.job = waiting.shift();
+      helper.send(helper.job.run);
+    }
+  };
+  const all = Array.from({ length: count }, () => {
+    const helper = fork(fileURLToPath(new URL('./diff/helper.mjs', import.meta.url)), [String(seed), ...(exportFile ? [exportFile] : [])], { serialization: 'advanced' });
+    helper.on('message', ({ made, failed }) => {
+      const { yes, no } = helper.job;
+      helper.job = null;
+      if (failed) no(new Error(failed));
+      else yes(made);
+      idle.push(helper);
+      give();
+    });
+    // One that ends before it was sent home has broken. Its run cannot come any more, and neither can the files.
+    helper.on('exit', (code, signal) => {
+      if (code === 0) return;
+      console.error(`a helper of the generator ended by itself (${signal ?? code})`);
+      process.exit(1);
+    });
+    return helper;
+  });
+  idle.push(...all);
+  return {
+    count,
+    make(run) {
+      const made = new Promise((yes, no) => waiting.push({ run, yes, no }));
+      // It is waited for in its turn. Until then a failure is nobody's news.
+      made.catch(() => {});
+      give();
+      return made;
+    },
+    /** With nobody left to talk to, a helper ends. */
+    end: () => all.forEach(helper => helper.disconnect()),
+  };
+})();
 
 // The classic app's own ways of writing a time, from a page that is opened for nothing else. The routine's are
 // not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
@@ -99,23 +150,32 @@ writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
 const summary = { seed, values: values.length, cut: 0 };
 const built = { cases: [], corpo: [] };
 
-/** Makes `count` cases of one family and writes them as one gzipped line each. */
-async function family(letter, count, file, options = {}) {
+/** How many cases a helper makes at a time, and how many such runs for each helper may lie ready before they are written. */
+const RUN = 16;
+const AHEAD = 4;
+
+/** Makes `count` cases of one family and writes them, in their order, as one gzipped line each. */
+async function family(letter, count, file, { keep, fromBackup = false } = {}) {
   let steps = 0;
   let made = 0;
   async function* lines() {
-    for (let n = 0; n < count; n++) {
-      const c = await makeCase(classic, seed, letter, n, options);
-      if (c.cut) {
-        // The classic app itself broke here. The steps before it still count.
-        summary.cut += 1;
-        if (summary.cut <= 5) console.error(`case ${c.id} was cut short: ${c.cut}`);
+    const runs = [];
+    for (let from = 0; from < count || runs.length;) {
+      while (from < count && runs.length < helpers.count * AHEAD) {
+        runs.push(helpers.make({ letter, from, to: Math.min(from + RUN, count), fromBackup }));
+        from += RUN;
       }
-      steps += c.ops.length;
-      made += 1;
-      const line = JSON.stringify(c);
-      options.keep?.(c, line);
-      yield line + '\n';
+      for (const c of await runs.shift()) {
+        if (c.cut) {
+          // The classic app itself broke here. The steps before it still count.
+          summary.cut += 1;
+          if (summary.cut <= 5) console.error(`case ${c.id} was cut short: ${c.cut}`);
+        }
+        steps += c.steps;
+        made += 1;
+        keep?.(c, c.line);
+        yield c.line + '\n';
+      }
     }
   }
   await pipeline(Readable.from(lines()), createGzip({ level: 6 }), createWriteStream(join(out, file)));
@@ -145,13 +205,14 @@ await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
-  const backup = readFileSync(exportFile, 'utf8');
-  await family('E', 40, 'export.jsonl.gz', { backup });
-  await family('H', 40, 'export-grid.jsonl.gz', { backup });
-  await family('Q', 40, 'export-player.jsonl.gz', { backup });
-  await family('W', 40, 'export-viewer.jsonl.gz', { backup });
-  await family('T', 40, 'export-routine.jsonl.gz', { backup });
+  const fromBackup = true;
+  await family('E', 40, 'export.jsonl.gz', { fromBackup });
+  await family('H', 40, 'export-grid.jsonl.gz', { fromBackup });
+  await family('Q', 40, 'export-player.jsonl.gz', { fromBackup });
+  await family('W', 40, 'export-viewer.jsonl.gz', { fromBackup });
+  await family('T', 40, 'export-routine.jsonl.gz', { fromBackup });
 }
+helpers.end();
 
 if (fixture) {
   const small = valueVectors(rng(seed + 1), 10, own);

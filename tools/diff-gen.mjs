@@ -17,13 +17,15 @@
 // the files are the same, byte for byte, with one helper and with eight.
 //
 // What it writes:
-//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine screen writes
+//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine and History screens write
+//   <folder>/zones.tsv         the time zones of the cases: when their clocks were set, and to what
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
 //   <folder>/player.jsonl.gz   cases on the player: another tenth of --cases
 //   <folder>/viewer.jsonl.gz   cases on the image viewer: another tenth of --cases
 //   <folder>/routine.jsonl.gz  cases on the Routine screen: another tenth of --cases
+//   <folder>/history.jsonl.gz  cases on the History screen: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
@@ -31,6 +33,7 @@
 //   <folder>/export-player.jsonl.gz  only with --export: the player, starting from that backup file
 //   <folder>/export-viewer.jsonl.gz  only with --export: the image viewer, starting from that backup file
 //   <folder>/export-routine.jsonl.gz  only with --export: the Routine screen, starting from that backup file
+//   <folder>/export-history.jsonl.gz  only with --export: the History screen, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly)
@@ -49,7 +52,7 @@ import { fileURLToPath } from 'node:url';
 import { rng } from './diff/rng.mjs';
 import { valueVectors } from './diff/values.mjs';
 import { loadClassic } from './diff/classic.mjs';
-import { makeCase } from './diff/cases.mjs';
+import { makeCase, zoneTable } from './diff/cases.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -146,6 +149,8 @@ const own = await (async () => {
 // The low layer. Its size follows the number of cases, so a quick run stays quick.
 const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)), own);
 writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
+const zones = zoneTable();
+writeFileSync(join(out, 'zones.tsv'), zones.join('\n') + '\n');
 
 const summary = { seed, values: values.length, cut: 0 };
 const built = { cases: [], corpo: [] };
@@ -202,6 +207,7 @@ await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall('G', Math.min(40
 await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall('P', Math.min(30, Math.ceil(gridCases / 10)), 14000) });
 await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall('V', Math.min(8, Math.ceil(gridCases / 10)), 30000) });
 await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min(20, Math.ceil(gridCases / 10)), 30000) });
+await family('L', gridCases, 'history.jsonl.gz', { keep: keepSmall('L', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
@@ -211,13 +217,14 @@ if (exportFile) {
   await family('Q', 40, 'export-player.jsonl.gz', { fromBackup });
   await family('W', 40, 'export-viewer.jsonl.gz', { fromBackup });
   await family('T', 40, 'export-routine.jsonl.gz', { fromBackup });
+  await family('K', 40, 'export-history.jsonl.gz', { fromBackup });
 }
 helpers.end();
 
 if (fixture) {
   const small = valueVectors(rng(seed + 1), 10, own);
   mkdirSync(dirname(fixture), { recursive: true });
-  writeFileSync(fixture, kotlinFixture({ values: small, cases: built.cases, corpo: built.corpo }));
+  writeFileSync(fixture, kotlinFixture({ values: small, zones, cases: built.cases, corpo: built.corpo }));
   summary.fixture = {
     values: small.length, cases: built.cases.length, corpo: built.corpo.length,
     families: Object.fromEntries(Object.entries(kept).map(([letter, its]) => [letter, its.holds])),

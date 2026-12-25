@@ -16,6 +16,7 @@
 //                   where its box stands under the transform the app gave it
 //   sound, haptics  recorded instead of played
 //   the gist        one text in memory instead of GitHub
+//   the language    English, whatever this machine speaks
 //
 // Nothing in the classic files is edited. Two things are done to their text so
 // that they can run as functions: an `import` line becomes a constant that
@@ -52,6 +53,8 @@ export const INSIDE = {
     'filteredList', 'gridCells', 'subchipsInner', 'groupMem', 'scrollMem', 'curScrollKey', 'restoringScroll', 'setTheme',
     // The image viewer: what it keeps between two events.
     'vw',
+    // The History screen: how it reads a stored day, and how it writes one.
+    'dateOf', 'monthIdx', 'monthName', 'agoDay', 'dayLabel', 'deltaChip',
   ],
 };
 
@@ -95,11 +98,11 @@ function surelyAbsent(html, selector) {
   if (typeof html !== 'string') return false;                 // nothing is known about what is inside
   const asked = String(selector).replace(/:not\([^)]*\)/g, '').replace(/\[[^\]]*\]/g, '');
   if (asked.includes(',')) return false;
-  for (const [, kind, name] of asked.matchAll(/([.#])([\w-]+)/g)) {
-    const there = kind === '#'
-      ? html.includes(`id="${name}"`)
-      : new RegExp(`class="[^"]*(?<![\\w-])${name}(?![\\w-])`).test(html);
-    if (!there) return true;
+  for (const [, name] of asked.matchAll(/#([\w-]+)/g)) if (!html.includes(`id="${name}"`)) return true;
+  // Classes that are asked for in one breath (".swipe.open") have to stand on one element.
+  for (const [together] of asked.matchAll(/(?:\.[\w-]+)+/g)) {
+    const each = together.slice(1).split('.').map(name => `(?=[^"]*(?<![\\w-])${name}(?![\\w-]))`).join('');
+    if (!new RegExp(`class="${each}`).test(html)) return true;
   }
   return false;
 }
@@ -498,6 +501,32 @@ export function loadClassic() {
       constructor(...args) { if (args.length === 0) super(__now()); else super(...args); }
       static now() { return __now(); }
     };
+  })()`, g);
+  // A day and a number are written in the words of the device. Here that is English, on whatever machine the
+  // cases are made: the app names no language, and one that is not named is this one. The engine makes a formatter
+  // anew at every such call, which was half the time that the History screen's cases took. Here one is made for
+  // each way of writing and each time zone, and it writes the same.
+  g.__zone = () => world?.zone ?? '';
+  vm.runInContext(`(() => {
+    const made = new Map();
+    const formatter = (kind, language, how) => {
+      if (language !== undefined && !(Array.isArray(language) && !language.length)) throw new Error('js/app.js names a language');
+      const key = kind + ' ' + __zone() + ' ' + JSON.stringify(how);
+      if (!made.has(key)) made.set(key, new Intl[kind]('en-US', how));
+      return made.get(key);
+    };
+    const date = (d, language, how) => {
+      const f = formatter('DateTimeFormat', language, how);
+      return Number.isNaN(d.getTime()) ? 'Invalid Date' : f.format(d);
+    };
+    Date.prototype.toLocaleDateString = function (language, how) { return date(this, language, how); };
+    // With nothing said of how, a formatter writes a day and no time. The app always says how it wants a time.
+    Date.prototype.toLocaleTimeString = function (language, how) {
+      if (!how) throw new Error('js/app.js writes a time and does not say how');
+      return date(this, language, how);
+    };
+    Date.prototype.toLocaleString = () => { throw new Error('js/app.js writes a moment in a way the stand-in page does not know'); };
+    Number.prototype.toLocaleString = function (language, how) { return formatter('NumberFormat', language, how).format(this); };
   })()`, g);
   // Every Math.random() is written down: the classic app builds a new device's id from one.
   g.__random = () => { const x = world.random(); world.randoms.push(x); return x; };

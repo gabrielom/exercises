@@ -1127,6 +1127,23 @@ test('a tap on a tile opens the player, which stands as the classic app\'s does 
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
   await expect(button(page, 'Undo today’s set of ' + last), 'its button goes back to the list, where the last exercise is ticked').toHaveCount(1);
 
+  // ————— a tile under a finger —————
+  // A tile is drawn a little smaller while it is pressed, and its figure and
+  // its tick then stand between the screen's pixels. A picture whose edge is
+  // smoothed there is a kind of drawing of its own, which the browser would
+  // build at the first press of a visit, while the finger is down.
+  const pressedTile = await tileOf(page, (await settledTiles(page))[0][0]).boundingBox();
+  const itsPlace = { x: Math.round(pressedTile.x), y: Math.round(pressedTile.y), width: Math.round(pressedTile.width), height: Math.round(pressedTile.height) };
+  const unpressed = await drawnFine(page, itsPlace), kindsBefore = (await kindsOfDrawing(page)).length;
+  await page.mouse.move(pressedTile.x + pressedTile.width / 2, pressedTile.y + pressedTile.height - 18);
+  await page.mouse.down();
+  await expect.poll(async () => apart(await drawnFine(page, itsPlace), unpressed), { message: 'a tile is drawn smaller while it is pressed: this test can see a pressed tile' }).toBeGreaterThan(0.5);
+  expect.soft((await kindsOfDrawing(page)).length - kindsBefore, 'a tile that is drawn smaller under a finger asks the browser for no new kind of drawing').toBe(0);
+  // The press lifts beside the tile, which is no tap.
+  await page.mouse.move(pressedTile.x + pressedTile.width / 2, pressedTile.y + pressedTile.height + 60, { steps: 3 });
+  await page.mouse.up();
+  await expect.poll(async () => apart(await drawnFine(page, itsPlace), unpressed), { message: 'lifted beside the tile, the press is no tap: the tile is drawn as before, and nothing has opened over it' }).toBe(0);
+
   // ————— the kinds of drawing, after all of it —————
   const kinds = await kindsOfDrawing(page);
   expect.soft(kinds.length, 'through the grid and every state of the player the app asked the browser for five kinds of drawing in all: ' + JSON.stringify(kinds.map(Math.round))).toBeLessThanOrEqual(5);
@@ -1265,6 +1282,18 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   const running = await clocks();
   expect(running.app, 'a second later both show a second less').toBe(running.classic);
   expect(seconds(running.app)).toBe(seconds(begun.app) - 1);
+  // A browser lets a page start its sound inside a touch, and a countdown
+  // runs out by itself. So the tap that opened the player has woken the
+  // sound: the app looks once a second while something counts down, and
+  // what it saw is that sound runs before anything has chimed.
+  const woken = await page.evaluate(() => globalThis.__exv2.values.effects || {});
+  expect.soft([woken.sound, woken.chimes], 'the tap that opened the player has woken the sound, before anything chimed').toEqual(['running', 0]);
+  // And at each of those looks it notes what the browser has answered to
+  // the wish that the screen stay on: a test browser refuses, a phone holds
+  // it, and neither says nothing while a countdown runs.
+  const answered = /^(held|asking|refused \(.+\))$/;
+  expect.soft(woken.screenWhileCounting && woken.screenWhileCounting.length, 'while the countdown runs the app notes what the browser answers to the wish that the screen stay on').toBeGreaterThan(0);
+  for (const answer of woken.screenWhileCounting || []) expect.soft(answer, 'an answer of the browser\'s').toMatch(answered);
 
   // ————— a tap holds it —————
   await onBoth(page, beside, '[data-p="pausetime"]', button(page, 'Pause or resume'));
@@ -1382,7 +1411,7 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await openPanel(page);
   const panel = await panelText(page);
   expect.soft(panel, 'the chime at the end of the countdown').toMatch(/Chimes\s*\d+ chimes? · /);
-  expect.soft(panel, 'and what the browser answered to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*\S/);
+  expect.soft(panel, 'and what the browser answered to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*(held|asking|refused \()/);
   await closePanel(page);
   expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
   expect.soft(seen.errors, 'no page errors').toEqual([]);

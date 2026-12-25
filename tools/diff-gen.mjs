@@ -14,18 +14,20 @@
 // here is checked in. It needs Node 20 or newer and nothing else.
 //
 // What it writes:
-//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, and times as the classic app writes them
+//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine screen writes
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
 //   <folder>/player.jsonl.gz   cases on the player: another tenth of --cases
 //   <folder>/viewer.jsonl.gz   cases on the image viewer: another tenth of --cases
+//   <folder>/routine.jsonl.gz  cases on the Routine screen: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
 //   <folder>/export-grid.jsonl.gz  only with --export: the Exercises screen, starting from that backup file
 //   <folder>/export-player.jsonl.gz  only with --export: the player, starting from that backup file
 //   <folder>/export-viewer.jsonl.gz  only with --export: the image viewer, starting from that backup file
+//   <folder>/export-routine.jsonl.gz  only with --export: the Routine screen, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly)
@@ -72,11 +74,26 @@ const started = Date.now();
 
 mkdirSync(out, { recursive: true });
 
-// The classic app's own way of writing a time, from a page that is opened for nothing else.
-const { fmtTime } = (await new classic.World({ now: 0 }).load()).app.exports;
+// The classic app's own ways of writing a time, from a page that is opened for nothing else. The routine's are
+// not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
+const own = await (async () => {
+  const world = new classic.World({ now: 0 });
+  const files = await world.load();
+  const { fmtLong, fmtLeft, agoShort } = files.routine.inside;
+  return {
+    fmtTime: files.app.exports.fmtTime,
+    fmtLong,
+    fmtLeft,
+    agoShort(now, stored) {
+      world.enter();
+      world.now = now;
+      return agoShort(typeof stored === 'string' ? world.value(stored) : stored);
+    },
+  };
+})();
 
 // The low layer. Its size follows the number of cases, so a quick run stays quick.
-const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)), fmtTime);
+const values = valueVectors(rng(seed), Math.max(10, Math.round(cases / 4)), own);
 writeFileSync(join(out, 'values.tsv'), values.join('\n') + '\n');
 
 const summary = { seed, values: values.length, cut: 0 };
@@ -107,19 +124,24 @@ async function family(letter, count, file, options = {}) {
 
 const dataCases = Math.round(cases * 0.6);
 const appCases = cases - dataCases;
-// The Kotlin fixture takes the first small cases of each family.
-const keepSmall = (most, longest) => {
-  let kept = 0;
+// The Kotlin fixture takes the first small cases of each family: those that are no longer than a number of
+// characters, which is the family's own. A field that is new in every step makes every case longer, and a
+// family whose cases have grown past its number drops out of the fixture without a word, while the others
+// fill the count. So what the fixture holds of each family is written into the summary, and looked at below.
+const kept = {};
+const keepSmall = (letter, most, longest) => {
+  const its = kept[letter] = { holds: 0, most, longest };
   return (c, line) => {
-    if (fixture && kept < most && line.length <= longest && !c.cut) { built.cases.push(line); kept += 1; }
+    if (fixture && its.holds < most && line.length <= longest && !c.cut) { built.cases.push(line); its.holds += 1; }
   };
 };
-await family('S', dataCases, 'store.jsonl.gz', { keep: keepSmall(Math.min(150, Math.ceil(dataCases / 10)), 5000) });
-await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall(Math.min(100, Math.ceil(appCases / 10)), 7000) });
+await family('S', dataCases, 'store.jsonl.gz', { keep: keepSmall('S', Math.min(150, Math.ceil(dataCases / 10)), 5000) });
+await family('A', appCases, 'app.jsonl.gz', { keep: keepSmall('A', Math.min(100, Math.ceil(appCases / 10)), 7000) });
 const gridCases = Math.max(4, Math.round(cases / 10));
-await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall(Math.min(40, Math.ceil(gridCases / 10)), 9000) });
-await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall(Math.min(30, Math.ceil(gridCases / 10)), 14000) });
-await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall(Math.min(8, Math.ceil(gridCases / 10)), 30000) });
+await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall('G', Math.min(40, Math.ceil(gridCases / 10)), 16000) });
+await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall('P', Math.min(30, Math.ceil(gridCases / 10)), 14000) });
+await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall('V', Math.min(8, Math.ceil(gridCases / 10)), 30000) });
+await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min(20, Math.ceil(gridCases / 10)), 30000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
@@ -128,13 +150,17 @@ if (exportFile) {
   await family('H', 40, 'export-grid.jsonl.gz', { backup });
   await family('Q', 40, 'export-player.jsonl.gz', { backup });
   await family('W', 40, 'export-viewer.jsonl.gz', { backup });
+  await family('T', 40, 'export-routine.jsonl.gz', { backup });
 }
 
 if (fixture) {
-  const small = valueVectors(rng(seed + 1), 10, fmtTime);
+  const small = valueVectors(rng(seed + 1), 10, own);
   mkdirSync(dirname(fixture), { recursive: true });
   writeFileSync(fixture, kotlinFixture({ values: small, cases: built.cases, corpo: built.corpo }));
-  summary.fixture = { values: small.length, cases: built.cases.length, corpo: built.corpo.length };
+  summary.fixture = {
+    values: small.length, cases: built.cases.length, corpo: built.corpo.length,
+    families: Object.fromEntries(Object.entries(kept).map(([letter, its]) => [letter, its.holds])),
+  };
 }
 
 summary.seconds = Math.round((Date.now() - started) / 1000);
@@ -142,6 +168,18 @@ writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n'
 console.log(JSON.stringify(summary));
 if (summary.cut > cases / 200) {
   console.error(`${summary.cut} cases were cut short because the classic app broke on them. The generator should stay inside what the classic app can do.`);
+  process.exit(1);
+}
+// Of a full set every family has several times as many short cases as the fixture takes. A small set can hold
+// fewer than it was asked for by chance, so nothing is asked of it.
+const thin = fixture && cases >= 5000
+  ? Object.entries(kept).filter(([, its]) => its.holds < its.most / 2)
+  : [];
+if (thin.length) {
+  for (const [letter, its] of thin) {
+    console.error(`the fixture for the tests as WebAssembly holds ${its.holds} of the ${its.most} cases of family ${letter} that it should: `
+      + `too few of that family's cases are ${its.longest} characters or shorter now. Raise its number (keepSmall in tools/diff-gen.mjs).`);
+  }
   process.exit(1);
 }
 

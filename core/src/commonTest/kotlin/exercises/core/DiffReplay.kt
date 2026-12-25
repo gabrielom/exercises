@@ -14,6 +14,7 @@ import exercises.core.json.JsonObject
 import exercises.core.json.JsonParseException
 import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.sqrt
@@ -56,10 +57,12 @@ internal object DiffText {
  * whole app it also has to stand where the classic app stands after every
  * step: the player, the routine, and the screens (tab, category, sub-group,
  * how far the page is scrolled, what is remembered of both). It has to have
- * said what the classic app said in its toast, message for message. And
- * while the player is open, the core's page of it has to show what the
- * classic app's page shows: every word, every button, and what a screen
- * reader is told for each.
+ * said what the classic app said in its toast, message for message. While
+ * the player is open, the core's page of it has to show what the classic
+ * app's page shows: every word, every button, and what a screen reader is
+ * told for each. The same goes for the Routine screen while its tab is the
+ * chosen one, with every number that the classic app gives a bar or the
+ * ring, and at every step for the bar at the foot of the screen.
  *
  * In a case on the image viewer the core's viewer also has to keep what the
  * classic app's keeps between two events, number for number, and while it
@@ -124,6 +127,10 @@ internal class DiffReplay(line: String) {
     var closingPages = 0
         private set
 
+    /** At how many steps the Routine screen showed and was compared. */
+    var routinePages = 0
+        private set
+
     /** What the last long press on the weight asked, for the step to answer with. */
     private var asked: KeypadState? = null
 
@@ -156,6 +163,17 @@ internal class DiffReplay(line: String) {
      * "a drag", "three fingers", "no number", "closed by the wait",
      * "a wait that ended on a zoomed figure", "closed under a finger",
      * "Escape under a finger", "broke off", "another window".
+     *
+     * And of what the Routine screen's cases are bent towards, each said
+     * where it is noted ([routineAgrees]): a série that is done, one to
+     * carry on, every série done, the last série done and one done with
+     * another to follow, the last hold, a rest, a pause, a side, fewer than
+     * six holds to come, holds that do not add up, a bar whose width the
+     * page did not take and one that is more than full, a clock that is no
+     * time and one that the page did not take, a ring that begins late, a
+     * série done weeks ago and one done at no time at all, the overview
+     * over a série that is live, a série that runs under another screen,
+     * and another screen drawn over the routine's.
      */
     val reached = HashSet<String>()
 
@@ -266,9 +284,71 @@ internal class DiffReplay(line: String) {
                 pages++
                 if (player.state.value?.page is ClosingPage) closingPages++
             }
+            val bar = Json.stringify(barOnThePage())
+            if (DiffText.short(bar) != text(op, "tb")) return "the bar at the foot holds $bar\n  and the classic app's (the same text, or its fingerprint) ${text(op, "tb")}"
+            val held = if (screens.bar() is TransportBar) "the bar compared with the routine's buttons in it" else "the bar compared with the tabs in it"
+            kinds[held] = (kinds[held] ?: 0) + 1
+            routineAgrees(op)?.let { return it }
             if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
             trailAgrees()?.let { return it }
         }
+        return null
+    }
+
+    /**
+     * The Routine screen after a step: what the core's page of it shows
+     * against what stands on the classic app's, while the Routine tab is the
+     * chosen one. And what came about meanwhile, of the things the routine's
+     * cases are bent towards ([reached]).
+     */
+    private fun routineAgrees(op: JsonObject): String? {
+        val page = routine.page.value
+        val shown = page?.let { Json.stringify(routinePage(it)) }
+        val wanted = (op["rp"] as? JsonString)?.value
+        if (op["ro"] != null) {
+            // The classic app has drawn another screen over the routine's, which it can (tools/diff/cases.mjs, routinePage). Its tab is still the chosen one.
+            if (page == null) return "the classic app's Routine tab is the chosen one, with another screen drawn over it, and the core has no page of the routine"
+            reached += "another screen drawn over the routine's"
+            return null
+        }
+        if (shown?.let(DiffText::short) != wanted) {
+            return "the Routine screen shows ${shown ?: "nothing, another screen is on"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, another screen is on"}"
+        }
+        val live = routine.state.value
+        when (page) {
+            null -> if (live != null) reached += "a série that runs under another screen"
+            is OverviewPage -> {
+                kinds["the overview compared"] = (kinds["the overview compared"] ?: 0) + 1
+                if (live != null) reached += "the overview over a série that is live"
+                if (page.cards.any { it.finished }) reached += "a série that is done"
+                if (page.cards.any { it.resumes }) reached += "a série to carry on"
+                if (page.cards.all { it.finished }) reached += "every série done"
+                if (page.cycleHolds.toIntOrNull() == null || page.cycleHolds.length > 1 && page.cycleHolds.startsWith("0")) reached += "holds that do not add up"
+                if ((page.segments + page.cards.map { it.bar }).any { it == null }) reached += "a bar whose width the page did not take"
+                if (page.cards.any { (it.bar ?: 0.0) > 100 }) reached += "a bar that is more than full"
+                if (page.cards.any { it.status.endsWith("mo ago") || it.status.endsWith("w ago") }) reached += "a série done weeks ago"
+                if (page.cards.any { it.status.contains("NaN") }) reached += "a série done at no time at all"
+            }
+            is SeriesPage -> {
+                kinds["a série's page compared"] = (kinds["a série's page compared"] ?: 0) + 1
+                if (live == null) reached += "a série's page with no série live"
+                else {
+                    if (!live.running) reached += "a paused série"
+                    if (page.resting) reached += "a rest"
+                    if (live.slotIndex == live.series.slots.size - 1) reached += "the last hold"
+                    if (page.rail.size < 6) reached += "fewer than six to come"
+                }
+                if (page.side != null) reached += "a side"
+                if (page.ring == null || page.bar == null) reached += "a clock the page did not take"
+                page.ring?.let { if (it < 0) reached += "a ring that begins late" }
+                if (page.left.contains("NaN") || page.clock.contains("NaN")) reached += "a clock that is no time"
+            }
+            is DonePage -> {
+                kinds["the page after a série compared"] = (kinds["the page after a série compared"] ?: 0) + 1
+                reached += if (page.next == null) "the last série done" else "a série done with one to follow"
+            }
+        }
+        if (page != null) routinePages++
         return null
     }
 
@@ -372,8 +452,8 @@ internal class DiffReplay(line: String) {
             player = PlayerEngine(store, rules, clock, fx.effects, toast)
             player.viewer.window(windowW, windowH)
             routine = RoutineEngine(store, clock, fx.effects, toast)
-            // A page that is opened again remembers nothing of where it was.
-            screens = Screens()
+            // A page that is opened again remembers nothing of where it was. As the app does it (App.kt): the routine hears when its screen comes on.
+            screens = Screens(routine)
             scroll = ScrollMemory(screens, 0.0)
             grid = Grid(screens, store, rules, player)
             theme = Theme(store, toast)
@@ -618,14 +698,18 @@ internal class DiffReplay(line: String) {
                 windowH = number(op, "h")
                 player.viewer.window(windowW, windowH)
             }
-            "r" -> when (val act = text(op, "act")) {
+            // A step marked "absent" is a tap on a button that had gone by the time the finger came: the last hold of a
+            // série had ended a moment before. It is not made here. The engine's functions are the classic app's one
+            // function behind its buttons, which takes a call whatever the page shows, and the cases that call it
+            // with no button hold them to that.
+            "r" -> if (op["absent"] == null) when (val act = text(op, "act")) {
                 "start" -> routine.start(text(op, "s"))
                 "resume" -> routine.resume(text(op, "s"))
                 "playpause" -> routine.playPause()
                 "skip" -> routine.skip()
                 "back" -> routine.back()
                 "exit" -> routine.exit()
-                "overview" -> Unit
+                "overview" -> routine.overview()
                 else -> error("the routine has no button called $act")
             }
             "vis" -> if (text(op, "state") == "hidden") routine.background() else routine.foreground()
@@ -798,6 +882,80 @@ internal class DiffReplay(line: String) {
             }
         }
         return JsonArray(things)
+    }
+
+    /** A short list of a thing on a page: text as it is, yes and no as 1 and 0, a number, and null for none. */
+    private fun thing(vararg parts: Any?): JsonArray = JsonArray(parts.map {
+        when (it) {
+            null -> JsonNull
+            is String -> JsonString(it)
+            is Boolean -> flag(it)
+            is Int -> JsonNumber(it.toDouble())
+            is Double -> JsonNumber(it)
+            else -> error("a page holds no $it")
+        }
+    })
+
+    /**
+     * Everything on the Routine screen in the order it stands there, as
+     * readRoutine of tools/diff/cases.mjs reads it from the classic app's
+     * page.
+     */
+    private fun routinePage(page: RoutinePage): JsonArray {
+        val things = ArrayList<JsonValue>()
+        val w = RoutineWords
+        when (page) {
+            is OverviewPage -> {
+                things += thing("head", page.name, page.total)
+                things += thing("tagline", page.tagline)
+                things += thing("cycle", page.cycleHolds, page.cycleOf, page.cycleLeft)
+                for (width in page.segments) things += thing("seg", width)
+                for (card in page.cards) {
+                    things += thing("card", card.series.id, card.title, card.blocks, card.meta, card.finished)
+                    things += thing("bar", card.bar)
+                    things += thing("status", card.status, card.finished)
+                    things += thing("act", if (card.resumes) "resume" else "start", card.series.id, card.action, card.finished)
+                }
+                things += thing("src", w.SOURCE)
+            }
+            is SeriesPage -> {
+                things += thing("slot", page.slot)
+                things += thing("left", page.left)
+                things += thing("figure", Catalog.imageFor(page.exercise.id))
+                things += thing("bar", page.bar)
+                things += thing("name", page.exercise.name)
+                page.side?.let { things += thing("side", it) }
+                things += thing("cue", page.exercise.cue.orEmpty())
+                // The classic app moves the ring's dash along by a length, on a circle of radius 78.
+                things += thing("ring", page.ring?.let { RING * it })
+                things += thing("clock", page.clock)
+                things += thing("phase", page.phase, page.resting)
+                things += thing("next", w.UP_NEXT, page.holdsLeft)
+                for (item in page.rail) things += thing("rail", Catalog.imageFor(item.exercise.id), item.label, item.side.orEmpty(), item.now)
+            }
+            is DonePage -> {
+                things += thing("title", w.DONE)
+                things += thing("line", page.line)
+                page.next?.let { things += thing("act", "start", it.id, page.nextWord, false) }
+                things += thing("act", "overview", "", w.BACK_TO_OVERVIEW, page.next != null)
+            }
+        }
+        return JsonArray(things)
+    }
+
+    /** How long the classic app's ring is: a circle of radius 78. */
+    private val RING = 2 * PI * 78
+
+    /** The bar at the foot of the screen, as readBar of tools/diff/cases.mjs reads it from the classic app's page. */
+    private fun barOnThePage(): JsonArray {
+        val w = RoutineWords
+        return when (val bar = screens.bar()) {
+            is TabsBar -> JsonArray(listOf<JsonValue>(JsonString("tabs"), JsonString(bar.says)) + bar.tabs.map { thing(it.id, it.label, it.on) })
+            is TransportBar -> JsonArray(listOf(
+                JsonString("transport"), JsonString(bar.says),
+                thing("back", w.SAY_PREVIOUS), thing("playpause", bar.playPause, bar.running), thing("skip", w.SAY_SKIP), thing("exit", w.END),
+            ))
+        }
     }
 
     /** The tab, the category and sub-group, where the view on screen stands, and what is remembered of other views and categories. */

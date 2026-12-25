@@ -163,7 +163,7 @@ if (missing.size) {
     for (const place of entry.places.slice(0, 4)) console.error(`      ${place}`);
     if (entry.places.length > 4) console.error(`      and ${entry.places.length - 4} more`);
   }
-  console.error(`Give the app a drawing for it (${wordsFile}), or write the text without it.`);
+  console.error(`Cut it into the font files where the typeface has it (tools/fonts.mjs), give the app a drawing for it (${wordsFile}), or write the text without it.`);
   process.exit(1);
 }
 

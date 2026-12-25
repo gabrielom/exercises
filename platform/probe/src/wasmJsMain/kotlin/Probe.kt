@@ -2,6 +2,7 @@
 
 package exercises.platform.probe
 
+import exercises.core.Drawn
 import exercises.core.Layer
 import exercises.core.Note
 import exercises.core.StorageException
@@ -57,6 +58,17 @@ private fun fingerprint(bytes: ByteArray): String {
 private fun notes(text: String): List<Note> = text.split(' ').filter { it.isNotEmpty() }.map {
     Note(it.substringBefore('/').toDouble(), it.substringAfter('/').toDouble())
 }
+
+/** A number as JavaScript writes it, also where it is none. */
+private fun number(text: String): Double = when (text) {
+    "NaN" -> Double.NaN
+    "Infinity" -> Double.POSITIVE_INFINITY
+    "-Infinity" -> Double.NEGATIVE_INFINITY
+    else -> text.toDouble()
+}
+
+/** What a page took of a number: the number, or "none". */
+private fun taken(text: String): Double? = if (text == "none") null else number(text)
 
 fun main() {
     val storage = BrowserStorage()
@@ -220,6 +232,15 @@ fun main() {
                     store.set("probe", Json.parse(b))
                     store.failedWrites.value.joinToString(",")
                 }
+
+                // What the core says a browser makes of a number that the classic app writes into a style
+                // on its Routine screen. Whether the page takes it: the number, or "none". And what is then
+                // drawn: the share of a bar that is filled, and the part of the ring that is lit, as two
+                // shares of the circle.
+                "drawn.width" -> Drawn.width(number(a))?.toString() ?: "none"
+                "drawn.ring" -> Drawn.ring(number(a))?.toString() ?: "none"
+                "drawn.filled" -> Drawn.filled(taken(a)).toString()
+                "drawn.arc" -> Drawn.arc(taken(a)).let { "${it.from} ${it.to}" }
 
                 else -> "!no such call: $what"
             }

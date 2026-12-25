@@ -413,6 +413,83 @@ Forty-two more, learned in milestone 3:
 - Frames counted in the Chromium of a build machine say nothing: it draws
   without a graphics card. The scroll test is for a device.
 
+Eleven more, learned in milestone 4:
+
+- The Routine screen is one of three pages (`RoutinePage` in `core/`), and
+  `RoutineEngine.page` is the one that stands there, or nothing while
+  another screen shows. Like the player's page it is drawn at the moments at
+  which the classic app draws (the Routine tab, a phase that begins, a
+  pause, End, the last hold of a série) and changed in place while the clock
+  ticks, so between them it is out of date on purpose: a card says "today"
+  until the screen is drawn again. A screen draws that page with the words
+  of `RoutineWords` and reads nothing fresh beside it.
+- The bar at the foot is the core's (`Screens.bar()`): the three tabs, or
+  the routine's buttons while a série is live. No tab is taken then
+  (`Screens.show`), which is why the Routine screen never comes on with a
+  série's page. `Screens` is handed the routine and tells it when its screen
+  comes on and goes (`mount`, `leave`), and nothing else does.
+- A number that the classic app writes into a style stands on the core's
+  page as the browser took it, or as nothing where a browser takes none: a
+  width below nothing, anything that is no number (`Drawn` in `core/`). What
+  a browser then shows is `Drawn`'s to say as well: a filling with no width
+  is as wide as its bar (`filled`), and the ring is one dash moved along
+  (`arc`). Two tests hold that to a browser with the classic app's own
+  markup, cut out of `js/routine.js` as text (`tests/v2/platform.spec.cjs`,
+  "the routine:"). A change to how the classic app writes its ring or a bar
+  stops them: bring `Drawn` and the tests in step.
+- Stored values are added as JavaScript adds them (`Js.plus`): a text among
+  them is joined on and not counted. The times the Routine screen writes are
+  the classic app's own (`Format.long`, `Format.left`, `Format.ago`).
+  `tools/diff/values.mjs` asks JavaScript and the classic app's functions
+  for all four.
+- The Routine screen and the bar are read from the classic app twice, like
+  the player: from the HTML and the changes in place that the stand-in page
+  kept (`readRoutine`, `readBar` in `tools/diff/cases.mjs`), and from the
+  elements of the real page (`routineOnThePage`, `barOnThePage` in
+  `tests/classic-harness.test.cjs`). The core makes the same lists
+  (`routinePage`, `barOnThePage` in `DiffReplay.kt`). A change to one of the
+  three is a change to all three, and the readers stay strict. A number is
+  compared to its last digit in Node, and on the real page as a browser
+  gives it back, which is with six digits.
+- Every whole-app step of every family says what the bar holds (`tb`) and,
+  under the Routine tab, what stands on the Routine screen (`rp`), or that
+  another screen was drawn there (`ro`). So the cases of every family hold
+  the routine's rules, and a field that is new in every step makes every
+  case longer. The WebAssembly tests replay the first cases of each family
+  that are under a number of characters (`keepSmall` in
+  `tools/diff-gen.mjs`), and a family whose cases have grown past its number
+  is no longer among them: the generator says what the fixture holds of
+  each family, and stops where that is under half of what was asked for.
+- Whether a thing is on the page is asked at the moment of the tap, after
+  the step's wait, and not when the step is chosen. The last hold of a série
+  can end in that wait, which takes the routine's buttons out of the bar and
+  puts the tabs back. A tap on a tab that is not there is made in the replay
+  all the same, and the core has to refuse it. A tap on a button of the
+  routine that has gone is not made: the engine's functions take a call
+  whatever the page shows, as the classic app's one function behind its
+  buttons does, and the cases that call it with no button hold them to that.
+- The classic app can draw another screen under the Routine tab (the Undo of
+  a delete draws History wherever the app is). A step then says only that
+  another screen stands there, and the core keeps the routine's page. What
+  v2 shows after such an Undo is decided with History's rules.
+- The moment a countdown ends is the core's to say: `RoutineState.endsAt`
+  and `PlayerTimer.endsAt`, as `ViewerState.settlesAt` is for the viewer's
+  wait. It is the first reading of the clock at which a tick ends the
+  countdown. A screen asks for a tick at that moment, beside its ticks of
+  every quarter of a second, and ends nothing by itself. The classic app
+  has no such moment, so no case compares it: `MomentsTest` holds it, a
+  millisecond before the moment and on it. A new countdown names its moment
+  and gets its test there.
+- The app's two font files are cut from Inter 4.0 by `node tools/fonts.mjs`,
+  which holds the list of their characters and says with `--check` whether
+  the files in `shell/fonts/` are what it cuts. A character that the
+  typeface has is added to that list and cut in, as the minus sign of
+  "−25:30" was. `Words` draws only what the typeface lacks.
+- A second run of the browser tests on one machine is given another first
+  port (`EXV2_TEST_PORT=8790 playwright test …`). Each worker starts its
+  server on a port counted from 8770, and two runs that count from the same
+  port take each other's.
+
 ## Building v2
 
 ```
@@ -458,10 +535,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 13,042 generated cases
+./gradlew :core:jvmTest                                   # all 14,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 

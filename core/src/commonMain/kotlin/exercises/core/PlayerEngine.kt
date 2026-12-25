@@ -14,6 +14,15 @@ class PlayerTimer(
     /** Seconds left as of the last tick or pause. */
     val remaining: Double,
     val running: Boolean,
+    /**
+     * The first reading of the clock at which the countdown is over, or
+     * null while it is paused. A [PlayerEngine.tick] at that moment logs the
+     * set and chimes, and one a millisecond before it does not: a screen
+     * asks for a tick then, beside its ticks of every quarter of a second.
+     * Null as well where the countdown never ends by itself, which a
+     * stored time that is no number makes of it.
+     */
+    val endsAt: Long?,
 )
 
 /**
@@ -596,7 +605,7 @@ class PlayerEngine(
             mode = shownMode,
             editing = editing,
             reps = reps,
-            timer = timer?.let { PlayerTimer(it.remaining, it.running) },
+            timer = timer?.let { PlayerTimer(it.remaining, it.running, if (it.running) firstMomentOver(it.endAt) else null) },
             finished = finished,
             doneToday = doneToday,
             page = page,

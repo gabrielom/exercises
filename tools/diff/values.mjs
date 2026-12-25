@@ -302,14 +302,84 @@ function times(r, count, fmtTime) {
   return lines;
 }
 
-/** Every vector, in a fixed order for a given seed. The times come last, so that the vectors before them stay what they were. */
-export function valueVectors(r, scale, fmtTime) {
+/**
+ * What the Routine screen writes: the holds of a cycle added up, what is
+ * left of a série and of the cycle, and how long ago a série was finished.
+ * `own` holds the classic app's own functions for the last three. What is
+ * added up and what counts as a moment is whatever was stored.
+ *
+ * A value is written as "u" where there is none, as "n" and its bits where
+ * it is a number that JSON cannot say, and else as "j" and its JSON.
+ */
+function routineTexts(r, count, own) {
+  const lines = [];
+  const value = v => (v === undefined ? 'u' : typeof v === 'number' && !Number.isFinite(v) ? `n${bitsOf(v)}` : `j${hex(JSON.stringify(v))}`);
+  const inside = v => (v === undefined || typeof v === 'number' ? v : JSON.parse(JSON.stringify(v)));
+  const result = x => (typeof x === 'string' ? `s${hex(x)}` : `n${bitsOf(x)}`);
+  const odd = [null, undefined, true, false, '', ' 4 ', '07', 'abc', '1e2', [3], [], [1, 2], ['5'], {}, { i: 1 }, { toString: 1 }, 2.5, -2, 1e21, -0, NaN, Infinity];
+
+  // a + b, as the overview adds the holds of the séries: the sum so far is a number, or a text once a text came along.
+  const sums = [];
+  for (const a of [0, 21, 80, NaN, '0', '05', '021undefined', '']) for (const b of odd) sums.push([a, b]);
+  for (let i = 0; i < count; i++) {
+    const a = r.weighted([[5, r.between(0, 80)], [3, String(r.between(0, 9999))], [1, r.pick(['NaN', '', '0null', 'x'])], [1, r.pick([NaN, 0.5, -3])]]);
+    const b = r.weighted([[5, r.between(0, 25)], [2, String(r.between(0, 25))], [2, r.pick(odd)], [1, anyJson(r, r.pick([0, 0, 2]))]]);
+    sums.push([a, b]);
+  }
+  for (const [a, b] of sums) {
+    let sum;
+    try { sum = result(inside(a) + inside(b)); } catch { sum = '!'; }
+    lines.push(`U\t${value(a)}\t${value(b)}\t${sum}`);
+  }
+
+  // What is left of a série ("−17:30", "1:02:05") and of the cycle ("1h 15", "45 min").
+  const spans = [0, -0, 0.4, 0.5, 1, 29.5, 30, 59, 59.5, 60, 89, 90, 1259.5, 1260, 1770, 1800, 3569.9, 3570, 3599, 3599.4, 3599.5, 3600, 3601, 3659, 3660,
+    5400, 7110, 7199.5, 7200, 35999, 36000, 86399, 86400, 359999.5, 1e9, 1e21, 1.7976931348623157e308, -1, -0.5, -29, -30, -31, -3570, -3600, -7200,
+    5e-324, NaN, Infinity, -Infinity];
+  for (let i = 0; i < count; i++) {
+    spans.push(r.weighted([[4, 90 * r.between(0, 80)], [4, r.between(0, 7200)], [4, r.between(0, 720000) / 100], [1, -r.between(0, 9000)], [1, r.float() * 10 ** r.between(0, 25)]]));
+  }
+  for (const x of spans) {
+    lines.push(`L\t${bitsOf(x)}\t${hex(own.fmtLong(x))}`);
+    lines.push(`E\t${bitsOf(x)}\t${hex(own.fmtLeft(x))}`);
+  }
+
+  // How long ago a série was finished: "today", "yesterday", "5d ago", "2w ago", "3mo ago".
+  const DAY = 86400000;
+  const now = 1.8e12;
+  const whens = [];
+  for (const days of [0, 1, 2, 6, 7, 10, 10.5, 17, 17.5, 24.5, 29, 30, 44, 45, 59, 60, 365, 4000]) {
+    for (const off of [-1, 0, 1]) whens.push([now, now - days * DAY + off]);
+  }
+  for (const v of odd) whens.push([now, v]);
+  for (const v of [now + 1, now + 5 * DAY, String(now - 3 * DAY), ` ${now - DAY} `, [now - 8 * DAY], [String(now - 40 * DAY)], 1, -1, 0]) whens.push([now, v]);
+  for (let i = 0; i < count; i++) {
+    const at = 1.7e12 + r.int(2e11);
+    whens.push([at, r.weighted([[6, at - r.int(70 * DAY)], [2, at - r.int(3 * DAY)], [1, at + r.int(3 * DAY)], [1, String(at - r.int(70 * DAY))], [1, at - r.between(0, 60) * DAY]])]);
+  }
+  for (const [at, v] of whens) {
+    let out;
+    try { out = hex(own.agoShort(at, v === undefined ? undefined : typeof v === 'number' ? v : JSON.stringify(v))); } catch { out = '!'; }
+    lines.push(`G\t${at}\t${value(v)}\t${out}`);
+  }
+  return lines;
+}
+
+/**
+ * Every vector, in a fixed order for a given seed. The times come after the
+ * rest and what the Routine screen writes comes last, so that the vectors
+ * before them stay what they were. `own` holds the classic app's own
+ * functions: fmtTime, and the routine's fmtLong, fmtLeft and agoShort, the
+ * last as (now, the stored value as JSON text or as a number).
+ */
+export function valueVectors(r, scale, own) {
   return [
     ...numbers(r, 40 * scale),
     ...numberTexts(r, 20 * scale),
     ...toNumberTexts(),
     ...jsonTexts(r, 10 * scale),
     ...semantics(r, 4 * scale),
-    ...times(r, scale, fmtTime),
+    ...times(r, scale, own.fmtTime),
+    ...routineTexts(r, scale, own),
   ];
 }

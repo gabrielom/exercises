@@ -114,6 +114,13 @@ object Js {
         return if (x is JsonString) JsonString(x.value + str(b)) else JsonNumber(num(x) + b)
     }
 
+    /** The same for two values, of which either may be text: `0 + "5"` is "05", and `"05" + 21` is "0521". */
+    fun plus(a: JsonValue?, b: JsonValue?): JsonValue {
+        val x = primitive(a)
+        val y = primitive(b)
+        return if (x is JsonString || y is JsonString) JsonString(str(x) + str(y)) else JsonNumber(num(x) + num(y))
+    }
+
     /** Lists and objects become text first, as they do before `<` or `+`. */
     private fun primitive(v: JsonValue?): JsonValue? = if (v is JsonArray || v is JsonObject) JsonString(str(v)) else v
 

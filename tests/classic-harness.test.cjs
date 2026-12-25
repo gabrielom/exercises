@@ -10,11 +10,13 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2   only the cases A00012, A00040, G00003, P00008 and V00002 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5   only the cases A00012, A00040, G00003, P00008, V00002 and R00005 of seed 7
 //
 // With 60 cases that is the whole Corpo routine, 60 cases on the whole app
 // (family A), 30 on the Exercises screen (family G), 30 on the player
-// (family P) and 30 on the image viewer (family V).
+// (family P), 30 on the image viewer (family V) and 30 on the Routine screen
+// (family R), and two cases more of the Routine screen in which a série ends
+// while a finger is on its way to the bar.
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
@@ -78,6 +80,22 @@
 // it, and how far beside the cross a finger is still on it, which is why the
 // fingers of a case come down 20 px or more from the cross.
 //
+// The Routine screen and the bar at the foot, at every step of every case. The
+// screen is read from its elements (routineOnThePage) while the Routine tab is
+// the chosen one, and held to Node's reading of the HTML and of the changes in
+// place (readRoutine in tools/diff/cases.mjs). Its words have to be the same.
+// Its numbers, the widths of the bars and the turn of the ring, are what the
+// browser took of what the classic app wrote: a width below nothing or one
+// that is no number is not taken, at a drawing and in place, and Node has to
+// say so too. The overview's fillings are measured as well, so that "no width
+// means a full bar" is the browser's word and not this script's. The bar at
+// the foot (barOnThePage) says which tab is chosen by the mark on the tab
+// itself, where Node goes by where the app stands. A tab that a step calls
+// absent must not be on the page: while a série is live the bar holds the
+// routine's buttons and no tab. And a button of the routine that a step calls
+// absent must not be there either: the série ended in the step's wait, and
+// the tabs are back.
+//
 // The numbers of the viewer are compared as numbers. What the classic app
 // keeps of the scale and of the fingers is the same to the last digit. Where
 // the figure stands is not: the classic app measures the figure on the page,
@@ -94,10 +112,10 @@
 //     updates itself nor hands over to v2
 //   - the classic app's own start-up measurement (exdiag.classic) is written
 //     after the first frame; Node draws no frames, so that key is not compared
-//   - in the cases on the Exercises screen the page is made long enough for
-//     every position a step scrolls to. In Node a page is as long as a step
-//     needs it. A real grid of seven tiles is not, and there the browser
-//     stops at the end of the page
+//   - in the cases on the Exercises screen and on the Routine screen the page
+//     is made long enough for every position a step scrolls to. In Node a
+//     page is as long as a step needs it. A real grid of seven tiles is not,
+//     and there the browser stops at the end of the page
 //   - and those cases scroll to whole pixels only. A phone's page stands at
 //     parts of a pixel, and so do the cases that the Kotlin core is held to,
 //     but this browser on a desktop keeps none
@@ -109,6 +127,8 @@ const { pathToFileURL } = require('node:url');
 const BASE = process.env.BASE || 'http://localhost:8765';
 const APP = BASE + '/exercises/';
 const CASES = Number(process.argv[2] || 60);
+// How many cases of the Routine screen a run of the usual size looks through for a button that had gone (see below).
+const GONE_AMONG = 150;
 const SEED = Number(process.argv[3] || 7);
 // A case by its number is one of family A. "G3" is the fourth of family G.
 const ONLY = process.argv[4] ? process.argv[4].split(',').map(x => (/^[A-Z]/.test(x) ? [x[0], Number(x.slice(1))] : ['A', Number(x)])) : null;
@@ -410,8 +430,10 @@ async function doStep({ op, index, restore, grid }) {
       case 'sleep': await H.sleep(op.ms); break;
       case 'r': {
         const selector = `button[data-r="${op.act}"]${op.s ? `[data-s="${op.s}"]` : ''}`;
-        if (op.via === 'view') press(document.getElementById('view'), selector);
-        else if (op.via === 'bar') press(document.querySelector('.tabbar'), selector);
+        const where = op.via === 'view' ? document.getElementById('view') : op.via === 'bar' ? document.querySelector('.tabbar') : null;
+        // A button that a step calls absent had gone by the time the finger came, and must not be where it was.
+        if (op.absent) absent(where, selector);
+        else if (where) press(where, selector);
         else routine.routineControl(op.act, op.s);
         break;
       }
@@ -667,6 +689,268 @@ function playerOnThePage() {
   if (root.children.length !== 1 || [...root.childNodes].some(n => n.nodeType === Node.TEXT_NODE && n.nodeValue.trim() !== '')) fail(root, 'more than one card in the player');
   read(root.firstElementChild);
   return page;
+}
+
+// Runs in the page: everything that stands on the Routine screen, or null while another tab is the
+// chosen one. The same list that readRoutine of tools/diff/cases.mjs makes from the HTML in Node,
+// made here from the elements: what a browser built from that HTML, and what it took of the widths
+// and of the ring, at the drawing and at every change in place since. A width or a turn that the
+// browser did not take is null here as it is in Node, and one that it took is the number the browser
+// gives back, which it writes with six digits (sixDigits). The overview's fillings are measured
+// against their bars as well (`fills`): that is what holds the rule that a filling without a width
+// is as wide as its bar. Anything on the screen that is not known here fails the reading.
+function routineOnThePage() {
+  const I = window.__inside;
+  if (I.app.state.tab !== 'routine') return null;
+  const view = document.getElementById('view');
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  const named = el => [el.localName, ...el.classList].join('.');
+  /** An element is this one, holds these elements in this order, and no words of its own unless they are read. */
+  const is = (el, name, kids, words = false) => {
+    if (named(el) !== name) fail(el, `"${named(el)}" stands where "${name}" belongs`);
+    const has = [...el.children].map(named).join(' ');
+    if (has !== kids) fail(el, `"${has}" stands in it where "${kids}" belongs`);
+    if (!words && own(el).trim() !== '') fail(el, 'words that are not read');
+    return [...el.children];
+  };
+  /** What an element may say about itself, and nothing else: each attribute by its name, with what it must hold where that is fixed. */
+  const says = (el, allowed) => {
+    for (const a of el.attributes) {
+      if (!(a.name in allowed)) fail(el, `an attribute that is not read, ${a.name}`);
+      if (allowed[a.name] !== null && a.value !== allowed[a.name]) fail(el, `${a.name} is "${a.value}" and not "${allowed[a.name]}"`);
+    }
+    for (const name of Object.keys(allowed)) if (allowed[name] !== null && !el.hasAttribute(name)) fail(el, `no ${name}`);
+  };
+  const words = (el, name) => { is(el, name, '', true); return el.textContent; };
+  /** How wide the browser took a filling, in hundredths of its bar: a number, or null where it took none. */
+  const width = el => {
+    const w = el.style.width;
+    if (el.style.length !== (w === '' ? 0 : 1)) fail(el, 'a filling with more than a width');
+    if (w === '') return null;
+    if (!/%$/.test(w)) fail(el, 'a width that is not in hundredths');
+    return parseFloat(w);
+  };
+  if (view.children.length !== 1 || own(view).trim() !== '') {
+    const first = view.firstElementChild;
+    // The classic app draws History, or the grid, where the routine's screen stood: see undoOverTheRoutine in tools/diff/cases.mjs.
+    if (first && (first.matches('div.history-wrap') || first.matches('div.topbar'))) return { over: first.className };
+    fail(view, 'more than one thing on the Routine screen');
+  }
+  const root = view.firstElementChild;
+  if (root.matches('div.history-wrap') || root.matches('div.topbar')) return { over: root.className };
+  const page = [];
+  const fills = [];
+  const measured = (what, fill, taken) => {
+    const bar = fill.parentElement;
+    fills.push({ what, taken, wide: fill.getBoundingClientRect().width, bar: bar.getBoundingClientRect().width, clips: getComputedStyle(bar).overflowX });
+  };
+
+  if (named(root) === 'div.routine-wrap') {
+    const [head, tagline, cycle, grid, src] = is(root, 'div.routine-wrap', 'div.r-head p.r-tagline div.cycle div.sc-grid p.r-src');
+    const [name, total] = is(head, 'div.r-head', 'h2 span.r-total');
+    page.push(['head', words(name, 'h2'), words(total, 'span.r-total')], ['tagline', words(tagline, 'p.r-tagline')]);
+    const [top, bar] = is(cycle, 'div.cycle', 'div.cy-top div.cy-bar');
+    const [count, left] = is(top, 'div.cy-top', 'span.cy-count span.cy-left');
+    const [holds] = is(count, 'span.cy-count', 'b', true);
+    // The number stands first, and the words after it.
+    if (count.firstChild !== holds) fail(count, 'words before the number of holds');
+    page.push(['cycle', words(holds, 'b'), own(count), words(left, 'span.cy-left')]);
+    if (own(bar).trim() !== '') fail(bar, 'words in the bar of the cycle');
+    for (const seg of bar.children) {
+      const [fill] = is(seg, 'span.cy-seg', 'i');
+      is(fill, 'i', '');
+      says(fill, { style: null });
+      const taken = width(fill);
+      page.push(['seg', taken]);
+      measured('a piece of the cycle\'s bar', fill, taken);
+    }
+    if (own(grid).trim() !== '') fail(grid, 'words between the cards');
+    for (const card of grid.children) {
+      const done = card.classList.contains('is-done');
+      const [cardHead, cardBar, foot] = is(card, done ? 'div.sc.is-done' : 'div.sc', 'div.sc-head div.sc-bar div.sc-foot');
+      const [title, blocks, meta] = is(cardHead, 'div.sc-head', 'span.sc-name span.sc-blocks span.sc-meta');
+      const [fill] = is(cardBar, 'div.sc-bar', 'i');
+      is(fill, 'i', '');
+      says(fill, { style: null });
+      const taken = width(fill);
+      const status = foot.children[0];
+      const act = foot.children[1];
+      const statusDone = !!status && status.classList.contains('done');
+      const ghost = !!act && act.classList.contains('ghost');
+      is(foot, 'div.sc-foot', `span.sc-status${statusDone ? '.done' : ''} button.sc-act${ghost ? '.ghost' : ''}`);
+      says(act, { class: null, 'data-r': null, 'data-s': null });
+      if (act.dataset.r !== 'start' && act.dataset.r !== 'resume') fail(act, 'a button of a card that neither starts nor carries on');
+      page.push(
+        ['card', act.dataset.s, words(title, 'span.sc-name'), words(blocks, 'span.sc-blocks'), words(meta, 'span.sc-meta'), done ? 1 : 0], ['bar', taken],
+        ['status', words(status, named(status)), statusDone ? 1 : 0], ['act', act.dataset.r, act.dataset.s, words(act, named(act)), ghost ? 1 : 0],
+      );
+      measured('the bar of a card', fill, taken);
+    }
+    page.push(['src', words(src, 'p.r-src')]);
+    return { page, fills };
+  }
+
+  if (named(root) === 'div.routine-wrap.r-hero') {
+    const kids = [...root.children];
+    const back = kids[kids.length - 1];
+    const ghost = !!back && back.classList.contains('ghost');
+    is(root, 'div.routine-wrap.r-hero', `h2 p.tagline ${kids.length === 4 ? 'button.bigbtn ' : ''}button.bigbtn${ghost ? '.ghost' : ''}`);
+    page.push(['title', words(kids[0], 'h2')], ['line', words(kids[1], 'p.tagline')]);
+    if (kids.length === 4) {
+      says(kids[2], { class: null, 'data-r': 'start', 'data-s': null });
+      page.push(['act', 'start', kids[2].dataset.s, words(kids[2], 'button.bigbtn'), 0]);
+    }
+    says(back, { class: null, 'data-r': 'overview' });
+    page.push(['act', 'overview', '', words(back, named(back)), ghost ? 1 : 0]);
+    return { page, fills };
+  }
+
+  const [main, rail] = is(root, 'div.routine-wrap.rplayer', 'div.rp-main div.rp-rail');
+  const [panel, side] = is(main, 'div.rp-main', 'div.rp-panel div.rp-side');
+  const [slotline, fig, sess] = is(panel, 'div.rp-panel', 'div.rp-slotline div.rp-fig div.rp-sess');
+  const [slot, left] = is(slotline, 'div.rp-slotline', 'span span');
+  says(slot, {});
+  says(left, { id: 'pRem' });
+  const [img] = is(fig, 'div.rp-fig', 'img');
+  says(img, { src: null, alt: '' });
+  const [fill] = is(sess, 'div.rp-sess', 'i');
+  is(fill, 'i', '');
+  says(fill, { id: 'pBar', style: null });
+  page.push(['slot', words(slot, 'span')], ['left', words(left, 'span')], ['figure', img.getAttribute('src')], ['bar', width(fill)]);
+
+  const sided = side.children[0] && side.children[0].children.length === 1;
+  const [nameEl, cue, ring] = is(side, 'div.rp-side', 'div.rp-name p.rp-cue div.rp-ring');
+  is(nameEl, 'div.rp-name', sided ? 'span.pl-side' : '', true);
+  page.push(['name', own(nameEl)]);
+  if (sided) {
+    // The side stands after the name.
+    if (nameEl.lastChild !== nameEl.firstElementChild) fail(nameEl, 'words after the side');
+    page.push(['side', words(nameEl.firstElementChild, 'span.pl-side')]);
+  }
+  page.push(['cue', words(cue, 'p.rp-cue')]);
+  const [svg, inner] = is(ring, 'div.rp-ring', 'svg div.rp-ring-in');
+  says(svg, { viewBox: '0 0 180 180', 'aria-hidden': 'true' });
+  const [track, arc] = is(svg, 'svg', 'circle.rr-track circle.rr-arc');
+  says(track, { class: null, cx: '90', cy: '90', r: '78' });
+  says(arc, { class: null, id: 'pArc', cx: '90', cy: '90', r: '78', style: null });
+  // The dash is as long as the circle, so one dash and one gap go around it once.
+  const dash = arc.style.strokeDasharray;
+  if (Math.abs(parseFloat(dash) - 2 * Math.PI * 78) > 0.001 || !/^[\d.]+(px)?$/.test(dash)) fail(arc, `a dash that is not as long as the circle, "${dash}"`);
+  const turn = arc.style.strokeDashoffset;
+  if (arc.style.length !== (turn === '' ? 1 : 2)) fail(arc, 'a ring with more than its dash and its turn');
+  if (turn !== '' && !/^-?[\d.]+(e[-+]?\d+)?(px)?$/.test(turn)) fail(arc, `a turn that is no plain number, "${turn}"`);
+  page.push(['ring', turn === '' ? null : parseFloat(turn)]);
+  const [clock, phase] = is(inner, 'div.rp-ring-in', `span.rp-clock span.rp-phase${inner.children[1] && inner.children[1].classList.contains('rest') ? '.rest' : ''}`);
+  says(clock, { class: null, id: 'pClock' });
+  says(phase, { class: null, id: 'pPhase' });
+  page.push(['clock', words(clock, 'span.rp-clock')], ['phase', words(phase, named(phase)), phase.classList.contains('rest') ? 1 : 0]);
+
+  const [lab, railGrid] = is(rail, 'div.rp-rail', 'div.rail-lab div.rail-grid');
+  const [upNext, holdsLeft] = is(lab, 'div.rail-lab', 'span span');
+  page.push(['next', words(upNext, 'span'), words(holdsLeft, 'span')]);
+  if (own(railGrid).trim() !== '') fail(railGrid, 'words between the figures of what comes next');
+  for (const item of railGrid.children) {
+    const now = item.classList.contains('now');
+    const [tile, cap] = is(item, now ? 'div.rail-item.now' : 'div.rail-item', 'div.rail-tile span.rail-cap');
+    const [figure] = is(tile, 'div.rail-tile', 'img');
+    says(figure, { src: null, alt: '', loading: 'lazy' });
+    const withSide = cap.children.length === 2;
+    const [label, sideOf] = is(cap, 'span.rail-cap', withSide ? 'span b' : 'span');
+    page.push(['rail', figure.getAttribute('src'), words(label, 'span'), withSide ? words(sideOf, 'b') : '', now ? 1 : 0]);
+  }
+  return { page, fills };
+}
+
+// A width or a turn that the browser gives back is the number the classic app wrote, with six
+// digits: it may be one off in the last of them, and a millionth off where it is next to nothing.
+const sixDigits = (seen, written) => seen === written || Math.abs(seen - written) <= Math.max(1e-6, 10 ** (Math.floor(Math.log10(Math.abs(written))) - 5));
+
+/**
+ * Is the Routine screen in Chromium the one Node read? Words have to be the
+ * same, and a number that the page took has to be the one that was written,
+ * to the six digits a browser keeps. Answers what differs, or nothing.
+ */
+function routineDiffers(seen, op, most) {
+  if (op.ro) return seen && seen.over ? null : `Node saw another screen drawn over the routine's, and Chromium shows ${seen ? 'the routine\'s' : 'another tab'}`;
+  if (op.rp === undefined) return seen === null ? null : `Chromium shows the Routine screen, and Node has another tab`;
+  if (!seen || !seen.page) return `Node shows the Routine screen, and Chromium ${seen ? `another screen over it (${seen.over})` : 'has another tab'}`;
+  const node = JSON.parse(op.rp);
+  const whole = () => `\n      in Chromium: ${JSON.stringify(seen.page)}\n      in Node:     ${op.rp}`;
+  if (node.length !== seen.page.length) return `the Routine screen holds ${seen.page.length} things, in Node ${node.length}${whole()}`;
+  for (let i = 0; i < node.length; i++) {
+    const a = seen.page[i], b = node[i];
+    if (a.length !== b.length) return `the Routine screen differs at ${JSON.stringify(b)}${whole()}`;
+    for (let k = 0; k < a.length; k++) {
+      if (typeof a[k] === 'number' && typeof b[k] === 'number' && (b[0] === 'seg' || b[0] === 'bar' || b[0] === 'ring') && k === 1) {
+        if (!sixDigits(a[k], b[k])) return `the page took ${a[k]} for ${b[0]}, and the classic app wrote ${b[k]}${whole()}`;
+        most.numbers++;
+        if (a[k] !== b[k]) most.rounded++;
+      } else if (a[k] !== b[k]) {
+        return `the Routine screen differs at ${JSON.stringify(b)}, in Chromium ${JSON.stringify(a)}${whole()}`;
+      }
+    }
+  }
+  // What the browser made of the overview's widths: a filling is as wide as the classic app said, in
+  // hundredths of its bar, and as wide as its bar where the browser took no width. And the bar
+  // shows nothing beyond its own end.
+  for (const f of seen.fills) {
+    if (f.clips !== 'hidden') return `${f.what} shows what hangs out of it (overflow: ${f.clips})`;
+    if (!(f.bar > 0)) return `${f.what} has no width on the page`;
+    const share = f.taken === null ? 1 : f.taken / 100;
+    // Past a thousand bars a browser keeps a width of its own.
+    if (share > 1000 ? f.wide < f.bar * 1000 : Math.abs(f.wide - f.bar * share) > 0.05 + f.bar * share * 1e-5) {
+      return `${f.what} is ${f.wide} px wide in a bar of ${f.bar} px, and the page took ${f.taken === null ? 'no width' : f.taken + '%'}`;
+    }
+    most.fills++;
+    if (f.taken === null) most.full++;
+    else if (f.taken > 100) most.over++;
+  }
+  return null;
+}
+
+// Runs in the page: the bar at the foot of the screen, as readBar of tools/diff/cases.mjs makes it
+// from the HTML and from what the stand-in page was told. Here the elements say it themselves:
+// what a screen reader is told the bar is, whether it is marked as the routine's, and which tab
+// is the chosen one, which Node takes from where the app stands.
+function barOnThePage() {
+  const bar = document.querySelector('nav.tabbar');
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  const drawing = el => {
+    const svg = el.querySelector(':scope > svg');
+    if (!svg || [...svg.children].some(k => k.localName !== 'path' && k.localName !== 'rect' && k.localName !== 'circle') || !svg.children.length || svg.textContent.trim() !== '') fail(el, 'no drawing in it, or more than a drawing');
+    return svg;
+  };
+  const says = bar.getAttribute('aria-label');
+  if (own(bar).trim() !== '') fail(bar, 'words in the bar that are not read');
+  const kids = [...bar.children];
+  // "pinned" says where the classic app has put the bar in the window, which is not read here.
+  const classes = [...bar.classList].filter(c => c !== 'pinned').sort().join(' ');
+  if (kids.length && kids.every(k => k.matches('button[data-tab]'))) {
+    if (classes !== 'tabbar') fail(bar, `the bar holds the tabs and is marked "${classes}"`);
+    return ['tabs', says, ...kids.map(b => {
+      if ([...b.children].map(k => k.localName).join(' ') !== 'svg span' || own(b).trim() !== '') fail(b, 'a tab that holds more than a drawing and a name');
+      drawing(b);
+      const label = b.querySelector('span').textContent;
+      if (b.getAttribute('aria-label') !== label) fail(b, 'a tab that a screen reader is told another name of');
+      if (b.className !== '' && b.className !== 'on') fail(b, 'a tab with a mark that is not read');
+      return [b.dataset.tab, label, b.classList.contains('on') ? 1 : 0];
+    })];
+  }
+  if (classes !== 'tabbar transport') fail(bar, `the bar holds the routine's buttons and is marked "${classes}"`);
+  const shape = kids.map(k => `${k.localName}.${k.className.split(' ').join('.')}${k.dataset.r ? ' ' + k.dataset.r : ''}`).join(', ');
+  if (shape !== 'button.rt-btn back, button.rt-btn.primary playpause, button.rt-btn skip, span.rt-div, button.rt-end exit') fail(bar, `"${shape}" in the bar`);
+  const [back, playpause, skip, divider, exit] = kids;
+  for (const b of [back, playpause, skip]) {
+    if (b.children.length !== 1 || own(b).trim() !== '') fail(b, 'a button of the routine that holds more than a drawing');
+    drawing(b);
+  }
+  if (divider.getAttribute('aria-hidden') !== 'true' || divider.childNodes.length) fail(divider, 'a divider that is more than a line');
+  if (exit.children.length) fail(exit, 'a button to end with more than its word');
+  const sign = playpause.querySelector('svg > path').getAttribute('d');
+  return ['transport', says, ['back', back.getAttribute('aria-label')], ['playpause', playpause.getAttribute('aria-label'), sign === 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z' ? 1 : 0],
+    ['skip', skip.getAttribute('aria-label')], ['exit', exit.textContent]];
 }
 
 // Runs in the page: what the viewer keeps between two events (js/app.js's `vw`), and while it is
@@ -947,8 +1231,9 @@ const NOT_COMPARED = new Set(['exdiag.classic']);
 const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length > 300 ? `${t.slice(0, 140)} … ${t.slice(-140)} (${t.length} characters)` : t);
 
 async function replay(browser, c, INSIDE, read) {
-  // The cases on the Exercises screen: see the top of this file for what is different in them.
-  const grid = c.id[0] === 'G';
+  // The cases on the Exercises screen: see the top of this file for what is different in them. The
+  // cases on the Routine screen scroll as well, and are given the same long page.
+  const grid = c.id[0] === 'G' || c.id[0] === 'R';
   // The cases on the image viewer: fingers are the browser's own, and the window is the one the case says.
   const viewer = c.id[0] === 'V';
   const [width, height] = c.window || [390, 844];
@@ -1007,7 +1292,8 @@ async function replay(browser, c, INSIDE, read) {
   let views = 0;
   let through = 0;
   let breaks = 0;
-  const most = { off: 0 };
+  const routines = { overview: 0, serie: 0, done: 0, over: 0 };
+  const most = { off: 0, numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const hands = new Map();
   // An hour ago, and a second more with every touch: a case holds a few hundred of them.
   const stamps = { last: Date.now() / 1000 - 3600 };
@@ -1090,6 +1376,27 @@ async function replay(browser, c, INSIDE, read) {
         break;
       }
       if (inChromium !== null) pages++;
+      // The Routine screen, read from its elements, against what Node read from the HTML and from
+      // the changes in place. And the bar at the foot, at every step.
+      let routineSeen;
+      try {
+        routineSeen = await page.evaluate(routineOnThePage);
+      } catch (e) {
+        problem = `${where}: the Routine screen holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+        break;
+      }
+      const routineOff = routineDiffers(routineSeen, op, most);
+      if (routineOff) { problem = `${where}: ${routineOff}`; break; }
+      if (routineSeen && routineSeen.over) routines.over++;
+      else if (routineSeen) routines[routineSeen.page[0][0] === 'head' ? 'overview' : routineSeen.page[0][0] === 'title' ? 'done' : 'serie']++;
+      let barSeen;
+      try {
+        barSeen = JSON.stringify(await page.evaluate(barOnThePage));
+      } catch (e) {
+        problem = `${where}: the bar holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+        break;
+      }
+      if (barSeen !== op.tb) { problem = `${where}: the bar shows\n      in Chromium: ${barSeen}\n      in Node:     ${op.tb}`; break; }
       if (viewer) {
         // What the viewer keeps and shows, and whether its listener broke off where Node's did.
         let onThePage;
@@ -1134,7 +1441,7 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, problem };
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, most, problem };
 }
 
 (async () => {
@@ -1143,19 +1450,31 @@ async function replay(browser, c, INSIDE, read) {
   const classic = loadClassic();
   const browser = await chromium.launch();
   let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
+  const routines = { overview: 0, serie: 0, done: 0, over: 0 };
+  const widths = { numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player and on the image viewer.
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer and on the Routine screen.
   const half = Array.from({ length: Math.round(CASES / 2) }, (_, n) => n);
   const todo = ONLY
     ? ONLY
-    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n])];
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n])];
+  // A série that ends while a finger is on its way takes the routine's buttons out of the bar, and the case says of
+  // that tap that its button was absent. Few cases hold one. So a run of the usual size takes in two cases more of
+  // the Routine screen: the first after its own in which that happens.
+  if (!ONLY && CASES >= 60) {
+    let found = 0;
+    for (let n = half.length; n < half.length + GONE_AMONG && found < 2; n++) {
+      const c = await makeCase(classic, SEED, 'R', n, { verbose: true, wholePixels: true });
+      if (!c.cut && c.ops.some(op => op.op === 'r' && op.absent)) { todo.push(['R', n]); found += 1; }
+    }
+  }
   for (const [family, n] of todo) {
     const c = await makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true });
     if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
     for (const op of c.ops) {
-      const kind = op.op === 'g' || op.op === 'p' || op.op === 'v' ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op;
+      const kind = op.op === 'g' || op.op === 'p' || op.op === 'v' || op.op === 'r' ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
       kinds.set(kind, (kinds.get(kind) || 0) + 1);
     }
     const result = await replay(browser, c, INSIDE, { readChips, readCells });
@@ -1167,6 +1486,8 @@ async function replay(browser, c, INSIDE, read) {
     through += result.through;
     breaks += result.breaks;
     off = Math.max(off, result.off);
+    for (const k of Object.keys(routines)) routines[k] += result.routines[k];
+    for (const k of Object.keys(widths)) widths[k] += result.most[k];
     if (result.problem) {
       problems.push(`${c.id}, ${result.problem}`);
       console.log(`FAIL  ${c.id}  ${result.problem}`);
@@ -1181,6 +1502,19 @@ async function replay(browser, c, INSIDE, read) {
   if (todo.some(([family]) => family === 'V')) {
     console.log(`the viewer was read from its elements ${views} times while it was open. The figure stood at most ${off.toFixed(6)} px from where Node has it (${PLACE} is let through). `
       + `Its listener broke off ${breaks} times, where Node's did. ${through} taps fell through to the page below and were stopped.`);
+  }
+  console.log(`the Routine screen was read from its elements ${routines.overview + routines.serie + routines.done} times: the overview ${routines.overview}, a série ${routines.serie}, the page after a série ${routines.done}, `
+    + `and ${routines.over} times another screen stood drawn over it. ${widths.numbers} widths and turns that the page took were the ones written, ${widths.rounded} of them cut to six digits. `
+    + `${widths.fills} fillings of the overview were measured against their bars, ${widths.full} of them with no width that the page took, which is a full bar, and ${widths.over} wider than their bar.`);
+  const gone = [...kinds].filter(([k]) => k.startsWith('r ') && k.endsWith(' absent')).reduce((sum, [, n]) => sum + n, 0);
+  console.log(`a button of the routine that had gone by the time the finger came was looked for on the page ${gone} times.`);
+  // A run of the usual size that never met one of the three pages, no filling without a width or no button that had gone, has not looked.
+  if (!ONLY && CASES >= 60) {
+    for (const [what, n] of [['the overview', routines.overview], ['a série', routines.serie], ['the page after a série', routines.done], ['a filling with no width', widths.full]]) {
+      if (!n) problems.push(`no case showed ${what} on the Routine screen`);
+    }
+    if (!gone) problems.push(`no case showed a button of the routine that had gone, among the ${GONE_AMONG} cases of the Routine screen after this run's own: look further (GONE_AMONG), or at what the cases do when a série ends`);
+    for (const p of problems.filter(x => x.startsWith('no case showed'))) console.log(`FAIL  ${p}`);
   }
   process.exit(problems.length ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

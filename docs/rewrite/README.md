@@ -18,7 +18,7 @@ installed app, and a switch leads from one to the other.
 | M1 | Core port | Done. It agrees with the classic app's own code on 10,042 generated cases and on the real backup file. | [M1.md](M1.md) |
 | M2 | Shell, offline, the gate | Written and tested in Chromium and WebKit. The gate: on the iPad two checks pass and none fails, and the owner left two out of the round and settled its question on 19 December 2026: the screens stay Compose. The reports from the iPhone and the Mac app are still to come. | [M2.md](M2.md) |
 | M3 | Grid and player | The first screen is drawn: the Exercises screen, in Compose (`app/`), with its filters, ticks, themes and the memory of where each view was left. It stands on the browser's side of the core's ports (`platform/`), on the screen's rules in the core, which agree with the classic app on 1,000 generated cases, and on data of its own that keeps up with the classic app's and never changes it. The player is next. | [M3.md](M3.md) |
-| M4 | Routine | Not started | |
+| M4 | Routine | The rules of the Routine screen are written in the core: its three pages, the bar at the foot that holds the routine's buttons while a série is live, and what a browser makes of the numbers the classic app writes. They agree with the classic app on 1,000 generated cases and on the real page in Chromium. The core also says the moment a hold ends, so that its chime can come on the boundary. The screen itself is not drawn yet. | [M4.md](M4.md) |
 | M5 | History, settings, sync | Not started | |
 | M6 | Cutover | Not started | |
 | M7 | Feel | Not started | |
@@ -67,7 +67,7 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises screen shows and does. No Compose and no browser. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises screen and the Routine screen show and do. No Compose and no browser. |
 | `platform/` | The browser's side of the core's ports: storage, the clock, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
 | `app/` | The screens, drawn with Compose. What a screen shows and what a tap does is the core's to say, and what is asked of the browser goes through `platform/`. |
 | `spike/logic` | Milestone 0's module without Compose, which the Diagnostics screen still runs for comparison. The measuring app that stood beside it went when `app/` came. |

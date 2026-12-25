@@ -33,6 +33,11 @@ internal object ValueVectors {
                 "R" -> same("Math.round", bits(Js.round(double(f[1]))), f[2])
                 "D" -> same("toISOString", Calendar.isoString(f[1].toDouble().toLong()), text(f[2]))
                 "M" -> same("fmtTime", try { hexOf(Format.time(Json.parse(text(f[1])))) } catch (e: JsTypeError) { "!" }, f[2])
+                // What the Routine screen writes: a sum of two stored values, what is left, and how long ago.
+                "U" -> same("a + b", try { sumOf(Js.plus(value(f[1]), value(f[2]))) } catch (e: JsTypeError) { "!" }, f[3])
+                "L" -> same("fmtLong", hexOf(Format.long(double(f[1]))), f[2])
+                "E" -> same("fmtLeft", hexOf(Format.left(double(f[1]))), f[2])
+                "G" -> same("agoShort", try { hexOf(Format.ago(f[1].toLong(), value(f[2]))) } catch (e: JsTypeError) { "!" }, f[3])
                 else -> "unknown kind of vector"
             }
         } catch (e: Exception) {
@@ -74,6 +79,19 @@ internal object ValueVectors {
         } catch (e: JsTypeError) { "!" }
         val sum = try { hexOf(Json.stringify(JsonArray(listOf(Js.plus(a, double(f[5])))))) } catch (e: Exception) { "!" }
         return same("=== and Set", equal, f[3]) ?: same("< > <= >=", order, f[4]) ?: (if (f[5] == "!") same("+", sum, "!") else same("+", sum, f[6]))
+    }
+
+    /** A value as the routine's vectors write it: "u" for none, "n" and the bits of a number that JSON cannot say, "j" and JSON. */
+    private fun value(field: String): JsonValue? = when (field[0]) {
+        'u' -> null
+        'n' -> JsonNumber(double(field.substring(1)))
+        else -> Json.parse(text(field.substring(1)))
+    }
+
+    /** A sum as the vectors write it: "s" and the text, or "n" and the number's bits. */
+    private fun sumOf(sum: JsonValue): String = when (sum) {
+        is exercises.core.json.JsonString -> "s" + hexOf(sum.value)
+        else -> "n" + bits((sum as JsonNumber).value)
     }
 
     private fun propertyOrder(f: List<String>): String? {

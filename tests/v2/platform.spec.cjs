@@ -1604,6 +1604,217 @@ test('the page: a browser that cannot say how fine its screen is or what the per
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— what a browser draws of a number —————
+
+// The classic app writes numbers into its Routine screen as styles: how wide the filling of a bar
+// is, and how far the ring around the clock is moved along. A screen of v2 draws the same bar and
+// the same ring from what the core says a browser makes of such a number (Drawn in core/). So the
+// classic app's own markup is put into a page with its own stylesheet here, the browser draws it,
+// and the picture is read: how much of the bar is filled and which part of the ring is lit.
+//
+// What is taken from js/routine.js is its text, so that a change to how it writes its ring or its
+// bars stops this test before it can go on agreeing with a page that is no longer written.
+function classicRoutineDrawing() {
+  const source = fs.readFileSync(path.join(REPO, 'js', 'routine.js'), 'utf8');
+  const find = (what, pattern) => {
+    const found = pattern.exec(source);
+    if (!found) throw new Error(`js/routine.js writes ${what} another way now: read how, and bring Drawn in core/ and this test in step`);
+    return found;
+  };
+  const size = find('the size of its ring', /^const RING_R = (\d+);\nconst RING_C = 2 \* Math\.PI \* RING_R;$/m);
+  const turn = find('the turn of its ring', /^const ringOffset = \(\) => (RING_C \* \(1 - Math\.max\(0, currentRemaining\(\)\) \/ phaseTotal\(\)\));$/m);
+  const ring = find('its ring', /<div class="rp-ring">\s*(<svg viewBox="0 0 180 180" aria-hidden="true">\s*<circle class="rr-track" cx="90" cy="90" r="\$\{RING_R\}"><\/circle>\s*<circle class="rr-arc" id="pArc" cx="90" cy="90" r="\$\{RING_R\}"\s*style="stroke-dasharray:\$\{RING_C\};stroke-dashoffset:\$\{ringOffset\(\)\}"><\/circle>\s*<\/svg>)/);
+  const piece = find('a piece of the cycle\'s bar', /<span class="cy-seg"><i style="width:\$\{pct\}%"><\/i><\/span>/);
+  const card = find('the bar of a card', /<div class="sc-bar"><i style="width:\$\{pct\}%"><\/i><\/div>/);
+  const session = find('the bar of a série', /<div class="rp-sess"><i id="pBar" style="width:\$\{(\(elapsedSeconds\(\) \/ TOTAL\) \* 100)\}%"><\/i><\/div>/);
+  find('how it moves its ring in place', /^  if \(arc\) arc\.style\.strokeDashoffset = ringOffset\(\);$/m);
+  find('how it changes a bar in place', /^  if \(bar\) bar\.style\.width = `\$\{\(elapsedSeconds\(\) \/ TOTAL\) \* 100\}%`;$/m);
+  const R = Number(size[1]);
+  const C = 2 * Math.PI * R;
+  const template = (text, ...names) => new Function(...names, 'return `' + text + '`');
+  return {
+    R, C,
+    /** How far the ring is moved along with so many seconds left of a phase, by the classic app's own sum. */
+    turn: (remaining, phase) => new Function('RING_C', 'currentRemaining', 'phaseTotal', `return ${turn[1]}`)(C, () => remaining, () => phase),
+    /** The ring as the classic app writes it into the page, moved along by so much. */
+    ring: offset => `<div class="rp-ring">${template(ring[1], 'RING_R', 'RING_C', 'ringOffset')(R, C, () => offset)}</div>`,
+    /** The three bars, each with the number the classic app would write into it. */
+    piece: pct => `<div class="cy-bar">${template(piece[0], 'pct')(pct)}</div>`,
+    card: pct => template(card[0], 'pct')(pct),
+    session: (elapsed, total) => template(session[0], 'elapsedSeconds', 'TOTAL')(() => elapsed, total),
+    /** The width the classic app writes into a série's bar in place. */
+    sessionWidth: (elapsed, total) => new Function('elapsedSeconds', 'TOTAL', `return \`\${${session[1]}}%\``)(() => elapsed, total),
+  };
+}
+
+// The colours of so many points of a picture of one element, as the browser drew it. A change in
+// place that the classic app's stylesheet lets glide is taken at its end.
+async function coloursOf(page, selector, points) {
+  const element = page.locator(selector);
+  const box = await element.boundingBox();
+  const png = (await element.screenshot({ animations: 'disabled' })).toString('base64');
+  return page.evaluate(async ({ png, points, box }) => {
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const g = canvas.getContext('2d');
+    g.drawImage(bitmap, 0, 0);
+    const data = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    // A point is given in shares of the element's box.
+    return points.map(([x, y]) => {
+      const at = (Math.min(bitmap.height - 1, Math.floor(y * bitmap.height)) * bitmap.width + Math.min(bitmap.width - 1, Math.floor(x * bitmap.width))) * 4;
+      return [data[at], data[at + 1], data[at + 2]];
+    });
+  }, { png, points, box });
+}
+
+const rgb = text => text.match(/[\d.]+/g).slice(0, 3).map(Number);
+const nearer = (colour, a, b) => Math.hypot(...colour.map((v, k) => v - a[k])) < Math.hypot(...colour.map((v, k) => v - b[k]));
+
+test('the routine: the part of its ring that a browser lights is the part the core says is lit', async ({ page, server, seen }) => {
+  await open(page, server);
+  const classic = classicRoutineDrawing();
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    const at = document.createElement('div');
+    at.id = 'drawn';
+    document.body.appendChild(at);
+  });
+
+  // The ring as the browser shows it: for 200 places around it, from the top and clockwise, whether the place is lit.
+  const PLACES = 200;
+  const lit = async () => {
+    const [arc, track] = await page.evaluate(() => ['.rr-arc', '.rr-track'].map(s => getComputedStyle(document.querySelector(s)).stroke));
+    const places = Array.from({ length: PLACES }, (_, k) => {
+      const share = (k + 0.5) / PLACES;
+      // The middle of the line: the circle is 78 of the picture's 180 from its middle.
+      return [0.5 + (classic.R / 180) * Math.sin(2 * Math.PI * share), 0.5 - (classic.R / 180) * Math.cos(2 * Math.PI * share)];
+    });
+    return (await coloursOf(page, '#drawn .rp-ring', places)).map(c => nearer(c, rgb(arc), rgb(track)));
+  };
+  // Where the picture and the core differ. The line has round ends, which reach half its width past
+  // an end of the lit part, a hundredth of the circle: within two hundredths of an end either may be so.
+  const differs = (shown, from, to) => {
+    const off = [];
+    const away = (a, b) => Math.min(Math.abs(a - b), 1 - Math.abs(a - b));
+    shown.forEach((isLit, k) => {
+      const share = (k + 0.5) / PLACES;
+      if (away(share, from) < 0.02 || away(share, to) < 0.02) return;
+      if (isLit !== (share >= from && share <= to)) off.push(`${share} is ${isLit ? 'lit' : 'dark'}`);
+    });
+    return off;
+  };
+  const core = async gone => {
+    const took = await run(page, 'drawn.ring', String(gone));
+    const [from, to] = (await run(page, 'drawn.arc', took)).split(' ').map(Number);
+    return { took, from, to };
+  };
+
+  // Seconds left of a hold of 60 or a rest of 30, as they can be stored: a phase as it should be, its two ends,
+  // more time than a phase has (once, twice, many times over), and what is no time at all.
+  const cases = [[60, 60], [45, 60], [30, 60], [12.5, 60], [0.2, 60], [0, 60], [-5, 60], [30, 30], [7.5, 30], [90, 60], [120, 60], [150, 60], [180, 60], [200, 60], [75, 30],
+    [1e6, 60], [NaN, 60], [Infinity, 60]];
+  const seenArcs = [];
+  for (const [remaining, phase] of cases) {
+    const offset = classic.turn(remaining, phase);
+    await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.ring(offset));
+    const says = await core(1 - Math.max(0, remaining) / phase);
+    const took = await page.evaluate(() => document.querySelector('#pArc').style.strokeDashoffset);
+    expect(took === '', `${remaining} s of ${phase}: the browser ${took === '' ? 'took no turn' : 'took ' + took}, and the core says ${says.took}`).toBe(says.took === 'none');
+    expect(differs(await lit(), says.from, says.to), `${remaining} s of ${phase}: the core says the ring is lit from ${says.from} to ${says.to}`).toEqual([]);
+    seenArcs.push(`${says.from.toFixed(3)}-${says.to.toFixed(3)}`);
+  }
+  // The list above is not all one picture: a whole ring, none, one that begins at the top and one that ends there.
+  expect(new Set(seenArcs).size, seenArcs.join(' ')).toBeGreaterThan(8);
+
+  // In place, as the classic app's clock moves it: a turn that is no number leaves the ring where it was.
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.ring(classic.turn(45, 60)));
+  const before = await core(1 - 45 / 60);
+  for (const [remaining, phase] of [[NaN, 60], [Infinity, 60]]) {
+    await page.evaluate(offset => { document.querySelector('#pArc').style.strokeDashoffset = offset; }, classic.turn(remaining, phase));
+    expect((await core(1 - Math.max(0, remaining) / phase)).took).toBe('none');
+    expect(differs(await lit(), before.from, before.to), `after ${remaining} in place the ring is as it was`).toEqual([]);
+  }
+  await page.evaluate(offset => { document.querySelector('#pArc').style.strokeDashoffset = offset; }, classic.turn(24, 60));
+  const after = await core(1 - 24 / 60);
+  expect(differs(await lit(), after.from, after.to), 'and a turn that is a number moves it').toEqual([]);
+  expect(after.to).toBeCloseTo(0.4, 10);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the routine: a bar is filled as far as the core says, and full where the browser took no width', async ({ page, server, seen }) => {
+  await open(page, server);
+  const classic = classicRoutineDrawing();
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    const at = document.createElement('div');
+    at.id = 'drawn';
+    at.style.cssText = 'width:300px;padding:0 20px';
+    document.body.appendChild(at);
+  });
+
+  // How much of a bar the browser shows as filled: of 100 places along its middle, those in the filling's colour.
+  const PLACES = 100;
+  const filled = async bar => {
+    const [fill, track] = await page.evaluate(bar => {
+      const el = document.querySelector(bar);
+      return [getComputedStyle(el.querySelector('i')).backgroundColor, getComputedStyle(el).backgroundColor];
+    }, bar);
+    const places = Array.from({ length: PLACES }, (_, k) => [(k + 0.5) / PLACES, 0.5]);
+    return (await coloursOf(page, bar, places)).filter(c => nearer(c, rgb(fill), rgb(track))).length / PLACES;
+  };
+  const core = async percent => {
+    const took = await run(page, 'drawn.width', String(percent));
+    return { took, filled: Number(await run(page, 'drawn.filled', took)) };
+  };
+  const taken = bar => page.evaluate(bar => document.querySelector(bar + ' i').style.width, bar);
+
+  // Hundredths of a bar as the classic app can come to write them: a share, nothing, all of it, more than
+  // all, less than nothing, and what is no number.
+  const widths = [0, 5, 26, 50, 95, 100, 250, 1e21, -14, -0.5, NaN, Infinity, -Infinity];
+  const shares = [];
+  for (const [bar, write] of [['#drawn .cy-seg', classic.piece], ['#drawn .sc-bar', classic.card]]) {
+    for (const percent of widths) {
+      await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, write(percent));
+      const says = await core(percent);
+      const took = await taken(bar);
+      expect(took === '', `${bar} at ${percent}: the browser ${took === '' ? 'took no width' : 'took ' + took}, and the core says ${says.took}`).toBe(says.took === 'none');
+      // The filling's ends are round, and a place is a hundredth of the bar.
+      const shown = await filled(bar);
+      expect(Math.abs(shown - says.filled), `${bar} at ${percent}: the browser fills ${shown} of it, and the core says ${says.filled}`).toBeLessThanOrEqual(0.03);
+      shares.push(says.filled);
+    }
+  }
+  expect(shares.filter(x => x === 1).length, 'more than full, and no width at all').toBeGreaterThanOrEqual(12);
+  expect(shares.filter(x => x > 0 && x < 1).length).toBeGreaterThanOrEqual(8);
+
+  // The bar of a série, at the drawing and in place: a width that is none leaves the one before.
+  const TOTAL = 21 * 90;
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.session(630, TOTAL));
+  const third = await core((630 / TOTAL) * 100);
+  expect(Math.abs(await filled('#drawn .rp-sess') - third.filled)).toBeLessThanOrEqual(0.03);
+  for (const elapsed of [-140, NaN, -Infinity]) {
+    await page.evaluate(width => { document.querySelector('#pBar').style.width = width; }, classic.sessionWidth(elapsed, TOTAL));
+    expect((await core((elapsed / TOTAL) * 100)).took, `a série ${elapsed} s along`).toBe('none');
+    expect(Math.abs(await filled('#drawn .rp-sess') - third.filled), `after ${elapsed} in place the bar is as it was`).toBeLessThanOrEqual(0.03);
+  }
+  await page.evaluate(width => { document.querySelector('#pBar').style.width = width; }, classic.sessionWidth(1512, TOTAL));
+  expect(Math.abs(await filled('#drawn .rp-sess') - 0.8), 'and a width that is one moves it').toBeLessThanOrEqual(0.03);
+  // Drawn with a width that is none, it is full from the start.
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.session(-140, TOTAL));
+  expect(await taken('#drawn .rp-sess')).toBe('');
+  expect(await filled('#drawn .rp-sess')).toBeGreaterThanOrEqual(0.97);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('what is put off until typed keys are in their field runs after the frames asked for before it', async ({ page, server, seen }) => {
   await open(page, server);
   const order = await page.evaluate(() => new Promise(done => {

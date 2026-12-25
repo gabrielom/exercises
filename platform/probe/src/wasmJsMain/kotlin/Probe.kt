@@ -2,6 +2,8 @@
 
 package exercises.platform.probe
 
+import exercises.core.CalendarDay
+import exercises.core.Chips
 import exercises.core.Drawn
 import exercises.core.Layer
 import exercises.core.Note
@@ -14,6 +16,7 @@ import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Files
@@ -65,6 +68,12 @@ private fun number(text: String): Double = when (text) {
     "Infinity" -> Double.POSITIVE_INFINITY
     "-Infinity" -> Double.NEGATIVE_INFINITY
     else -> text.toDouble()
+}
+
+/** "2026-12-25 2027-1-1": days, each as its year, month and day. */
+private fun days(text: String): List<CalendarDay> = text.split(' ').map { day ->
+    val (year, month, of) = day.split('-').map(String::toInt)
+    CalendarDay(year, month, of)
 }
 
 /** What a page took of a number: the number, or "none". */
@@ -119,6 +128,16 @@ fun main() {
 
                 "clock.now" -> clock.nowMs().toString()
                 "clock.day" -> clock.localDay(a.toLong())
+                // The moment at which each of the days in `a` begins.
+                "clock.midnights" -> days(a).joinToString(" ") { clock.midnight(it).toString() }
+
+                // Each of the days in `a` in the browser's words, on a line of its own: the four ways to write one, with tabs between them.
+                "language.days" -> days(a).joinToString("\n") { day ->
+                    with(BrowserLanguage) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day)).joinToString("\t") }
+                }
+                "language.number" -> BrowserLanguage.number(number(a))
+                "language.refusal" -> BrowserLanguage.refusal() ?: ""
+
                 "device.id" -> device.newId()
                 "device.name" -> device.guessName()
 
@@ -238,6 +257,8 @@ fun main() {
                 // drawn: the share of a bar that is filled, and the part of the ring that is lit, as two
                 // shares of the circle.
                 "drawn.width" -> Drawn.width(number(a))?.toString() ?: "none"
+                // How many chips of a day's row show: `a` holds how wide each is, `b` how wide the one is that says there are more, and the room for all.
+                "chips.shown" -> b.split(' ').map(::number).let { (more, room) -> Chips.shown(a.split(' ').map(::number), more, room).toString() }
                 "drawn.ring" -> Drawn.ring(number(a))?.toString() ?: "none"
                 "drawn.filled" -> Drawn.filled(taken(a)).toString()
                 "drawn.arc" -> Drawn.arc(taken(a)).let { "${it.from} ${it.to}" }

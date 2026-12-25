@@ -48,9 +48,12 @@ object HistoryWords {
  * classic app has it, and it is drawn when the classic app draws it: at a
  * tap on the tab, at a tap on anything that changes what the screen shows,
  * after a delete and its Undo, and when the player that was open over it
- * closes. Nothing else changes it. So a set that arrives from another device
- * shows when the screen is next drawn, and "Today" stays "Today" until
- * then, also once midnight has passed, as in the classic app.
+ * closes. Until the cutover it is drawn once more than that: when the app
+ * comes back into view and finds that the classic app has logged something
+ * ([App.back]).
+ *
+ * Nothing else changes it. "Today" stays "Today" until the screen is drawn
+ * again, also once midnight has passed, as in the classic app.
  */
 sealed interface HistoryPage
 

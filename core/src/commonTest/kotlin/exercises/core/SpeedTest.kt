@@ -178,6 +178,53 @@ class SpeedTest {
     }
 
     /**
+     * The History screen on the same log, and on a weight that was changed
+     * every other day: the days, a day that is opened, and the list of the
+     * weight changes, each drawn from nothing but what is stored. The
+     * classic app draws the same as HTML (tools/diff-speed.mjs, the last
+     * three numbers).
+     */
+    @Test fun howLongTheHistoryScreenTakesOnALargeLog() {
+        val storage = MemoryStorage()
+        val clock = FakeClock(start + sets * apart + 60_000, offsetMinutes = -180)
+        val store = Store(storage, clock, FakeDevice("Mac"))
+        storage.map["exercises.log"] = Json.stringify(JsonArray(List(sets) { entry(it) }))
+        storage.map["exercises.wlog"] = Json.stringify(JsonArray(List(300) { i ->
+            val t = start + i * 2 * Calendar.DAY_MS + 5
+            JsonObject.build {
+                put("t", t)
+                put("d", Calendar.dayString((t - 180 * 60_000L).floorDiv(Calendar.DAY_MS)))
+                put("ex", Catalog.exercises[i % 40].id)
+                put("from", 40 + i % 7)
+                put("to", 41 + i % 7)
+            }
+        }))
+        val toast = Toast()
+        val history = HistoryEngine(store, clock, English, RecordingEffects(), toast)
+        fun page() = history.page.value as LogPage
+        store.log()
+
+        val first = measure { history.leave(); history.mount() }
+        val days = (page().list as RecentDays).days
+        assertEquals(HistoryEngine.MOST_DAYS, days.size)
+        assertTrue(page().weeks.size in 95..105, "${page().weeks.size} weeks")
+
+        val day = days[3].day
+        val opened = measure(ready = { history.leave(); history.mount() }) { history.toggleDay(day) }
+        val rows = (page().list as RecentDays).days[3].open!!.sumOf { it.exercises.size }
+        assertTrue(rows > 20, "the open day has $rows exercises")
+
+        val weights = measure(ready = { history.leave(); history.mount() }) { history.toggleWeights() }
+        val changes = (page().list as WeightChanges).months.sumOf { it.changes.size }
+        assertTrue(changes > 300, "$changes weight changes")
+
+        println(
+            "speed of the History screen on $sets sets: the days ${ms(first)} ms, a day of $rows exercises opened ${ms(opened)} ms, " +
+                "$changes weight changes ${ms(weights)} ms",
+        )
+    }
+
+    /**
      * The preview's start on the same log: what it costs to take in the
      * classic app's data ([Preview.follow]) before the first frame. A first
      * start brings all of it. A start at which the classic app's data stands

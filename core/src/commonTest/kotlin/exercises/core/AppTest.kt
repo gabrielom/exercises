@@ -9,6 +9,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -103,6 +104,81 @@ class AppTest {
         assertEquals(1, app.store.log().size, "the hold that ended while away was not logged")
         assertTrue("wake" in rig.routineFx.take(), "the screen is not asked to stay on again")
     }
+
+    // ————— the History screen —————
+
+    private fun days(app: App): List<Pair<String, String>> = ((app.history.page.value as LogPage).list as RecentDays).days.map { it.label to it.meta }
+
+    @Test fun historyIsDrawnAgainWhenThePlayerThatWasOpenOverItCloses() {
+        val rig = AppRig()
+        rig.classic.logSet(set("pull-up"))
+        val app = rig.start()
+        app.screens.show(Screens.HISTORY)
+        assertEquals(listOf("Today" to "1 set · 8 reps"), days(app))
+        app.player.open(listOf("push-up"), 0)
+        app.player.close()
+        val before = app.history.page.value
+        app.player.close()
+        assertSame(before, app.history.page.value, "a player that is not open closed")
+
+        app.player.open(listOf("push-up"), 0)
+        app.store.logSet(set("push-up"))
+        assertEquals(listOf("Today" to "1 set · 8 reps"), days(app), "the screen changed under the player")
+        app.player.close()
+        assertEquals(listOf("Today" to "2 sets · 16 reps"), days(app))
+        // Over the grid the player closes and there is no History to draw.
+        app.screens.show(Screens.EXERCISES)
+        app.player.open(listOf("push-up"), 0)
+        app.player.close()
+        assertNull(app.history.page.value)
+    }
+
+    @Test fun backInViewHistoryShowsWhatTheClassicAppLoggedMeanwhile() {
+        val rig = AppRig()
+        rig.classic.logSet(set("pull-up"))
+        val app = rig.start()
+        app.screens.show(Screens.HISTORY)
+        app.history.toggleDay(app.store.today())
+        val before = app.history.page.value
+        app.away()
+        assertFalse(app.back())
+        assertSame(before, app.history.page.value, "drawn again with nothing new")
+        app.away()
+        rig.clock.advance(60_000)
+        rig.classic.logSet(set("dip"))
+        assertTrue(app.back())
+        assertEquals(listOf("Today" to "2 sets · 16 reps"), days(app))
+        assertEquals(listOf("pull-up", "dip"), ((app.history.page.value as LogPage).list as RecentDays).days[0].open!!.flatMap { it.exercises }.map { it.exercise }, "the open day closed")
+    }
+
+    @Test fun historyWritesDaysInTheLanguageThatTheAppWasHanded() {
+        val rig = AppRig()
+        rig.classic.logSet(set("pull-up"))
+        rig.clock.advance(3 * Calendar.DAY_MS)
+        val other = object : Language by English {
+            override fun weekdayAndDay(day: CalendarDay) = "${day.day}/${day.month}"
+        }
+        for ((language, label) in listOf(null to "Fri, Jan 15", other to "15/1")) {
+            val app = with(rig) { if (language == null) App(storage, clock, device, playerFx.effects, routineFx.effects) else App(storage, clock, device, playerFx.effects, routineFx.effects, language = language) }
+            app.screens.show(Screens.HISTORY)
+            assertEquals(listOf(label), days(app).map { it.first })
+        }
+    }
+
+    @Test fun aDeleteOnHistoryVibratesAndSaysSoInTheAppsOwnMessage() {
+        val rig = AppRig()
+        rig.classic.logSet(set("pull-up"))
+        val app = rig.start()
+        app.screens.show(Screens.HISTORY)
+        rig.playerFx.take()
+        app.history.delete(HistoryTarget.Day(app.store.today()))
+        assertEquals(listOf("vibrate 14"), rig.playerFx.take())
+        assertEquals("Deleted · Today", app.toast.state.value?.text)
+        assertFalse(app.quiet(), "a waiting build would take the Undo away")
+        assertTrue(rig.theirs("log")!!.contains("pull-up"), "the classic app's set went too")
+    }
+
+    // ————— back in view —————
 
     @Test fun backInViewTheAppTakesInWhatTheClassicAppLoggedMeanwhile() {
         val rig = AppRig()

@@ -9,9 +9,9 @@ import kotlin.test.fail
 
 /**
  * Replays every case that tools/diff-gen.mjs wrote for this build: the data
- * functions, the whole app, the Exercises screen, the player, the whole
- * Corpo routine, the cases that start from a backup file the generator made,
- * and those that start from a real backup file where one was given.
+ * functions, the whole app, its four screens and the image viewer, the
+ * whole Corpo routine, the cases that start from a backup file the generator
+ * made, and those that start from a real backup file where one was given.
  */
 class DiffCasesFileTest {
     /**
@@ -68,6 +68,14 @@ class DiffCasesFileTest {
         "a case with a ring that begins late", "a case with holds that do not add up", "a case with a bar whose width the page did not take",
         "a case with a bar that is more than full", "a case with a clock the page did not take", "a case with a clock that is no time",
         "a case with a série done at no time at all",
+    )
+
+    /** The same of the History screen, and what a day of 23 or of 25 hours does to its heat map. */
+    private val rareInHistory = setOf(
+        "a case with a day that is no day", "a case with an open day that is no day", "a case with a change on a day that is no day",
+        "a case with a day with no chip", "a case with an exercise that is not in the catalog", "a case with reps that do not add up",
+        "a case with a weight total that is no number", "a case with a weight that went nowhere", "a case with a bar whose height the page did not take",
+        "a case with no week at all", "a case with something on a day to come", "a case with a day that the heat map has twice or passes over",
     )
 
     /**
@@ -247,6 +255,63 @@ class DiffCasesFileTest {
         )
     }
 
+    /**
+     * The same for the cases on the History screen. They have to open days
+     * and close them, go to the weight changes and to Settings and back,
+     * delete and take it back, there and under another tab, and come to
+     * each thing that the page writes in one way or another: a chip for
+     * several séries, a range, a bar, every colour of the heat map, every
+     * way to say how long ago something was.
+     *
+     * @param ownLog false for the cases that begin with the log of a real
+     *     backup file: what that log holds is no matter of the generator's
+     */
+    private fun assertTheHistoryWasUsed(name: String, tally: Tally, ownLog: Boolean = true) {
+        // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
+        val taps = mapOf(
+            "h day" to 7.1, "h del" to 6.4, "h weights" to 4.6, "h gear" to 2.1, "h back" to 1.5, "undo" to 4.7, "del" to 1.1,
+            "tab" to 10.5, "sleep" to 2.7, "logSets" to 2.3, "scroll" to 2.3, "load" to 1.6, "open" to 0.69, "p close" to 0.68,
+            "h gear absent" to 0.69, "h back absent" to 0.47, "h day absent" to 0.50, "h weights absent" to 0.085,
+            "a tap on what is not there" to 1.7,
+            "a case with an Undo that brought something back on the History screen" to 0.97, "a case with an Undo that brought the open day back" to 0.15,
+            "a case with an Undo under another tab" to 0.083, "a case with a day opened while another was open" to 0.67,
+            "a case with the player closed over the History screen" to 0.45, "a case with the grid drawn over the History screen" to 0.41,
+            "a case with Settings" to 0.81, "a case with an open day" to 0.96, "a case with weight changes" to 0.94,
+        )
+        val logs = mapOf(
+            "a case with nothing logged at all" to 0.155, "a case with the screen emptied by a delete" to 0.13,
+            "a case with a weight changed and no set logged" to 0.155, "a case with no weight change" to 0.25,
+            "a case with Today" to 0.92, "a case with Yesterday" to 0.49, "a case with thirty days" to 0.11, "a case with the first day beyond the list" to 0.10,
+            "a case with several séries on a day" to 0.51, "a case with two chips and more on a closed day" to 0.85,
+            "a case with a day with a volume" to 0.89, "a case with a day with neither reps nor a volume" to 0.85,
+            "a case with an open day with a name above each group" to 0.79, "a case with an open day of one group with several exercises" to 0.55,
+            "a case with a range of reps" to 0.40, "a case with a range of times" to 0.42, "a case with reps and times of one exercise" to 0.25,
+            "a case with three bars and more of one exercise" to 0.22, "a case with a bar that is lower than another" to 0.235, "a case with a bar at the least height" to 0.90,
+            "a case with no streak" to 0.85, "a case with a streak up to yesterday" to 0.43, "a case with a streak of three days and more" to 0.18,
+            "a case with a weight total below zero" to 0.405, "a case with more than five weeks" to 0.70, "a case with more than a year of weeks" to 0.11,
+            "a case with the second colour for sets" to 0.695, "a case with the strongest colour for sets" to 0.31,
+            "a case with the second colour for weight changes" to 0.55, "a case with the strongest colour for weight changes" to 0.28,
+            "a case with a change that was edited" to 0.77, "a case with a change that is read off the sets" to 0.55, "a case with a weight that went down" to 0.70,
+            "a case with weight changes of several months" to 0.54,
+            "a case with a change: Today" to 0.22, "a case with a change: yesterday" to 0.17, "a case with a change: d ago" to 0.40,
+            "a case with a change: w ago" to 0.645, "a case with a change: mo ago" to 0.50,
+            // A case counts here once for each of these that it comes to.
+            "what is rare" to 0.34,
+        )
+        assertItsShare(
+            name, tally, if (ownLog) taps + logs else taps,
+            together = "what is rare" to { kind -> kind in rareInHistory },
+            look = "The cases may have stopped reaching the History screen: look at what a case does (node tools/diff-gen.mjs --explain L00000).",
+            alsoTogether = "a tap on what is not there" to { kind -> kind.startsWith("h ") && kind.endsWith(" absent") },
+        )
+        // A case usually has the History screen on, and compared, at 47 of its steps.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
+        assertTrue(
+            tally.historyPages >= 47 * share * tally.cases,
+            "$name: the History screen was compared at ${tally.historyPages} steps of ${tally.cases} cases. ${47 * tally.cases} is usual.",
+        )
+    }
+
     /** How many cases the build asked for. The milestone asks for 10,000. */
     private val asked: Int get() = System.getProperty("exercises.diff.cases")?.toInt() ?: 10_000
 
@@ -311,6 +376,7 @@ class DiffCasesFileTest {
     @Test fun theHistoryScreenAgreesWithTheClassicApp() {
         val tally = replay("history.jsonl.gz")
         assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        if (tally.cases >= 40) assertTheHistoryWasUsed("history.jsonl.gz", tally)
     }
 
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {
@@ -361,6 +427,16 @@ class DiffCasesFileTest {
         val tally = replay("export-routine.jsonl.gz")
         assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
         assertTheRoutineWasUsed("export-routine.jsonl.gz", tally)
+    }
+
+    @Test fun theHistoryScreenFromARealBackupFileAgrees() {
+        if (!File(DiffFiles.dir, "export-history.jsonl.gz").exists()) {
+            println("export-history.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
+            return
+        }
+        val tally = replay("export-history.jsonl.gz")
+        assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
+        assertTheHistoryWasUsed("export-history.jsonl.gz", tally, ownLog = false)
     }
 
     @Test fun theViewerFromARealBackupFileAgrees() {

@@ -191,6 +191,9 @@ internal class DiffReplay(line: String) {
      * série done weeks ago and one done at no time at all, the overview
      * over a série that is live, a série that runs under another screen,
      * and another screen drawn over the routine's.
+     *
+     * And what the History screen's cases are bent towards
+     * ([noteWhatHistoryShows], [historyAgrees]).
      */
     val reached = HashSet<String>()
 
@@ -380,9 +383,24 @@ internal class DiffReplay(line: String) {
         if (covered) {
             // A tick, called as a function under the History tab, draws the grid there (tools/diff/cases.mjs, historyPage).
             if (page == null) return "the classic app's History tab is the chosen one, with the grid drawn over it, and the core has no page of the screen"
+            reached += "the grid drawn over the History screen"
             return null
         }
-        if (page !== written?.first) written = page?.let { it to Json.stringify(historyPage(it)) }
+        val before = written?.first
+        if (page !== before) {
+            written = page?.let { it to Json.stringify(historyPage(it)) }
+            if (page != null) noteWhatHistoryShows(page)
+            // What the screen is drawn at, apart from a tap on it.
+            if (page != null && text(op, "op") == "p" && player.state.value == null) reached += "the player closed over the History screen"
+            if (page != null && text(op, "op") == "undo") {
+                reached += "an Undo that brought something back on the History screen"
+                if (openDayOf(before) == null && openDayOf(page) != null) reached += "an Undo that brought the open day back"
+            }
+            val was = openDayOf(before)
+            if (was != null && openDayOf(page).let { it != null && it.day != was.day }) reached += "a day opened while another was open"
+            if (before is LogPage && page is EmptyHistory) reached += "the screen emptied by a delete"
+        }
+        if (page == null && text(op, "op") == "undo") reached += "an Undo under another tab"
         val shown = written?.second
         val wanted = (op["hp"] as? JsonString)?.value
         if (shown?.let(DiffText::short) != wanted) {
@@ -391,6 +409,79 @@ internal class DiffReplay(line: String) {
         if (page != null) historyPages++
         return null
     }
+
+    private fun openDayOf(page: HistoryPage?): DayRow? = ((page as? LogPage)?.list as? RecentDays)?.days?.firstOrNull { it.open != null }
+
+    /** What came about on the History screen, of the things its cases are bent towards ([reached]). Asked of each page once, when it is drawn. */
+    private fun noteWhatHistoryShows(page: HistoryPage) {
+        fun note(what: String, there: Boolean = true) { if (there) reached += what }
+        val log = when (page) {
+            is EmptyHistory -> return note("nothing logged at all")
+            is SettingsPage -> return note("Settings")
+            is LogPage -> page
+        }
+        note("a weight total that is no number", log.added == "NaN")
+        note("a weight total below zero", log.added.startsWith("-"))
+        note("no streak", log.streak == 0)
+        note("a streak of three days and more", log.streak >= 3)
+        val today = clock.localDay(clock.now)
+        val squares = log.weeks.flatMap { it.days }
+        val counts = squares.filter { it.count > 0 }.map { it.day }
+        note("a streak up to yesterday", !log.showsWeights && log.streak > 0 && today !in counts)
+        note("no week at all", log.weeks.isEmpty())
+        note("more than five weeks", log.weeks.size > 5)
+        note("more than a year of weeks", log.weeks.size > 53)
+        val counted = if (log.showsWeights) "weight changes" else "sets"
+        note("the second colour for $counted", squares.any { it.level == 2 })
+        note("the strongest colour for $counted", squares.any { it.level == 3 })
+        note("something on a day to come", squares.any { it.future && it.count > 0 })
+        note("a day that the heat map has twice or passes over", squares.zipWithNext().any { (a, b) -> Calendar.day(b.day) != next(a.day) })
+        when (val list = log.list) {
+            is RecentDays -> {
+                note("a weight changed and no set logged", list.days.isEmpty())
+                note("thirty days", list.days.size == HistoryEngine.MOST_DAYS)
+                note("the first day beyond the list", list.days.isNotEmpty() && log.since != null && squares.any { it.count > 0 && it.day < list.days.last().day })
+                note("Today", list.days.any { it.label == "Today" })
+                note("Yesterday", list.days.any { it.label == "Yesterday" })
+                note("a day that is no day", list.days.any { it.label == "Invalid Date" })
+                note("a day with a volume", list.days.any { it.meta.endsWith(" kg") })
+                note("a day with neither reps nor a volume", list.days.any { " · " !in it.meta })
+                note("several séries on a day", list.days.any { it.chips.firstOrNull()?.startsWith("Séries ") == true })
+                note("two chips and more on a closed day", list.days.any { it.open == null && it.chips.size > 1 })
+                note("a day with no chip", list.days.any { it.chips.isEmpty() })
+                note("reps that do not add up", list.days.any { day -> " reps" in day.meta && day.meta.substringAfter("· ").substringBefore(" reps").let { it != it.toDoubleOrNull()?.let(Js::str) } })
+                val open = openDayOf(page) ?: return
+                val sections = open.open!!
+                val rows = sections.flatMap { it.exercises }
+                note("an open day")
+                note("an open day with a name above each group", sections.size > 1)
+                note("an open day of one group with several exercises", sections.size == 1 && rows.size > 1)
+                note("a range of reps", rows.any { "–" in it.detail.substringBefore(" reps") && " reps" in it.detail })
+                note("a range of times", rows.any { "–" in it.detail && ":" in it.detail })
+                note("reps and times of one exercise", rows.any { " reps" in it.detail && ":" in it.detail })
+                note("an exercise that is not in the catalog", rows.any { Catalog.byId(it.exercise) == null })
+                note("three bars and more of one exercise", rows.any { row -> row.bars.count { it.weight != null } >= 3 })
+                note("a bar that is lower than another", rows.any { row -> row.bars.mapNotNull { it.height }.toSet().size > 1 })
+                note("a bar at the least height", rows.any { row -> row.bars.any { it.height == 12.0 } })
+                note("a bar whose height the page did not take", rows.any { row -> row.bars.any { it.weight != null && it.height == null } })
+                note("an open day that is no day", open.label == "Invalid Date")
+            }
+            is WeightChanges -> {
+                val rows = list.months.flatMap { it.changes }
+                note("no weight change", rows.isEmpty())
+                note("weight changes")
+                note("weight changes of several months", list.months.size > 1)
+                note("a weight that went down", rows.any { it.way == Way.DOWN })
+                note("a weight that went nowhere", rows.any { it.way == Way.FLAT })
+                note("a change that was edited", rows.any { it.target is HistoryTarget.WeightChange })
+                note("a change that is read off the sets", rows.any { it.target is HistoryTarget.OneExercise })
+                for (ago in listOf("Today", "yesterday", "d ago", "w ago", "mo ago")) note("a change: $ago", rows.any { it.line.substringBefore(" · ").endsWith(ago) })
+                note("a change on a day that is no day", rows.any { it.line.startsWith("NaN") } || list.months.any { it.title == "Invalid Date" })
+            }
+        }
+    }
+
+    private fun next(day: String): CalendarDay? = Calendar.day(day)?.let { Calendar.day(it.year.toDouble(), it.month - 1.0, it.day + 1.0) }
 
     /**
      * The viewer after a step: what it keeps between two events against the

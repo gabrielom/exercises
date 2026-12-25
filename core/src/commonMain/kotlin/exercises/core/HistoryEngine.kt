@@ -295,17 +295,23 @@ class HistoryEngine(
      */
     private fun sections(day: String, entries: List<JsonValue>, log: List<JsonValue>): List<DaySection> {
         val rows = LinkedHashMap<String, ArrayList<ExerciseRow>>()
-        for (sets in entries.groupBy { Js.identity(Js.prop(it, "ex")) }.values) {
-            val exercise = Js.prop(sets[0], "ex")
-            rows.getOrPut(sectionLabel(exerciseOf(sets[0]))) { ArrayList() } += exerciseRow(day, exercise, sets, log)
+        // Looked up once and not once for each exercise: the log can be long, and so can a day (SpeedTest).
+        val all = log.groupBy(::exerciseKey)
+        for ((key, sets) in entries.groupBy(::exerciseKey)) {
+            rows.getOrPut(sectionLabel(exerciseOf(sets[0]))) { ArrayList() } += exerciseRow(day, sets, all.getValue(key))
         }
         return rows.map { (label, exercises) -> DaySection(label.takeIf { rows.size > 1 }, exercises) }
     }
 
-    private fun exerciseRow(day: String, exercise: JsonValue?, sets: List<JsonValue>, log: List<JsonValue>): ExerciseRow {
+    /**
+     * @param sets what was logged of one exercise on that day
+     * @param ever all that was ever logged of it
+     */
+    private fun exerciseRow(day: String, sets: List<JsonValue>, ever: List<JsonValue>): ExerciseRow {
+        val exercise = Js.prop(sets[0], "ex")
         val reps = sets.filter(::countsReps).map { Js.num(Js.prop(it, "v")) }
         val seconds = sets.filterNot(::countsReps).map { Js.num(Js.prop(it, "v")) }
-        val bars = yearOf(exercise, day, log)
+        val bars = yearOf(day, ever)
         // As high as its share of the heaviest of the six, and never so low that it is hard to see.
         val heaviest = bars.fold(1.0) { most, bar -> maxOf(most, bar.weight?.takeUnless { it.isNaN() } ?: 0.0) }
         val weight = heaviestOf(sets)
@@ -325,11 +331,13 @@ class HistoryEngine(
      * The weights of an exercise over the year that ends with a day's month:
      * six bars of two months, each with the weight of the last day in them
      * on which it was trained, up to that day.
+     *
+     * @param ever all that was ever logged of the exercise
      */
-    private fun yearOf(exercise: JsonValue?, day: String, log: List<JsonValue>): List<WeightBar> {
+    private fun yearOf(day: String, ever: List<JsonValue>): List<WeightBar> {
         val last = Calendar.monthIndex(day)
         val weights = arrayOfNulls<Double>(6)
-        val sessions = log.filter { Js.strictEquals(Js.prop(it, "ex"), exercise) }.groupBy(::dayOf)
+        val sessions = ever.groupBy(::dayOf)
         for (on in sessions.keys.sorted()) {
             if (on > day) break
             val back = floor((last - Calendar.monthIndex(on)) / 2)
@@ -433,6 +441,9 @@ class HistoryEngine(
     // ————— the entries of the log —————
 
     private fun dayOf(e: JsonValue): String = Js.str(Js.prop(e, "d"))
+
+    /** Entries with the same one are of one exercise. */
+    private fun exerciseKey(e: JsonValue): Any? = Js.identity(Js.prop(e, "ex"))
 
     private fun countsReps(e: JsonValue): Boolean = Js.strictEquals(Js.prop(e, "mode"), "reps")
 

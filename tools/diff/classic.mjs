@@ -53,8 +53,8 @@ export const INSIDE = {
     'filteredList', 'gridCells', 'subchipsInner', 'groupMem', 'scrollMem', 'curScrollKey', 'restoringScroll', 'setTheme',
     // The image viewer: what it keeps between two events.
     'vw',
-    // The History screen: how it reads a stored day, and how it writes one.
-    'dateOf', 'monthIdx', 'monthName', 'agoDay', 'dayLabel', 'deltaChip',
+    // The History screen: how it reads a stored day, how it writes one, and how the whole is drawn.
+    'dateOf', 'monthIdx', 'monthName', 'agoDay', 'dayLabel', 'deltaChip', 'renderHistory',
   ],
 };
 

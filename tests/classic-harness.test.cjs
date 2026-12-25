@@ -10,13 +10,14 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5   only the cases A00012, A00040, G00003, P00008, V00002 and R00005 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5,L1   only the cases A00012, A00040, G00003, P00008, V00002, R00005 and L00001 of seed 7
 //
 // With 60 cases that is the whole Corpo routine, 60 cases on the whole app
 // (family A), 30 on the Exercises screen (family G), 30 on the player
-// (family P), 30 on the image viewer (family V) and 30 on the Routine screen
-// (family R), and two cases more of the Routine screen in which a série ends
-// while a finger is on its way to the bar.
+// (family P), 30 on the image viewer (family V), 30 on the Routine screen
+// (family R) and 30 on the History screen (family L), and two cases more of
+// the Routine screen in which a série ends while a finger is on its way to
+// the bar.
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
@@ -96,6 +97,19 @@
 // absent must not be there either: the série ended in the step's wait, and
 // the tabs are back.
 //
+// And the History screen, at every step under the History tab. It is read from
+// its elements (historyOnThePage) and has to be what Node read from the HTML
+// (readHistory in tools/diff/cases.mjs), to the last word: every square of
+// the heat map with its shade and its title, every chip of a day, those that
+// did not fit among them, and every bar with the height that the browser took.
+// Here the days and the numbers are written by the browser itself, in the
+// words of English that it brings along, and the calendar of the time zone is
+// its own. What the classic app measures on its page has no numbers in Node:
+// which chips fit, how high five weeks are, and that the newest one is in
+// sight. Of that this script says only that it was done. A row's delete button
+// lies under the row and is not seen until the row is swiped aside. A step
+// taps it where it lies, here as in Node.
+//
 // The numbers of the viewer are compared as numbers. What the classic app
 // keeps of the scale and of the fingers is the same to the last digit. Where
 // the figure stands is not: the classic app measures the figure on the page,
@@ -112,8 +126,8 @@
 //     updates itself nor hands over to v2
 //   - the classic app's own start-up measurement (exdiag.classic) is written
 //     after the first frame; Node draws no frames, so that key is not compared
-//   - in the cases on the Exercises screen and on the Routine screen the page
-//     is made long enough for every position a step scrolls to. In Node a
+//   - in the cases on the Exercises, the Routine and the History screen the
+//     page is made long enough for every position a step scrolls to. In Node a
 //     page is as long as a step needs it. A real grid of seven tiles is not,
 //     and there the browser stops at the end of the page
 //   - and those cases scroll to whole pixels only. A phone's page stands at
@@ -375,6 +389,27 @@ async function doStep({ op, index, restore, grid }) {
           const said = toastText();
           out.ret = said.startsWith('Logged · ') ? 'logged' : said.startsWith('Removed · ') ? 'removed' : `the tick said "${said}"`;
         }
+        break;
+      }
+      // — the History screen —
+      case 'h': {
+        const view = document.getElementById('view');
+        // Found by what they say and not by a selector: a day can be any text.
+        const by = (selector, key, value) => [...view.querySelectorAll(selector)].find(b => b.dataset[key] === value);
+        const el = op.act === 'day' ? by('button[data-day]', 'day', op.d)
+          : op.act === 'del' ? by('button.swipe-del', 'del', op.target)
+            : by('button[data-act]', 'act', op.act === 'back' ? 'h-back' : op.act);
+        if (op.absent) { if (el) out.present = `the button "${op.act}" of History${op.d ?? op.target ?? ''}`; break; }
+        // Only the delete button is out of sight, under its row.
+        if (!el || seen(el) !== (op.act !== 'del')) { missing(`the button "${op.act}" of History, ${op.d ?? op.target ?? ''}, ${el ? 'as it should be seen' : 'at all'}`); break; }
+        // A finger lands on what is inside: the name of a day, the words of a tile, a drawing.
+        const inside = op.act === 'day' ? el.querySelector('.d-main b') : op.act === 'weights' ? el.querySelector('span') : el.querySelector('svg');
+        if (!inside) { missing(`something to tap in the button "${op.act}" of History`); break; }
+        const toast = document.getElementById('toast');
+        const old = toast.querySelector('.toast-undo');
+        inside.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        const b = toast.querySelector('.toast-undo');
+        if (op.act === 'del' && b && b !== old) H.undo[index] = b;
         break;
       }
       case 'scroll':
@@ -733,12 +768,12 @@ function routineOnThePage() {
   };
   if (view.children.length !== 1 || own(view).trim() !== '') {
     const first = view.firstElementChild;
-    // The classic app draws History, or the grid, where the routine's screen stood: see undoOverTheRoutine in tools/diff/cases.mjs.
-    if (first && (first.matches('div.history-wrap') || first.matches('div.topbar'))) return { over: first.className };
+    // The classic app draws History, Settings or the grid where the routine's screen stood: see undoOverTheRoutine in tools/diff/cases.mjs.
+    if (first && first.matches('div.history-wrap, div.settings-wrap, div.topbar')) return { over: first.className };
     fail(view, 'more than one thing on the Routine screen');
   }
   const root = view.firstElementChild;
-  if (root.matches('div.history-wrap') || root.matches('div.topbar')) return { over: root.className };
+  if (root.matches('div.history-wrap, div.settings-wrap, div.topbar')) return { over: root.className };
   const page = [];
   const fills = [];
   const measured = (what, fill, taken) => {
@@ -907,6 +942,217 @@ function routineDiffers(seen, op, most) {
     else if (f.taken > 100) most.over++;
   }
   return null;
+}
+
+// Runs in the page: everything that stands on the History screen, or null while another tab is the
+// chosen one. The same list that readHistory of tools/diff/cases.mjs makes from the HTML in Node,
+// made here from the elements. A bar's height is what the browser took of what was written, and null
+// where it took none. Beside the list it says what the classic app measured on the page (`measured`):
+// how many chips it dropped, and whether the heat map shows the newest of its weeks. Anything on the
+// screen that is not known here fails the reading.
+function historyOnThePage() {
+  if (window.__inside.app.state.tab !== 'history') return null;
+  const view = document.getElementById('view');
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  const named = el => [el.localName, ...el.classList].join('.');
+  /** An element is this one, holds these elements in this order, and no words of its own unless they are read. */
+  const is = (el, name, kids, words = false) => {
+    if (named(el) !== name) fail(el, `"${named(el)}" stands where "${name}" belongs`);
+    const has = [...el.children].map(named).join(' ');
+    if (has !== kids) fail(el, `"${has}" stands in it where "${kids}" belongs`);
+    if (!words && own(el).trim() !== '') fail(el, 'words that are not read');
+    return [...el.children];
+  };
+  /** What an element says about itself is this and nothing else. A value of null is any value. */
+  const says = (el, allowed) => {
+    for (const a of el.attributes) {
+      if (!(a.name in allowed)) fail(el, `an attribute that is not read, ${a.name}`);
+      if (allowed[a.name] !== null && a.value !== allowed[a.name]) fail(el, `${a.name} is "${a.value}" and not "${allowed[a.name]}"`);
+    }
+    for (const name of Object.keys(allowed)) if (!el.hasAttribute(name)) fail(el, `no ${name}`);
+  };
+  const words = (el, name) => { is(el, name, '', true); return el.textContent; };
+  const drawing = el => {
+    if (named(el) !== 'svg' || !el.children.length || [...el.children].some(k => k.localName !== 'path' && k.localName !== 'circle') || el.textContent.trim() !== '') fail(el, 'more or less than a drawing');
+  };
+  const classOf = (el, always, more) => {
+    const extra = [...el.classList].filter(c => !always.includes(c));
+    if (always.some(c => !el.classList.contains(c)) || extra.some(c => !more.includes(c))) fail(el, 'a class that is not read');
+    return extra;
+  };
+
+  if (own(view).trim() !== '') fail(view, 'words beside the History screen');
+  const root = view.firstElementChild;
+  // A tick that is called as a function draws the grid, on whatever screen the app is.
+  if (root && root.matches('div.topbar')) return { over: root.className };
+  if (view.children.length !== 1) fail(view, 'more than one thing on the History screen');
+  if (root.matches('div.settings-wrap')) return { page: [['settings']] };
+  if (named(root) !== 'div.history-wrap' || own(root).trim() !== '') fail(root, 'something else where the History screen belongs');
+
+  const page = [];
+  const measured = { dropped: 0, rows: 0, newest: null };
+  const parts = [...root.children];
+  const next = (name = null) => {
+    const el = parts.shift();
+    if (!el) fail(root, `the screen ends where ${name ?? 'something'} belongs`);
+    if (name !== null && named(el) !== name) fail(el, `"${named(el)}" stands where "${name}" belongs`);
+    return el;
+  };
+
+  const [title, actions] = is(next(), 'div.h-head', 'h2.h-title div.h-actions');
+  const [theme, gear] = is(actions, 'div.h-actions', 'button.themebtn button.iconbtn');
+  says(theme, { class: 'themebtn', 'data-act': 'theme', 'aria-label': null, title: 'Theme' });
+  says(gear, { class: 'iconbtn', 'data-act': 'gear', 'aria-label': null });
+  for (const b of [theme, gear]) { if (own(b).trim() !== '' || b.children.length !== 1) fail(b, 'more in a button than its drawing'); drawing(b.firstElementChild); }
+  page.push(['head', words(title, 'h2.h-title'), theme.getAttribute('aria-label'), gear.getAttribute('aria-label')]);
+
+  if (parts[0] && named(parts[0]) === 'div.empty') {
+    const el = next();
+    is(el, 'div.empty', 'br b', true);
+    const texts = [...el.childNodes].map(n => (n.nodeType === Node.TEXT_NODE ? n.nodeValue : n.localName === 'b' ? words(n, 'b') : '\n'));
+    if (texts.length !== 5 || texts[1] !== '\n') fail(el, 'an empty screen that is not known');
+    page.push(['nothing', texts[0], texts[2], texts[3], texts[4]]);
+    if (parts.length) fail(parts[0], 'more on an empty screen');
+    return { page, measured };
+  }
+
+  const tiles = [...next('div.h-tiles').children];
+  if (tiles.length !== 3) fail(root, 'not three tiles');
+  const on = classOf(tiles[0], ['h-tile', 'link'], ['on']).length === 1;
+  says(tiles[0], { class: null, 'data-act': 'weights', 'aria-pressed': String(on) });
+  const [added, addedOf, chev] = is(tiles[0], on ? 'button.h-tile.link.on' : 'button.h-tile.link', `b.sage span i.t-chev${on ? '.open' : ''}`);
+  drawing(chev.firstElementChild);
+  page.push(['tile', words(added, 'b.sage'), words(addedOf, 'span'), on ? 1 : 0]);
+  for (const [tile, number] of [[tiles[1], 'b.sage'], [tiles[2], 'b']]) {
+    const [n, of] = is(tile, 'div.h-tile', `${number} span`);
+    page.push(['tile', words(n, number), words(of, 'span')]);
+  }
+
+  const [top, heads, scroll] = is(next(), 'div.h-card.heat', 'div.heat-top div.heat-heads div.heat-scroll');
+  const [since, legend] = is(top, 'div.heat-top', 'span span.heat-legend');
+  is(legend, 'span.heat-legend', 'i.l0 i.l1 i.l2 i.l3', true);
+  // "less", the four shades from the palest on, "more".
+  if (legend.firstChild.nodeType !== Node.TEXT_NODE || legend.lastChild.nodeType !== Node.TEXT_NODE || legend.childNodes.length !== 6) fail(legend, 'a legend that is not known');
+  const weekdays = is(heads, 'div.heat-heads', Array(8).fill('span').join(' ')).map(h => words(h, 'span'));
+  if (weekdays[0] !== '') fail(heads, 'a word above the months');
+  page.push(['heat', words(since, 'span'), legend.firstChild.nodeValue, legend.lastChild.nodeValue, ...weekdays.slice(1)]);
+  const [map] = is(scroll, 'div.heat-scroll', 'div.heat-grid');
+  const squares = [...map.children];
+  if (own(map).trim() !== '' || squares.length % 8) fail(map, 'a heat map that is not made of weeks');
+  for (let at = 0; at < squares.length; at += 8) {
+    page.push(['week', words(squares[at], 'span.heat-mon'), ...squares.slice(at + 1, at + 8).map(q => {
+      const kind = /^l([0-3])( fut)?$/.exec(q.className);
+      if (!kind || q.localName !== 'i' || q.childNodes.length) fail(q, 'a square that is not known');
+      says(q, { class: null, title: null });
+      return [Number(kind[1]), kind[2] ? 1 : 0, q.title];
+    })]);
+  }
+  // Five weeks high, and the last of them in sight. Where there is no week nothing is measured.
+  if (squares.length) {
+    const last = squares[squares.length - 1].getBoundingClientRect(), box = scroll.getBoundingClientRect();
+    if (Math.abs(box.height - (last.height * 5 + 20)) > 1.01) fail(scroll, `the heat map is ${box.height} px high, and five weeks are ${last.height * 5 + 20}`);
+    measured.newest = scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 1 ? 'in sight' : 'out of sight';
+  } else if (scroll.style.maxHeight !== '') {
+    fail(scroll, 'a heat map with no week that was measured');
+  }
+
+  /** A row that can be swiped aside: what it is about, and what lies on it. */
+  const swiped = el => {
+    const [bin, body] = is(el, 'div.swipe', 'button.swipe-del div.swipe-body');
+    says(el, { class: 'swipe', 'data-target': null });
+    says(bin, { class: 'swipe-del', 'data-del': el.dataset.target, 'aria-label': 'Delete' });
+    if (bin.children.length !== 1 || own(bin).trim() !== '') fail(bin, 'more in a delete button than its drawing');
+    drawing(bin.firstElementChild);
+    if (body.children.length !== 1 || own(body).trim() !== '' || body.getAttribute('style')) fail(body, 'a row with more than one thing on it');
+    const parts = el.dataset.target.split(':');
+    if (parts.length !== (parts[0] === 'day' ? 2 : 3)) fail(el, 'an address that is not known');
+    return [parts, body.firstElementChild];
+  };
+  const day = (row, open) => {
+    says(row, { class: null, 'data-day': null });
+    const [main, chips, chevron] = is(row, open ? 'button.d-row.head' : 'button.d-row', `span.d-main span.d-chips i.d-chev${open ? '.open' : ''}`);
+    drawing(chevron.firstElementChild);
+    const [label, meta] = is(main, 'span.d-main', 'b small');
+    if (own(chips).trim() !== '') fail(chips, 'words between the chips');
+    const all = [...chips.children];
+    const more = open ? null : all.pop();
+    const hidden = all.map(c => c.hidden);
+    page.push(['day', row.dataset.day, words(label, 'b'), words(meta, 'small'), all.map(c => words(c, 'span.d-chip')), open ? 1 : 0]);
+    // The chips that did not fit are the last ones, and "…" stands for them.
+    const dropped = hidden.filter(Boolean).length;
+    if (hidden.some((h, i) => h !== (i >= all.length - dropped))) fail(chips, 'a chip that was dropped before one that was not');
+    if (open ? dropped : words(more, 'span.d-chip.d-more') !== '…' || more.hidden !== (dropped === 0)) fail(chips, 'chips that do not say whether there are more');
+    measured.rows++;
+    if (dropped) measured.dropped++;
+  };
+  const exercise = (el, onDay) => {
+    const [[kind, d, ex], row] = swiped(el);
+    if (kind !== 'ex' || d !== onDay || row.dataset.xrow !== `${d}|${ex}`) fail(el, 'an exercise of a day that does not hang together');
+    says(row, { class: 'x-row', 'data-xrow': null });
+    const [main, bars, weight] = is(row, 'button.x-row', 'span.x-main span.x-bars span.x-w');
+    const [name, detail] = is(main, 'span.x-main', 'b small');
+    if (own(bars).trim() !== '' || bars.children.length !== 6) fail(bars, 'not six bars');
+    const heights = [...bars.children].map(b => {
+      if (b.localName !== 'i' || b.childNodes.length) fail(b, 'a bar that is not known');
+      if (b.className === 'none') { says(b, { class: 'none', title: null }); return ['none', b.title]; }
+      says(b, { style: null, title: null });
+      const height = b.style.height;
+      if (b.style.length !== (height === '' ? 0 : 1) || (height !== '' && !/%$/.test(height))) fail(b, 'a bar with more than a height');
+      return [height === '' ? null : parseFloat(height), b.title];
+    });
+    is(weight, 'span.x-w', weight.children.length ? 'b' : '');
+    page.push(['ex', d, ex, words(name, 'b'), words(detail, 'small'), heights, weight.children.length ? words(weight.firstElementChild, 'b') : '']);
+  };
+
+  page.push(['lab', words(next('div.h-lab'), 'div.h-lab')]);
+  if (on) {
+    while (parts[0] && named(parts[0]) === 'div.h-lab.sub') {
+      page.push(['month', words(next(), 'div.h-lab.sub')]);
+      const list = next('div.h-card.list');
+      if (own(list).trim() !== '' || !list.children.length) fail(list, 'a month with no change in it');
+      for (const el of list.children) {
+        const [[kind, d, ex], row] = swiped(el);
+        if (kind === 'day') fail(el, 'a weight change that would delete a day');
+        const [main, right] = is(row, 'div.w-row', 'span.x-main span.x-w');
+        const [name, line] = is(main, 'span.x-main', 'b small');
+        const [change, small] = is(right, 'span.x-w', 'b small');
+        if (small.children.length !== 1 || own(small).trim() !== '') fail(small, 'more than how much it was');
+        const [way] = classOf(small.firstElementChild, ['wchip'], ['up', 'down', 'flat']);
+        page.push(['change', kind, d, ex, words(name, 'b'), words(line, 'small'), words(change, 'b'), way, words(small.firstElementChild, `span.wchip.${way}`)]);
+      }
+    }
+  } else if (parts[0] && named(parts[0]) === 'div.h-card.list') {
+    const list = next();
+    if (own(list).trim() !== '') fail(list, 'words between the days');
+    for (const el of list.children) {
+      if (named(el) === 'div.swipe') {
+        const [[kind, d], row] = swiped(el);
+        if (kind !== 'day' || row.dataset.day !== d) fail(el, 'a closed day that does not hang together');
+        day(row, false);
+        continue;
+      }
+      if (named(el) !== 'div.d-open' || own(el).trim() !== '') fail(el, 'something that is no day');
+      const [head, ...rest] = el.children;
+      day(head, true);
+      for (const r of rest) {
+        if (named(r) === 'div.x-head') page.push(['xhead', words(r, 'div.x-head')]);
+        else exercise(r, head.dataset.day);
+      }
+    }
+  }
+  if (parts[0] && named(parts[0]) === 'div.empty.sm') {
+    const el = next();
+    if (!el.children.length) page.push(['none', words(el, 'div.empty.sm')]);
+    else {
+      is(el, 'div.empty.sm', 'b', true);
+      const texts = [...el.childNodes].map(n => n.textContent);
+      if (texts.length !== 3) fail(el, 'an empty list that is not known');
+      page.push(['none', ...texts]);
+    }
+  }
+  if (parts.length) fail(parts[0], 'more on the screen than is read');
+  return { page, measured };
 }
 
 // Runs in the page: the bar at the foot of the screen, as readBar of tools/diff/cases.mjs makes it
@@ -1232,12 +1478,13 @@ const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length
 
 async function replay(browser, c, INSIDE, read) {
   // The cases on the Exercises screen: see the top of this file for what is different in them. The
-  // cases on the Routine screen scroll as well, and are given the same long page.
-  const grid = c.id[0] === 'G' || c.id[0] === 'R';
+  // cases on the Routine and the History screen scroll as well, and are given the same long page.
+  const grid = 'GRL'.includes(c.id[0]);
   // The cases on the image viewer: fingers are the browser's own, and the window is the one the case says.
   const viewer = c.id[0] === 'V';
   const [width, height] = c.window || [390, 844];
-  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height }, hasTouch: viewer });
+  // The stand-in page writes days and numbers in English, and so the browser is an English one.
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height }, hasTouch: viewer, locale: 'en-US' });
   const page = await context.newPage();
   // The time zone is set through one session of our own, because a case can move to another zone
   // on the way, and Chromium lets only the session that set a zone change it.
@@ -1293,6 +1540,8 @@ async function replay(browser, c, INSIDE, read) {
   let through = 0;
   let breaks = 0;
   const routines = { overview: 0, serie: 0, done: 0, over: 0 };
+  const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
+  let historyBefore = null;
   const most = { off: 0, numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const hands = new Map();
   // An hour ago, and a second more with every touch: a case holds a few hundred of them.
@@ -1389,6 +1638,32 @@ async function replay(browser, c, INSIDE, read) {
       if (routineOff) { problem = `${where}: ${routineOff}`; break; }
       if (routineSeen && routineSeen.over) routines.over++;
       else if (routineSeen) routines[routineSeen.page[0][0] === 'head' ? 'overview' : routineSeen.page[0][0] === 'title' ? 'done' : 'serie']++;
+      // The History screen, read from its elements, against what Node read from the HTML.
+      let historySeen;
+      try {
+        historySeen = await page.evaluate(historyOnThePage);
+      } catch (e) {
+        problem = `${where}: the History screen holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+        break;
+      }
+      const historyHere = historySeen && historySeen.page ? JSON.stringify(historySeen.page) : null;
+      if (!!(historySeen && historySeen.over) !== !!op.ho || historyHere !== (op.hp ?? null)) {
+        problem = `${where}: the History screen shows\n      in Chromium: ${historyHere ?? (historySeen ? `another screen over it (${historySeen.over})` : 'nothing, another tab is the chosen one')}\n      in Node:     ${op.hp ?? (op.ho ? 'another screen over it' : 'nothing, another tab is the chosen one')}`;
+        break;
+      }
+      if (historySeen && historySeen.over) histories.over++;
+      if (historyHere !== null) {
+        const first = historySeen.page[1] ? historySeen.page[1][0] : 'settings';
+        histories[first === 'tile' ? (historySeen.page[1][3] ? 'weights' : 'days') : first]++;
+        if (historySeen.page.some(x => x[0] === 'day' && x[5])) histories.open++;
+        if (historyHere !== historyBefore) {
+          // Once for each page: what it measured when it was drawn.
+          if (op.op === 'undo') histories.undone++;
+          if (historySeen.measured) { histories.rows += historySeen.measured.rows; histories.dropped += historySeen.measured.dropped; }
+          if (historySeen.measured && historySeen.measured.newest === 'out of sight') { problem = `${where}: the heat map was drawn and does not show the newest week`; break; }
+        }
+      }
+      historyBefore = historyHere;
       let barSeen;
       try {
         barSeen = JSON.stringify(await page.evaluate(barOnThePage));
@@ -1441,7 +1716,7 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, most, problem };
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, most, problem };
 }
 
 (async () => {
@@ -1451,15 +1726,16 @@ async function replay(browser, c, INSIDE, read) {
   const browser = await chromium.launch();
   let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
   const routines = { overview: 0, serie: 0, done: 0, over: 0 };
+  const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
   const widths = { numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer and on the Routine screen.
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer, on the Routine screen and on the History screen.
   const half = Array.from({ length: Math.round(CASES / 2) }, (_, n) => n);
   const todo = ONLY
     ? ONLY
-    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n])];
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n]), ...half.map(n => ['L', n])];
   // A série that ends while a finger is on its way takes the routine's buttons out of the bar, and the case says of
   // that tap that its button was absent. Few cases hold one. So a run of the usual size takes in two cases more of
   // the Routine screen: the first after its own in which that happens.
@@ -1474,7 +1750,7 @@ async function replay(browser, c, INSIDE, read) {
     const c = await makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true });
     if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
     for (const op of c.ops) {
-      const kind = op.op === 'g' || op.op === 'p' || op.op === 'v' || op.op === 'r' ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
+      const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
       kinds.set(kind, (kinds.get(kind) || 0) + 1);
     }
     const result = await replay(browser, c, INSIDE, { readChips, readCells });
@@ -1487,6 +1763,7 @@ async function replay(browser, c, INSIDE, read) {
     breaks += result.breaks;
     off = Math.max(off, result.off);
     for (const k of Object.keys(routines)) routines[k] += result.routines[k];
+    for (const k of Object.keys(histories)) histories[k] += result.histories[k];
     for (const k of Object.keys(widths)) widths[k] += result.most[k];
     if (result.problem) {
       problems.push(`${c.id}, ${result.problem}`);
@@ -1508,10 +1785,17 @@ async function replay(browser, c, INSIDE, read) {
     + `${widths.fills} fillings of the overview were measured against their bars, ${widths.full} of them with no width that the page took, which is a full bar, and ${widths.over} wider than their bar.`);
   const gone = [...kinds].filter(([k]) => k.startsWith('r ') && k.endsWith(' absent')).reduce((sum, [, n]) => sum + n, 0);
   console.log(`a button of the routine that had gone by the time the finger came was looked for on the page ${gone} times.`);
+  console.log(`the History screen was read from its elements ${histories.days + histories.weights + histories.nothing + histories.settings} times: the days ${histories.days}, ${histories.open} of them with one open, `
+    + `the weight changes ${histories.weights}, with nothing logged ${histories.nothing}, Settings ${histories.settings}. ${histories.over} times the grid stood drawn over it, and ${histories.undone} times an Undo drew it again. `
+    + `${histories.rows} rows of a day were drawn, ${histories.dropped} of them with more chips than fit.`);
   // A run of the usual size that never met one of the three pages, no filling without a width or no button that had gone, has not looked.
   if (!ONLY && CASES >= 60) {
     for (const [what, n] of [['the overview', routines.overview], ['a série', routines.serie], ['the page after a série', routines.done], ['a filling with no width', widths.full]]) {
       if (!n) problems.push(`no case showed ${what} on the Routine screen`);
+    }
+    for (const [what, n] of [['an open day', histories.open], ['the weight changes', histories.weights], ['a log with nothing in it', histories.nothing], ['Settings', histories.settings],
+      ['what an Undo brought back', histories.undone], ['a row with more chips than fit', histories.dropped]]) {
+      if (!n) problems.push(`no case showed ${what} on the History screen`);
     }
     if (!gone) problems.push(`no case showed a button of the routine that had gone, among the ${GONE_AMONG} cases of the Routine screen after this run's own: look further (GONE_AMONG), or at what the cases do when a série ends`);
     for (const p of problems.filter(x => x.startsWith('no case showed'))) console.log(`FAIL  ${p}`);

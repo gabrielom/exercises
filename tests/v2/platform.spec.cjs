@@ -205,6 +205,135 @@ test('the clock: the time is the browser\'s, and a day is the day the classic ap
   expect(errors, 'no page errors').toEqual([]);
 });
 
+// How the classic app's History screen reads a stored day and writes days and numbers, as it stands
+// in its source: a program that puts its own functions on the page as `__classic`. A page's policy
+// allows no program made of text, so the test hands it to the browser itself (`evaluate` with a text).
+function classicHistoryWords() {
+  const source = fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8');
+  const find = (what, pattern) => {
+    const found = pattern.exec(source);
+    if (!found) throw new Error(`js/app.js ${what} another way now: read how, and bring core/, platform/ and this test in step`);
+    return found[1];
+  };
+  const split = String.raw`\.split\('-'\)\.map\(Number\);`;
+  return `globalThis.__classic = (() => {
+    ${find('reads a day', /^(const dateOf = d => \{.*\};)$/m)}
+    ${find('counts months', /^(const monthIdx = ymd => \{.*\};)$/m)}
+    ${find('names a month', /^(const monthName = mi => .*;)$/m)}
+    return {
+      dateOf,
+      weekdayAndDay: d => { ${find('writes the label of a day', new RegExp(`^(  const \\[y, m, day\\] = d${split}\\n  return new Date\\(y, m - 1, day\\)\\.toLocaleDateString\\(.*\\);)$`, 'm'))} },
+      month: d => monthName(monthIdx(d)),
+      monthAndYear: d => { const days = [d]; return ${find('writes the first day of the log', /^    \? (dateOf\(days\[days\.length - 1\]\)\.toLocaleDateString\(.*\))$/m)}; },
+      wholeMonthAndYear: d => { const k = d.slice(0, 7); ${find('writes the title of a month', new RegExp(`^(    const \\[y, m\\] = k${split}\\n    const title = new Date\\(y, m - 1, 1\\)\\.toLocaleDateString\\(.*\\);)$`, 'm'))} return title; },
+      number: vol => ${find('writes the volume of a day', /^      \+ \(vol \? ` · \$\{(vol\.toLocaleString\(\))\} kg` : ''\);$/m)},
+    };
+  })()`;
+}
+
+test('the clock: a day begins when the classic app has it begin, also where the clocks turn at midnight', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  // Clocks that are put forward and back at midnight (São Paulo until 2019, Santiago, Cairo), at two in the morning, at one,
+  // and by half an hour. In Apia a whole day never came: 30 December 2011.
+  const zones = ['America/Sao_Paulo', 'America/Santiago', 'Africa/Cairo', 'America/New_York', 'Europe/Lisbon', 'Australia/Lord_Howe', 'Pacific/Apia', 'Asia/Kathmandu', 'Pacific/Kiritimati'];
+  for (const timezoneId of zones) {
+    const { context, page } = await another(browser, { timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      const two = n => String(n).padStart(2, '0');
+      const days = [];
+      for (let t = Date.UTC(2005, 0, 1); t < Date.UTC(2032, 0, 1); t += 86400000) {
+        const d = new Date(t);
+        days.push(`${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`);
+      }
+      const recent = days.length;
+      // Long ago and far ahead.
+      days.push('1970-01-01', '1900-01-01', '1883-11-18', '100-1-1', '1999-12-31', '9999-12-31', '275760-09-12');
+      const midnights = days => globalThis.__probe.run('clock.midnights', days.join(' ')).split(' ');
+      const core = midnights(days);
+      const differ = [], begins = new Set();
+      days.forEach((day, i) => {
+        const at = globalThis.__classic.dateOf(day);
+        if (String(at.getTime()) !== core[i]) differ.push([day, String(at.getTime()), core[i]]);
+        if (i < recent) begins.add(at.getHours() * 60 + at.getMinutes());
+      });
+      // A year below 100 is that year here, where the classic app's text of a day means one of the last century.
+      const [ancient] = midnights(['50-5-6']).map(Number);
+      return {
+        compared: days.length, differ: differ.slice(0, 5), begins: [...begins].sort((a, b) => a - b),
+        ancient: [ancient - 1, ancient].map(at => globalThis.__probe.run('clock.day', String(at))),
+      };
+    });
+    expect(found.differ, `in ${timezoneId}, every day begins when the classic app has it begin`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(9800);
+    expect(found.ancient, 'the year 50').toEqual(['50-05-05', '50-05-06']);
+    // Where the clocks go forward at midnight, a day begins at one o'clock.
+    if (/Sao_Paulo|Santiago|Cairo/.test(timezoneId)) expect(found.begins, `${timezoneId} has days without a midnight`).toEqual([0, 60]);
+    await context.close();
+  }
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+// ————— the language —————
+
+test('the language: days and numbers are written as the classic app writes them, in the browser\'s own language and any time zone', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  const samples = {};
+  // Languages with other letters, other digits and other calendars among them, and time zones at both ends of the date line.
+  const places = [['en-US', 'America/Sao_Paulo'], ['pt-BR', 'America/Santiago'], ['en-GB', 'Pacific/Kiritimati'], ['es-ES', 'Pacific/Pago_Pago'], ['fr-FR', 'Europe/Lisbon'],
+    ['de-DE', 'Asia/Kathmandu'], ['ja-JP', 'Asia/Tokyo'], ['ar-EG', 'Africa/Cairo'], ['th-TH', 'Asia/Bangkok']];
+  for (const [locale, timezoneId] of places) {
+    const { context, page } = await another(browser, { locale, timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      const two = n => String(n).padStart(2, '0');
+      const days = [];
+      for (let t = Date.UTC(2025, 0, 1); t < Date.UTC(2028, 0, 1); t += 86400000) {
+        const d = new Date(t);
+        days.push(`${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`);
+      }
+      days.push('1999-12-31', '2031-05-05', '100-01-01', '9999-12-31');
+      const ways = ['weekdayAndDay', 'month', 'monthAndYear', 'wholeMonthAndYear'];
+      const core = globalThis.__probe.run('language.days', days.join(' ')).split('\n').map(line => line.split('\t'));
+      const differ = [];
+      days.forEach((day, i) => ways.forEach((way, k) => {
+        const classic = globalThis.__classic[way](day);
+        if (classic !== core[i][k]) differ.push([day, way, classic, core[i][k]]);
+      }));
+      const numbers = [0, 7, 999, 1000, 2700, 12345, 1234567, 0.5, 42.5, 1234.5678, 0.0005, 0.00049, -3, -0, 1e21, 123456789012, 1.005, NaN, Infinity, -Infinity];
+      for (const n of numbers) {
+        const classic = globalThis.__classic.number(n), says = globalThis.__probe.run('language.number', String(Object.is(n, -0) ? '-0.0' : n));
+        if (classic !== says) differ.push([n, classic, says]);
+      }
+      return { compared: days.length, differ: differ.slice(0, 5), refusal: globalThis.__probe.run('language.refusal'), sample: [...core[358], globalThis.__probe.run('language.number', '2700.5')] };
+    });
+    expect(found.differ, `in ${locale}, every day and every number reads as in the classic app`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(1000);
+    expect(found.refusal).toBe('');
+    samples[locale] = found.sample;
+    await context.close();
+  }
+  // The browser really wrote in nine languages: 25 December 2025 in some of them.
+  expect(samples['en-US']).toEqual(['Thu, Dec 25', 'Dec', 'Dec 2025', 'December 2025', '2,700.5']);
+  expect(samples['pt-BR'][3]).toBe('dezembro de 2025');
+  expect(samples['ja-JP'][3]).toBe('2025年12月');
+  expect(new Set(Object.values(samples).map(s => s.join('|'))).size, JSON.stringify(samples)).toBe(places.length);
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+test('the language: a browser that refuses to write days leaves the app with English, and says why', async ({ page, server, seen }) => {
+  await page.addInitScript(() => { Intl.DateTimeFormat = function () { throw new RangeError('Incorrect locale information provided'); }; });
+  await open(page, server);
+  expect(await run(page, 'language.days', '2025-12-25 2026-01-01')).toBe('Thu, Dec 25\tDec\tDec 2025\tDecember 2025\nThu, Jan 1\tJan\tJan 2026\tJanuary 2026');
+  expect(await run(page, 'language.number', '1234567.891')).toBe('1,234,567.891');
+  expect(await run(page, 'language.refusal')).toBe('RangeError: Incorrect locale information provided');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('time passes in steps until it is told to stop', async ({ page, server, seen }) => {
   await open(page, server);
   await run(page, 'tick.start', '20');
@@ -1812,6 +1941,72 @@ test('the routine: a bar is filled as far as the core says, and full where the b
   await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.session(-140, TOTAL));
   expect(await taken('#drawn .rp-sess')).toBe('');
   expect(await filled('#drawn .rp-sess')).toBeGreaterThanOrEqual(0.97);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— the chips of a day —————
+
+// The classic app's own `fitChips`, as it stands in its source: a program that puts it on the page,
+// working on what lies in the element with this id.
+function classicFitChips(id) {
+  const found = /^function fitChips\(\) \{\n[\s\S]*?\n\}$/m.exec(fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8'));
+  if (!found) throw new Error('js/app.js fits the chips of a day another way now: read how, and bring Chips in core/ and this test in step');
+  return `globalThis.__fitChips = (view => { ${found[0]}\nreturn fitChips; })(document.getElementById('${id}'))`;
+}
+
+test('the chips of a day: as many show as the classic app shows, whatever the width', async ({ page, server, seen }) => {
+  await open(page, server);
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    // Days that touched nothing, one thing, and more than any row has room for.
+    const days = [[], ['Core'], ['Séries E · F'], ['Série G', 'Stretching'], ['Séries A · B · C', 'Chest opening', 'Hips'], ['Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core'],
+      ['Séries A · B · C · D · E · F · G', 'Calisthenics', 'Spine & back', 'Hamstrings', 'Hips', 'Shoulders & chest', 'Neck'], ['I', 'I', 'I'], ['A chip that is wider than a phone has room for in one row of the list', 'Core']];
+    const row = chips => `<div class="swipe"><div class="swipe-body"><button class="d-row">
+        <span class="d-main"><b>Yesterday</b><small>12 sets · 144 reps · 2,700 kg</small></span>
+        <span class="d-chips">${chips.map(c => `<span class="d-chip">${c}</span>`).join('')}<span class="d-chip d-more" hidden>…</span></span>
+        <i class="d-chev"><svg viewBox="0 0 24 24"></svg></i>
+      </button></div></div>`;
+    const at = document.createElement('div');
+    at.id = 'days';
+    at.innerHTML = days.map(row).join('');
+    document.body.appendChild(at);
+  });
+  await page.evaluate(classicFitChips('days'));
+  const found = await page.evaluate(() => {
+    const at = document.getElementById('days');
+    const differ = [], counts = {};
+    let compared = 0;
+    for (let width = 180; width <= 1000; width += 7) {
+      at.style.width = width + 'px';
+      globalThis.__fitChips();
+      for (const box of at.querySelectorAll('.d-chips')) {
+        const chips = [...box.querySelectorAll('.d-chip:not(.d-more)')], more = box.querySelector('.d-more');
+        const classic = chips.filter(c => !c.hidden).length, says = !more.hidden;
+        // The numbers that the classic app measured: everything laid out for the chips, and the row without the chip that says "…".
+        for (const c of chips) c.hidden = false;
+        more.hidden = false;
+        const widths = chips.map(c => c.offsetWidth), moreWidth = more.offsetWidth;
+        more.hidden = true;
+        const core = chips.length ? Number(globalThis.__probe.run('chips.shown', widths.join(' '), `${moreWidth} ${box.clientWidth}`)) : 0;
+        if (core !== classic || says !== (core < chips.length)) differ.push({ width, chips: widths, moreWidth, room: box.clientWidth, classic, says, core });
+        compared++;
+        const kind = classic === chips.length ? 'all' : classic ? 'some' : 'only the one that says there are more';
+        counts[kind] = (counts[kind] ?? 0) + 1;
+      }
+    }
+    // A row that is not laid out has no width, and there nothing is dropped.
+    at.style.display = 'none';
+    globalThis.__fitChips();
+    const hidden = [...at.querySelectorAll('.d-chip')].filter(c => c.hidden).every(c => c.classList.contains('d-more'));
+    return { differ: differ.slice(0, 5), compared, counts, hidden, core: globalThis.__probe.run('chips.shown', '40 50 60', '20 0') };
+  });
+  expect(found.differ, 'the core shows as many chips as the classic app').toEqual([]);
+  expect(found.compared).toBeGreaterThan(1000);
+  for (const kind of ['all', 'some', 'only the one that says there are more']) expect(found.counts[kind] ?? 0, `rows that show ${kind}: ${JSON.stringify(found.counts)}`).toBeGreaterThan(20);
+  expect([found.hidden, found.core], 'a row that is not laid out').toEqual([true, '3']);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

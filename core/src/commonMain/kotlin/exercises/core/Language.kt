@@ -68,10 +68,6 @@ object English : Language {
  * comes, which could end in a page that is half in one language and half in
  * the other.
  *
- * Some languages set the thousands of a number apart by a space that is
- * narrower than others, French among them, and hardly any font has it. It
- * becomes the ordinary space that does not break a line.
- *
  * @param canWrite whether the app has a drawing for a character
  */
 fun Language.orEnglish(canWrite: (Char) -> Boolean): Language = Readable(this, canWrite)
@@ -83,16 +79,13 @@ private class Readable(private val device: Language, private val canWrite: (Char
     private fun everyWord(): List<String> {
         val firsts = (1..12).map { CalendarDay(2026, it, 1) }
         val week = (1..7).map { CalendarDay(2026, 6, it) }
-        val words = firsts.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it)) } +
-            (firsts + week).map { device.weekdayAndDay(it) } + listOf(device.number(1234567.891), device.number(-0.5))
-        return words.map(::plain)
+        return firsts.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it)) } +
+            (firsts + week).map { device.weekdayAndDay(it) } + listOf(device.number(9876543210.125), device.number(-0.5))
     }
 
-    private fun plain(text: String): String = text.replace('\u202F', '\u00A0').replace('\u2009', '\u00A0')
-
-    override fun weekdayAndDay(day: CalendarDay): String = plain(chosen.weekdayAndDay(day))
-    override fun month(day: CalendarDay): String = plain(chosen.month(day))
-    override fun monthAndYear(day: CalendarDay): String = plain(chosen.monthAndYear(day))
-    override fun wholeMonthAndYear(day: CalendarDay): String = plain(chosen.wholeMonthAndYear(day))
-    override fun number(n: Double): String = plain(chosen.number(n))
+    override fun weekdayAndDay(day: CalendarDay): String = chosen.weekdayAndDay(day)
+    override fun month(day: CalendarDay): String = chosen.month(day)
+    override fun monthAndYear(day: CalendarDay): String = chosen.monthAndYear(day)
+    override fun wholeMonthAndYear(day: CalendarDay): String = chosen.wholeMonthAndYear(day)
+    override fun number(n: Double): String = chosen.number(n)
 }

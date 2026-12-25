@@ -853,6 +853,10 @@ const ROUND = ['lessWeight', 'moreWeight', 'fewerSets', 'moreSets'];
 const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'back'];
 const ROW = ['lessWeight', 'kg', 'weight', 'moreWeight', 'fewerSets', 'sets', 'setsBetween', 'moreSets', 'side', 'edit'];
 const BESIDE = ['less', 'more'];
+// What stands in the middle of the page in both apps, whatever the font makes
+// of its width: the count between the cross and the arrow, which keeps its
+// place when there is no arrow, and each line that is written in the middle.
+const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine'];
 function differences(model, app) {
   const out = [], off = (a, b) => Math.abs(a - b) > 2, r = n => Math.round(n * 10) / 10;
   for (const name of [...new Set([...Object.keys(model), ...Object.keys(app)])]) {
@@ -865,6 +869,7 @@ function differences(model, app) {
       if (off(m[2], a[2]) || off(m[3], a[3])) wrong.push(`${r(a[2])} by ${r(a[3])}, in the classic app ${r(m[2])} by ${r(m[3])}`);
     }
     if (ROUND.includes(name) && off(m[3], a[3])) wrong.push(`${r(a[3])} high, in the classic app ${r(m[3])}`);
+    if (MIDDLE.includes(name) && off(m[0], a[0])) wrong.push(`its middle ${r(a[0])} across, in the classic app ${r(m[0])}`);
     if (WORDS.includes(name) && m[4] !== a[4]) wrong.push(`says "${a[4]}", in the classic app "${m[4]}"`);
     if (wrong.length) out.push(`${name}: ${wrong.join(', ')}`);
   }
@@ -1492,26 +1497,35 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
     return [pushed === 0 && asFarDown(model, app, 'close') && asFarDown(model, app, 'figure'),
       JSON.stringify({ pushed, classic: [model.close, model.figure], app: [app.close, app.figure] })];
   }, when + ' the page stands at its top, as the classic app\'s does');
-  const pushedToItsEnd = async () => {
+  // Both pages take a turn of the wheel a moment after it was sent, and the
+  // app tells a screen reader of it a moment after that. So the classic
+  // app's page is asked first how far it was pushed, and only a page that was
+  // pushed is read: read before, it stands as the app is still told to
+  // stand, and the two would agree about a page that neither has pushed yet.
+  // The thing that is tapped next is asked for by name, and the wide button
+  // under it, which the app is asked for last.
+  const pushedToItsEnd = async next => {
     await page.mouse.move(284, appTop + 200);
     await page.mouse.wheel(0, 900);
     await beside.mouse.move(284, 200);
     await beside.mouse.wheel(0, 900);
     await agree(async () => {
-      const [model, app] = await bothPlayers(), pushed = await pushedBy();
-      return [pushed > 100 && asFarDown(model, app, 'done') && asFarDown(model, app, 'edit'),
-        JSON.stringify({ pushed, classic: [model.done, model.edit], app: [app.done, app.edit] })];
+      const pushed = await pushedBy();
+      if (pushed <= 100) return [false, 'the classic app\'s page is pushed by ' + pushed];
+      const [model, app] = await bothPlayers();
+      return [asFarDown(model, app, next) && asFarDown(model, app, 'done'),
+        JSON.stringify({ pushed, classic: [model[next], model.done], app: [app[next], app.done] })];
     }, 'pushed to its end, the page ends where the classic app\'s ends');
   };
   await atItsTop('in a low window');
-  for (const [when, classicThing, appThing] of [
-    ['after Edit', '[data-p="edit"]', () => button(page, 'Edit weight, reps and timer')],
-    ['after Timer', '[data-mode="time"]', () => tab(page, 'Timer')],
-    ['after Reps', '[data-mode="reps"]', () => tab(page, 'Reps')],
-    ['after the end of editing', '[data-p="edit"]', () => button(page, 'Finish editing')],
-    ['when the next exercise has come on', '.p-card > .donebtn', () => page.getByRole('button', { name: /^Done( early)?$/ })],
+  for (const [when, next, classicThing, appThing] of [
+    ['after Edit', 'edit', '[data-p="edit"]', () => button(page, 'Edit weight, reps and timer')],
+    ['after Timer', 'timer', '[data-mode="time"]', () => tab(page, 'Timer')],
+    ['after Reps', 'reps', '[data-mode="reps"]', () => tab(page, 'Reps')],
+    ['after the end of editing', 'edit', '[data-p="edit"]', () => button(page, 'Finish editing')],
+    ['when the next exercise has come on', 'done', '.p-card > .donebtn', () => page.getByRole('button', { name: /^Done( early)?$/ })],
   ]) {
-    await pushedToItsEnd();
+    await pushedToItsEnd(next);
     await onBoth(page, beside, classicThing, appThing());
     await atItsTop(when);
   }

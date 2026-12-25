@@ -3093,17 +3093,51 @@ test('the browser\'s Back takes away what lies on top, one thing at a time: the 
   await stands(0, 0, 'which is where that Back went');
   await editing();
   await ask();
-  await key('7');
-  await stands(2, 2, 'at its first key the keypad gets its entry');
-  expect(await lastMade(), 'made in the page\'s turn at that key, with the page touched').toMatch(/^2 at a pointer(down|up)$/);
+  // A key is taken as the finger comes down, so that two thumbs type. To a
+  // browser a finger has touched the page when it lifts, and the entry waits
+  // for that.
+  const devtools = await page.context().newCDPSession(page);
+  await hearsTouches(page);
+  let stamp = Date.now() / 1000;
+  const touch = (type, ...at) => { stamp += 1; return heard(page, () => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ id: 1, x, y })), timestamp: stamp })); };
+  const middle = async of => { const box = await of.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const on = name => middle(keypad.getByRole('button', { name, exact: true }));
+  const [seven, point, beside] = [await on('7'), await on('Decimal point'), await middle(keypad.getByRole('heading'))];
+  const shows = (number, message) => expect(keypad.getByText(number, { exact: true }), message).toHaveCount(1);
+  await touch('touchStart', point);
+  await shows('0. kg', 'a key is typed as the finger comes down on it');
+  await stands(1, 1, 'and makes no entry while the finger is down');
+  // A finger that the device takes for a gesture of its own has not touched the page, as a browser sees it.
+  await touch('touchCancel');
+  await stands(1, 1, 'nor when the device takes the finger away');
+  expect((await trailOf(page)).made.length - before, 'nothing was made since the player\'s').toBe(1);
+  await touch('touchStart', point);
+  await touch('touchEnd');
+  await stands(2, 2, 'as a finger lifts from a key the keypad gets its entry, also from a key that is not taken, as a second point is not');
+  expect(await lastMade(), 'made in the page\'s turn at that lift').toBe('2 at a pointerup');
+  await shows('0. kg', 'which typed nothing');
   await page.goBack();
   await expect(keypad, 'Back is the keypad\'s Cancel').toHaveCount(0);
   await expect(weight, 'which leaves the weight as it was stored').toHaveText(stored);
   await expect(button(page, 'Finish editing'), 'and the player as it stood').toHaveCount(1);
   await stands(1, 1, 'on the player\'s entry');
   await ask();
-  await key('7');
-  await stands(2, 2, 'the keypad again, with a key typed');
+  await page.mouse.move(...seven);
+  await page.mouse.down();
+  await shows('7 kg', 'the keypad again, and a mouse held down on a key');
+  await stands(1, 1, 'which makes no entry either until it is let go');
+  await page.mouse.move(...beside);
+  await page.mouse.up();
+  await stands(2, 2, 'and then makes it, also where it is let go beside the key');
+  await page.goBack();
+  await expect(keypad).toHaveCount(0);
+  await stands(1, 1, 'closed again');
+  await ask();
+  // What a screen reader sends for a press: a click on the thing it was told of, and no pointer.
+  await keypad.getByRole('button', { name: '7', exact: true }).evaluate(element => element.click());
+  await shows('7 kg', 'a screen reader\'s press on a key types it');
+  await stands(2, 2, 'and gives the keypad its entry');
+  expect(await lastMade(), 'at that press').toBe('2 at a click');
   await key('OK');
   await expect(keypad, 'OK closes the keypad').toHaveCount(0);
   await expect(weight, 'and stores what was typed').not.toHaveText(stored);

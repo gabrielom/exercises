@@ -516,7 +516,7 @@ Fifty-eight more, learned in milestone 3:
   `docs/rewrite/M3.md`, "Two pages read a moment apart"). A new step is
   run several times on the unchanged app before it is believed.
 
-Eleven more, learned in milestone 4:
+Twelve more, learned in milestone 4:
 
 - The Routine screen is one of three pages (`RoutinePage` in `core/`), and
   `RoutineEngine.page` is the one that stands there, or nothing while
@@ -588,6 +588,13 @@ Eleven more, learned in milestone 4:
   the files in `shell/fonts/` are what it cuts. A character that the
   typeface has is added to that list and cut in, as the minus sign of
   "−25:30" was. `Words` draws only what the typeface lacks.
+- Compose for the web can take a change for none and not draw it: it tells a
+  record from another by a number that it only counts (`docs/rewrite/M4.md`,
+  "A change that was taken for none"). The assembler spreads those numbers
+  (`withScatteredNumbers`), and `tests/v2/numbers.spec.cjs` shows the fault
+  with that kept back and none with it. A test of the built app that finds
+  the old picture now and then is looked into and not run again: this one
+  failed once in 229.
 - Two runs of the browser tests on one machine take each other's ports:
   each worker starts its server on a port counted from 8770. Where two have
   to go at once, as a planted mistake beside a run that is going, the
@@ -677,9 +684,10 @@ on GitHub:
 playwright test -c tests --project chromium platform
 ```
 
-`tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
-only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
-install it and then update to today's. Do not change it.
+`tests/v2/real.spec.cjs` and `tests/v2/numbers.spec.cjs` run the built app
+committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
+milestone 0 shipped it: the tests install it and then update to today's. Do
+not change it.
 
 The classic app, as plain scripts against a server started by hand:
 

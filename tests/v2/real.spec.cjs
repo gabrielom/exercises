@@ -1174,6 +1174,10 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   // rest: a share of that line's points. An exercise that slides in is still
   // on its way after four frames, aside of its place and under a veil. The
   // foot of the screen is watched meanwhile, where a strip of it is named.
+  // And how dark the darkest point of that line is, then and at rest: under
+  // its veil a name is written paler, wherever on the line it stands. And
+  // how far to the right of its place the name begins on its way: a name
+  // that only fades in begins where it will stand.
   const nameMoves = async (locator, foot) => {
     await tap(page, locator);
     await go(64);
@@ -1181,14 +1185,25 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
     const seen = foot ? await watch(foot, 46) : [];
     if (!foot) await go(1500);
     const rest = pixelsOf(await page.screenshot({ scale: 'css' })), line = await page.getByRole('heading').boundingBox();
-    let moved = 0, all = 0;
+    const light = ([red, green, blue]) => (red + green + blue) / 3;
+    let moved = 0, all = 0, darkestEarly = 255, darkestAtRest = 255;
     for (let y = Math.ceil(line.y); y < Math.floor(line.y + line.height); y++) {
       for (let x = 20; x < page.viewportSize().width - 20; x++) {
         all++;
         if (!near(early.at(x, y), rest.at(x, y))) moved++;
+        darkestEarly = Math.min(darkestEarly, light(early.at(x, y)));
+        darkestAtRest = Math.min(darkestAtRest, light(rest.at(x, y)));
       }
     }
-    return { share: moved / all, foot: seen };
+    // Where the line's ink begins, from the left: the first point that is not of the page's own colour.
+    const ground = rest.at(4, Math.ceil(line.y));
+    const begins = picture => {
+      for (let x = 20; x < page.viewportSize().width - 20; x++) {
+        for (let y = Math.ceil(line.y); y < Math.floor(line.y + line.height); y++) if (!near(picture.at(x, y), ground)) return x;
+      }
+      return null;
+    };
+    return { share: moved / all, foot: seen, ink: { early: Math.round(darkestEarly), atRest: Math.round(darkestAtRest) }, aside: begins(early) - begins(rest) };
   };
   // What a countdown is written in, in both apps: the colour of most points of its digits, and the colour the classic app's page names.
   const inks = async () => {
@@ -1202,6 +1217,14 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await stop();
   const slid = await nameMoves(button(page, 'Done'));
   expect(slid.share, 'after Done on an exercise that is counted in reps the next one comes in from the side: this test can see a slide').toBeGreaterThan(0.02);
+  // The classic app's exercise fades in while it slides. Four frames into
+  // its 220 ms the app's stands under about half of its veil: its name is
+  // written much paler than at rest, which a slide alone would not do.
+  expect.soft(slid.ink.atRest, 'at rest the name is written in the page\'s dark ink').toBeLessThan(80);
+  expect.soft(slid.ink.early - slid.ink.atRest, `and it fades in as it comes: on its way the name's darkest point is ${slid.ink.early} of 255, at rest ${slid.ink.atRest}`).toBeGreaterThan(50);
+  // And it comes from the right, from no further than the classic app's 26: a fade alone leaves the name where it will stand.
+  expect.soft(slid.aside, 'on its way the name begins to the right of its place').toBeGreaterThan(5);
+  expect.soft(slid.aside, 'by no more than the 26 that the classic app\'s exercise comes from').toBeLessThanOrEqual(26);
   // The message of that Done has gone by now. The next one fades in, as in the classic app.
   await go(700);
   const foot = await strip();

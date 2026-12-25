@@ -345,6 +345,15 @@ class RoutinePageTest {
         rig.routine.exit()
         assertNull(rig.page, "leaving it draws no overview where the Routine screen does not show")
         assertEquals(rig.tabs(Screens.EXERCISES), rig.screens.bar())
+
+        // And one that ends there is over as it is anywhere, with no page that says so.
+        val end = Rig(routine = """{"feet":{"i":20,"phase":"hold","remaining":2}}""")
+        end.routine.resume("feet")
+        end.after(2000)
+        assertNull(end.routine.state.value)
+        assertEquals("Série 1 complete", end.toast.state.value?.text)
+        assertNull(end.page)
+        assertEquals(end.tabs(Screens.EXERCISES), end.screens.bar())
     }
 
     @Test fun theScreenComesOnWithTheSériesPageOnlyWhileItsClockRuns() {

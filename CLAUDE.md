@@ -587,8 +587,8 @@ Nineteen more, learned in milestone 4:
   buttons does, and the cases that call it with no button hold them to that.
 - The classic app can draw another screen under the Routine tab (the Undo of
   a delete draws History wherever the app is). A step then says only that
-  another screen stands there, and the core keeps the routine's page. What
-  v2 shows after such an Undo is decided with History's rules.
+  another screen stands there, and the core keeps the routine's page. So
+  does v2: an Undo leaves the screen that shows alone.
 - The moment a countdown ends is the core's to say: `RoutineState.endsAt`
   and `PlayerTimer.endsAt`, as `ViewerState.settlesAt` is for the viewer's
   wait. It is the first reading of the clock at which a tick ends the
@@ -656,6 +656,47 @@ Nineteen more, learned in milestone 4:
   looked into before a step is written for it: it can be what the app does
   already.
 
+Eight more, learned in milestone 5:
+
+- The History screen is one of three pages (`HistoryPage` in `core/`):
+  the log, nothing logged, Settings. `HistoryEngine.page` is the one that
+  stands there, or nothing while another screen shows. Like the Routine
+  screen's it is drawn at the moments at which the classic app draws and is
+  out of date in between: a day says "Today" until the next drawing. Every
+  drawing is a new object, also when nothing on it has changed, and a screen
+  puts its heat map back to this week then, as the classic app does.
+- Yesterday, a streak and the squares of the heat map are steps of 24 hours
+  from this moment, as in the classic app, and not days of the calendar.
+  Where the clocks were turned a day can stand there twice or be passed over.
+  Do not put that right in one of the two apps alone. Only the first day of
+  the heat map, and how long ago a weight changed, go by the calendar
+  (`Clock.midnight`).
+- Days and numbers are written by the browser in the device's own language
+  (`Language`, `BrowserLanguage` in `platform/`), or in English where the
+  app's font cannot write that language (`orEnglish`). A new thing that a
+  browser writes, such as a time of day, is one more function there. It comes
+  into the words that `orEnglish` looks at, into `English`, and beside the
+  classic app's own call in `tests/v2/platform.spec.cjs`. A sign that
+  browsers write and the font lacks is cut in (`tools/fonts.mjs`).
+- The generated cases are written in American English, whatever the machine's
+  language is: the stand-in page makes it so (`tools/diff/classic.mjs`), and
+  `tests/classic-harness.test.cjs` opens its browser in it.
+- The History screen is read from the classic app twice, like the player:
+  from the HTML (`readHistory`, from the first tag to the last) and from the
+  elements of the real page (`historyOnThePage`). The core makes the same
+  list (`historyPage` in `DiffReplay.kt`). A change to one of the three is a
+  change to all three, and the readers stay strict.
+- A case taps what stands in the HTML at that moment (`historyButtons`). A
+  tap that is sent whatever stands there passes in Node, where the classic
+  app hears any tap. It was the real page that did not have the button.
+- What a screen works out of the log is grouped once and not looked up for
+  each row. A log can hold 20,000 sets and a day 29 exercises, and what is
+  fast on ten days is not fast on two years (`SpeedTest`,
+  `tools/diff-speed.mjs`).
+- Like the engines, `App` takes what a screen needs of the device as a
+  parameter with a default (`language`, `history`), so that a build that does
+  not draw with it yet compiles and runs as it did.
+
 ## Building v2
 
 ```
@@ -701,10 +742,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 14,042 generated cases
+./gradlew :core:jvmTest                                   # all 15,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 

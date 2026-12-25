@@ -3056,6 +3056,7 @@ function someSessions(r, env, back) {
           // Now and then the sets of an exercise are not alike.
           if (r.chance(0.08)) one.v += r.pick([-2, -1, 1, 2]);
           if (one.w && r.chance(0.04)) one.w += r.pick([-2.5, 2.5]);
+          if (r.chance(0.015)) Object.assign(one, one.mode === 'reps' ? { mode: 'time', v: r.pick([30, 45, 60]) } : { mode: 'reps', v: r.pick([8, 10, 12]) });
           log.push(one);
         }
         t += r.between(60000, 600000);
@@ -3092,6 +3093,8 @@ function someHistoryState(r, env) {
   } else if (how === 'months') back = someDaysAgo(r, r.between(10, 38), 250);
   else if (how === 'years') back = someDaysAgo(r, r.between(35, 60), 900);
   else if (how === 'few') back = someDaysAgo(r, r.between(1, 4), r.pick([3, 40, 400]));
+  // Another device logged on a day that has not begun here: further east, or with a clock that runs ahead.
+  if (back.length && r.chance(0.1)) back.push(...r.pick([[-1], [-1], [-2], [-1, -4], [-9]]));
   const { log, wlog } = someSessions(r, env, [...new Set(back)]);
   if (how === 'weights') wlog.push(...someWeightLog(r, env, r.between(1, 14)));
   else if (how !== 'nothing' && r.chance(0.4)) wlog.push(...someWeightLog(r, env, r.between(1, 6)));
@@ -3218,7 +3221,12 @@ async function historyStep(rec, r, env) {
   if (roll < 0.22) return scrollStep(rec, r);
   if (roll < 0.27) return tab(rec, 'history');
   if (roll < 0.31) return tab(rec, r.pick(['exercises', 'routine']));
-  if (roll < 0.325) return themeButton(rec);
+  if (roll < 0.325) {
+    if (historyButtons(rec).acts.includes('theme')) return themeButton(rec);
+    // Settings has three buttons for it in place of the one, and they call this.
+    const to = r.pick(['auto', 'light', 'dark']);
+    return rec.step({ op: 'theme', to }, () => { i.setTheme(to); });
+  }
   if (roll < 0.34) {
     const ex = r.pick(env.favorites);
     return rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
@@ -3283,6 +3291,11 @@ async function historyCase(classic, r, env, id, options) {
     env.turning = true;
     const near = turnsOf(env.zone).turns.map(([at]) => at).filter(at => at > Date.UTC(2024, 0, 1) && at < Date.UTC(2031, 0, 1));
     if (r.chance(0.6)) env.now = r.pick(near) + r.weighted([[3, r.int(9 * DAY)], [2, r.int(60 * DAY)], [1, r.between(-2, 2) * 3600000]]);
+    if (r.chance(0.3)) {
+      // Within an hour of midnight: a step of 24 hours over the turn is not a step to the next day then.
+      const east = eastAt(env.zone, env.now) * 60000;
+      env.now = Math.round((env.now + east) / DAY) * DAY - east + r.between(-3600000, 3600000);
+    }
     env.offset = eastAt(env.zone, env.now);
   }
   const rec = new Recording(classic, r, env, id, { app: true, ...options });

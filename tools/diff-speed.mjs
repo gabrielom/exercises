@@ -114,10 +114,33 @@ let few = 0;
 const group = await measure(() => { few = tilesIn(app.gridCells()); });
 if (!few || few >= tiles) throw new Error(`a sub-group has ${few} tiles`);
 
+// The History screen on that log and on a weight that was changed every other day: the days, a day
+// that is opened, and the list of the weight changes, each made as HTML. Every drawing reads the
+// stored log again, which the core does not.
+page.storage.setItem('exercises.wlog', JSON.stringify(Array.from({ length: 300 }, (_, i) => {
+  const t = START + i * 2 * DAY + 5;
+  return { t, d: new Date(t - 180 * 60000).toISOString().slice(0, 10), ex: ids[i % 40], from: 40 + (i % 7), to: 41 + (i % 7) };
+})));
+app.state.tab = 'history';
+const view = () => String(page.page.document.getElementById('view').innerHTML);
+const history = await measure(() => { app.renderHistory(); });
+const listed = [...view().matchAll(/data-day="([^"]*)"/g)].map(m => m[1]);
+if (listed.length !== 30) throw new Error(`History lists ${listed.length} days`);
+app.state.openDay = listed[3];
+const opened = await measure(() => { app.renderHistory(); });
+const rows = (view().match(/class="x-row"/g) ?? []).length;
+if (rows <= 20) throw new Error(`the open day has ${rows} exercises`);
+app.state.openDay = null;
+app.state.hView = 'weights';
+const weights = await measure(() => { app.renderHistory(); });
+const changes = (view().match(/class="w-row"/g) ?? []).length;
+if (changes <= 300) throw new Error(`History lists ${changes} weight changes`);
+
 const ms = n => (Math.round(n * 10) / 10).toString();
 console.log(
   `classic speed on ${SETS} sets (${Math.floor(logText.length / 1000)} kB of log), Node ${process.versions.node}: every read ${ms(readAgain)} ms, ` +
   `log 3 sets ${ms(logged)} ms, today's sets of one exercise ${ms(todayFor)} ms, delete them and put them back ${ms(deleted)} ms, ` +
   `sync with nothing new ${ms(synced)} ms, export ${ms(exportMs)} ms, ` +
-  `all ${tiles} tiles of the grid ${ms(grid)} ms, the ${few} tiles of one sub-group ${ms(group)} ms`,
+  `all ${tiles} tiles of the grid ${ms(grid)} ms, the ${few} tiles of one sub-group ${ms(group)} ms, ` +
+  `the days of History ${ms(history)} ms, a day of ${rows} exercises opened ${ms(opened)} ms, ${changes} weight changes ${ms(weights)} ms`,
 );

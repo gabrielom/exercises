@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Fifty-one more, learned in milestone 3:
+Fifty-four more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -316,9 +316,12 @@ Fifty-one more, learned in milestone 3:
   browser would not send there.
 - Chromium gives no click to a tap that follows a flick, takes a finger
   beside a button for one on it, sends the click of a finger whose layer
-  has gone to what lies below, and gives no click to a second finger while
-  a first is down (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
-  "What Chromium does with a finger"). A test that sends touches through
+  has gone to what lies below, gives no click to a second finger while
+  a first is down, and tells a page nothing of a finger that presses harder
+  where it is (`node tests/chromium-touch.cjs`, `docs/rewrite/M3.md`,
+  "What Chromium does with a finger"). A phone sends a move of no length
+  for the last, so a test says that one event itself (`harder` in
+  `tests/v2/real.spec.cjs`). A test that sends touches through
   the DevTools protocol gives each a time of its own, a second after the
   one before. A screen of v2 acts on pointers and never waits for a click.
 - What a family of cases is bent towards is counted in cases that reach it
@@ -411,6 +414,16 @@ Fifty-one more, learned in milestone 3:
   there.
 - A key of the keypad is taken as its finger comes down, so that two thumbs
   type. Every other button of the app is pressed as the finger lifts.
+- Compose's canvas holds a finger to be down until the browser says that
+  its pointer lifted or was taken away, and names it with every finger
+  after it. A lift that a browser leaves out would stay down for good, and
+  every tap after it would be two fingers. So the shell asks the browser's
+  own list of touches and, when it is empty, says the missing lift itself:
+  a `pointercancel` to the element the finger came down on (`shell/boot.js`,
+  "a finger that left without a word"). It is counted for the Diagnostics
+  report (`lostFingers`). The last step of its test in the real app keeps
+  the shell's word back and shows the app deaf: when that step fails,
+  Compose sees to its fingers itself and the shell's part can go.
 - The page of v2 is never zoomed. The shell refuses what the classic app
   refuses, each in the classic app's way (`shell/boot.js`, "no zooming the
   page", and the root's style in `shell/index.html`), and
@@ -455,6 +468,15 @@ Fifty-one more, learned in milestone 3:
   them installs the build that is live first (`origin/main:v2/`, so
   `git fetch origin main` once) and lets it meet the commit's build: a
   merge that changes the build has passed it.
+- What Compose does with an event is read in its sources and not guessed.
+  They are published beside the library (`ui-wasm-js-<version>-sources.jar`
+  under `org/jetbrains/compose/ui` on Maven Central). A line of `Fingers`
+  that was written on a guess did nothing for as long as it stood, and
+  only a planted mistake showed it.
+- A test step that is written because a planted mistake went through is
+  run on the unchanged app first, and the mistake is then planted again
+  against it. A step can look where the mistake shows nothing, and a step
+  that fails by itself "notices" every mistake.
 
 ## Building v2
 

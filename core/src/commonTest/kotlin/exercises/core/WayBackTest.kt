@@ -3,6 +3,7 @@ package exercises.core
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeHistory
 import exercises.core.json.Js
+import exercises.core.json.JsonObject
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -48,6 +49,14 @@ class WayBackTest {
 
         /** A long press on the weight: the keypad. */
         fun keypad() = app.player.askForWeight()
+
+        /** Keys of the keypad as a finger presses them: down, which types, and up, which is the touch that a browser counts. */
+        fun type(keys: String) {
+            for (key in keys) {
+                app.keypad.key(key)
+                app.keypad.touched()
+            }
+        }
 
         fun onTop(): List<String> = app.player.over().map { it.name }
 
@@ -108,8 +117,12 @@ class WayBackTest {
         bench.keypad()
         assertEquals(listOf("player", "keypad"), bench.onTop())
         assertEquals(listOf("push 1"), bench.asked(), "a long press is no tap to a browser, and the keypad makes no entry yet")
-        assertTrue(bench.app.keypad.key('7') && bench.app.keypad.key('2'))
-        assertEquals(listOf("push 2"), bench.asked(), "its first key is a tap, and makes it")
+        assertTrue(bench.app.keypad.key('7'))
+        assertEquals(emptyList(), bench.asked(), "and a finger that comes down on a key has not touched the page either")
+        bench.app.keypad.touched()
+        assertEquals(listOf("push 2"), bench.asked(), "the lift of that finger is the end of a tap, and makes it")
+        bench.type("2")
+        assertEquals("72", bench.app.keypad.state.value?.text)
         bench.rig.playerFx.take()
 
         bench.trail.back()
@@ -146,15 +159,23 @@ class WayBackTest {
         assertEquals(emptyList(), bench.asked())
         assertEquals(1, bench.trail.at)
 
-        // A key that the keypad does not take is a tap as well. And so is a key of a keyboard.
+        // A key that the keypad does not take is a tap as well, once the finger has lifted. And so is a key of a
+        // keyboard, as it goes down.
         bench.keypad()
         assertFalse(bench.app.keypad.key('x'))
+        assertEquals(emptyList(), bench.asked())
+        bench.app.keypad.touched()
         assertEquals(listOf("push 2"), bench.asked())
         assertTrue(bench.app.keypad.cancel())
         bench.trail.land()
         bench.keypad()
         bench.asked()
         assertTrue(bench.app.keyboard("Backspace", alone = true))
+        assertEquals(listOf("push 2"), bench.asked())
+        bench.trail.back()
+        assertEquals(listOf("player"), bench.onTop())
+        bench.keypad()
+        assertTrue(bench.app.keyboard("5", alone = true))
         assertEquals(listOf("push 2"), bench.asked())
         bench.trail.back()
         assertEquals(listOf("player"), bench.onTop())
@@ -215,7 +236,7 @@ class WayBackTest {
         bench.player()
         bench.keypad()
         bench.asked()
-        assertTrue(bench.app.keypad.key('7') && bench.app.keypad.key('2'))
+        bench.type("72")
         bench.app.keypad.enter()
         assertEquals("72", bench.weight())
         assertEquals(listOf("push 2", "go -1"), bench.asked())
@@ -225,7 +246,7 @@ class WayBackTest {
 
         // Cancel, by its button.
         bench.keypad()
-        assertTrue(bench.app.keypad.key('5'))
+        bench.type("5")
         assertEquals(listOf("push 2"), bench.asked())
         assertTrue(bench.app.keypad.cancel())
         assertEquals(listOf("go -1"), bench.asked())
@@ -286,18 +307,93 @@ class WayBackTest {
         assertEquals(emptyList(), bench.asked(), "one entry for the player, whatever it shows")
         assertEquals(1, bench.trail.at)
 
-        // And the keys of the keypad after its first: each is a tap that says so, and the browser is not even
-        // asked where it stands, because the app is as deep as it was last known to be.
+        // And the keys of the keypad after its first: the lift from each is a tap that says so, and the browser is
+        // not even asked where it stands, because the app is as deep as it was last known to be.
         bench.player()
         bench.keypad()
-        bench.app.keypad.key('7')
+        bench.type("7")
         assertEquals(listOf("push 2"), bench.asked())
         val looks = bench.trail.looks
-        for (key in "25.5") bench.app.keypad.key(key)
-        bench.app.keypad.erase(); bench.app.keypad.key('x'); bench.app.keypad.key('5')
+        bench.type("25.5")
+        bench.app.keypad.erase(); bench.app.keypad.touched()
+        bench.type("x5")
         assertEquals("725.5", bench.app.keypad.state.value?.text)
         assertEquals(emptyList(), bench.asked())
         assertEquals(looks, bench.trail.looks, "the browser's entry is not read at every key")
+    }
+
+    @Test fun aFingerThatComesDownOnAKeyMakesNoEntryAndItsLiftDoes() {
+        val bench = Bench()
+        bench.player()
+        bench.keypad()
+        bench.asked()
+        // The finger that pressed long lifts over the keypad. That is no touch of a key, and the keypad is not counted for it.
+        bench.app.keypad.touched()
+        assertEquals(emptyList(), bench.asked())
+        // Two thumbs: a second key comes down before the first finger lifts. Both are typed, and the browser is asked nothing.
+        assertTrue(bench.app.keypad.key('7') && bench.app.keypad.key('2'))
+        assertEquals("72", bench.app.keypad.state.value?.text)
+        assertEquals(emptyList(), bench.asked())
+        assertEquals(1, bench.trail.at)
+        // The first lift makes the entry, and the second finds it made.
+        bench.app.keypad.touched()
+        assertEquals(listOf("push 2"), bench.asked())
+        bench.app.keypad.touched()
+        assertEquals(emptyList(), bench.asked())
+        bench.trail.back()
+        assertEquals(listOf("player"), bench.onTop())
+
+        // A Back between a first key's coming down and its lift finds the browser on the player's entry, and closes both.
+        val early = Bench()
+        early.player()
+        early.keypad()
+        early.asked()
+        assertTrue(early.app.keypad.key('7'))
+        early.trail.back()
+        assertEquals(emptyList(), early.onTop())
+        // The finger lifts over what is left, and nothing is there to count.
+        early.app.keypad.touched()
+        assertEquals(emptyList(), early.asked())
+        assertEquals(0, early.trail.at)
+
+        // The key that erases is a key like the others, and so is one that is not taken.
+        for (press in listOf<(Keypad) -> Unit>({ it.erase() }, { it.key('x') })) {
+            val other = Bench()
+            other.player()
+            other.keypad()
+            other.asked()
+            press(other.app.keypad)
+            assertEquals(emptyList(), other.asked())
+            other.app.keypad.touched()
+            assertEquals(listOf("push 2"), other.asked())
+        }
+        // And so is the key that erases where nothing is left to erase.
+        val empty = Bench()
+        empty.app.store.setPref(gym.id, JsonObject.build { put("weight", "") })
+        empty.player()
+        empty.keypad()
+        assertEquals("", empty.app.keypad.state.value?.text)
+        empty.asked()
+        assertFalse(empty.app.keypad.erase())
+        empty.app.keypad.touched()
+        assertEquals(listOf("push 2"), empty.asked())
+
+        // A keypad that comes on again starts anew. A finger came down on a key, OK was tapped with another before it
+        // lifted, and the weight was pressed long again: the lift of that first finger is no touch of the new keypad.
+        val again = Bench()
+        again.player()
+        again.keypad()
+        assertTrue(again.app.keypad.key('7'))
+        again.app.keypad.enter()
+        assertEquals("7", again.weight())
+        again.keypad()
+        again.asked()
+        again.app.keypad.touched()
+        assertEquals(emptyList(), again.asked())
+        assertEquals(1, again.trail.at)
+        // Its own first key counts as any first key does.
+        again.type("5")
+        assertEquals(listOf("push 2"), again.asked())
     }
 
     // ————— a walk that has not happened yet —————
@@ -310,7 +406,7 @@ class WayBackTest {
         bench.app.viewer.close()
         // The browser has not walked yet, and the weight is pressed long and a digit tapped.
         bench.keypad()
-        assertTrue(bench.app.keypad.key('5'))
+        bench.type("5")
         assertEquals(listOf("player", "keypad"), bench.onTop())
         assertEquals(listOf("go -1"), bench.asked(), "no entry is made while the browser still has a walk to do: it would land in the wrong place")
         bench.trail.land()
@@ -548,6 +644,51 @@ class WayBackTest {
         assertEquals(listOf("player"), poisoned.onTop())
     }
 
+    @Test fun aWalkThatLandsUnderAKeypadThatNoFingerHasLiftedFromMakesNoEntryForIt() {
+        val bench = Bench()
+        bench.trail.jumps = true
+        bench.player()
+        bench.figure()
+        bench.asked()
+        // The figure's cross is tapped, and the browser takes its time over the walk back.
+        bench.app.viewer.close()
+        assertEquals(listOf("go -1"), bench.asked())
+        // Meanwhile the weight is pressed long. The finger is down and has touched nothing yet, as a browser sees it.
+        bench.trail.touched = false
+        bench.keypad()
+        assertEquals(listOf("player", "keypad"), bench.onTop())
+        // The walk lands. That is no tap of the user's, and the keypad gets no entry for it.
+        bench.trail.land()
+        assertEquals(emptyList(), bench.asked(), "an entry made now would be one the browser does not trust")
+        assertEquals(1, bench.trail.at)
+        assertEquals(listOf("player", "keypad"), bench.onTop())
+        // And nothing else that brings the trail into step makes it either.
+        bench.app.wayBack.settle()
+        bench.rig.clock.advance(WayBack.WALK_MS + 1)
+        bench.app.wayBack.settle()
+        assertEquals(emptyList(), bench.asked())
+        // A key, as its finger lifts.
+        bench.trail.touched = true
+        bench.type("5")
+        assertEquals(listOf("push 2"), bench.asked())
+        assertFalse(bench.trail.jumpsOver(1), "the player's entry is one the browser walks onto")
+
+        // The same after a keypad that was typed on: OK, and the weight is pressed long again before the browser has
+        // walked back from the first one's entry. The second one has not been tapped, whatever the first one was.
+        bench.app.keypad.enter()
+        assertEquals(listOf("go -1"), bench.asked())
+        bench.trail.touched = false
+        bench.keypad()
+        bench.trail.land()
+        assertEquals(emptyList(), bench.asked())
+        assertEquals(1, bench.trail.at)
+        bench.trail.touched = true
+        bench.type("6")
+        assertEquals(listOf("push 2"), bench.asked())
+        bench.trail.back()
+        assertEquals(listOf("player"), bench.onTop())
+    }
+
     @Test fun theKeypadMakesItsEntryAtATapSoThatNoBackJumpsOverThePlayer() {
         val bench = Bench()
         bench.trail.jumps = true
@@ -556,9 +697,14 @@ class WayBackTest {
         bench.trail.touched = false
         bench.keypad()
         assertEquals(listOf("push 1"), bench.asked())
-        // A digit is tapped.
-        bench.trail.touched = true
+        // A finger comes down on a digit, which types it. To a browser that finger has not touched the page yet:
+        // an entry made now would have the player's jumped over.
         assertTrue(bench.app.keypad.key('7'))
+        assertEquals("7", bench.app.keypad.state.value?.text)
+        assertEquals(emptyList(), bench.asked())
+        // It lifts, which is the touch, and the keypad is told.
+        bench.trail.touched = true
+        bench.app.keypad.touched()
         assertEquals(listOf("push 2"), bench.asked())
         assertFalse(bench.trail.jumpsOver(1), "the player's entry is one the browser walks onto")
         bench.trail.back()
@@ -666,8 +812,11 @@ class WayBackTest {
         val open = ArrayList<String>()
         val stuck = HashSet<String>()
         val closed = ArrayList<String>()
+
+        /** What came on with no tap of the user's, and has not been tapped since. */
+        val untapped = HashSet<String>()
         val way: WayBack = WayBack(trail, clock) {
-            open.map { name -> Layer(name) { if (name !in stuck) off(name, itself = false) } }
+            open.map { name -> Layer(name, tapped = name !in untapped) { if (name !in stuck) off(name, itself = false) } }
         }
 
         init {
@@ -724,6 +873,78 @@ class WayBackTest {
         assertEquals(listOf("a", "b"), layers.open)
         assertEquals(emptyList(), layers.closed)
         assertEquals(2, layers.trail.depth())
+    }
+
+    @Test fun whatNoTapHasBeenMadeOnIsOnTopWithoutAnEntryUntilItsFirstTap() {
+        val layers = Layers()
+        layers.trail.jumps = true
+        layers.on("a")
+        layers.trail.log.clear()
+        // "b" comes on with no tap of the user's. Whatever brings the trail into step meanwhile makes no entry for it.
+        layers.trail.touched = false
+        layers.untapped += "b"
+        layers.on("b")
+        layers.way.settle()
+        assertEquals(emptyList(), layers.trail.log)
+        assertEquals(1, layers.trail.at)
+        assertEquals(1, layers.trail.depth())
+        // Its first tap, and it says so.
+        layers.trail.touched = true
+        layers.untapped -= "b"
+        layers.way.settle()
+        assertEquals(listOf("push 2"), layers.trail.log)
+        assertFalse(layers.trail.jumpsOver(1))
+        // From here on a Back closes it alone.
+        layers.trail.back()
+        assertEquals(listOf("a"), layers.open)
+        assertEquals(listOf("b"), layers.closed)
+    }
+
+    @Test fun aBackUnderSomethingThatHasNoEntryYetClosesItWithWhatLiesUnderIt() {
+        val layers = Layers()
+        layers.on("a")
+        layers.untapped += "b"
+        layers.on("b")
+        layers.trail.log.clear()
+        layers.trail.back()
+        assertEquals(emptyList(), layers.open)
+        assertEquals(listOf("b", "a"), layers.closed, "from the top, each as its own button closes it")
+        assertEquals(emptyList(), layers.trail.log)
+        assertFalse(layers.trail.left)
+    }
+
+    @Test fun onAnEntryThatIsDeeperThanWhatHasBeenTappedTheBrowserIsWalkedBack() {
+        val layers = Layers()
+        layers.on("a"); layers.on("b")
+        layers.off("b")
+        layers.trail.land()
+        assertEquals(1, layers.trail.at)
+        layers.trail.log.clear()
+        // "b" comes on again with no tap, and the user goes Forward, onto the entry that the "b" before left ahead.
+        layers.untapped += "b"
+        layers.on("b")
+        layers.trail.forward()
+        assertEquals(2, layers.trail.at)
+        assertEquals(listOf("a", "b"), layers.open, "nothing closes: the entry is as deep as what is on top")
+        assertEquals(listOf("go -1"), layers.trail.log, "and the browser is walked back to the entry of what has been tapped")
+        layers.trail.land()
+        assertEquals(1, layers.trail.at)
+        assertEquals(listOf("a", "b"), layers.open)
+        // A Back from that entry instead closes what is on top, and only that.
+        val other = Layers()
+        other.on("a"); other.on("b")
+        other.off("b")
+        other.trail.land()
+        other.untapped += "b"
+        other.on("b")
+        other.trail.forward()
+        other.trail.drop()
+        other.clock.advance(WayBack.WALK_MS + 1)
+        other.trail.log.clear()
+        other.trail.back()
+        assertEquals(listOf("a"), other.open)
+        assertEquals(listOf("b"), other.closed)
+        assertEquals(emptyList(), other.trail.log)
     }
 
     @Test fun whatIsOnTopAtAStartGetsItsEntries() {

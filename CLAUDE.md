@@ -276,9 +276,11 @@ Fifty-eight more, learned in milestone 3:
 - An entry of the trail is made at a tap and at nothing else. Safari's and
   Chrome's own Back jump over the entry that a page went on from with no
   touch of the user's (`docs/rewrite/M3.md`, "An entry is made at a tap"),
-  and to a browser a finger that is still down has not touched yet. So what
-  comes on without a tap says so at its first tap, as the keypad does at
-  its first key. A test makes its entries inside a real click (`atATap` in
+  and to a browser a finger has touched the page when it lifts and not as it
+  comes down. So what comes on without a tap says so (`Layer.tapped`) and
+  gets its entry at its first tap, as the keypad does when a finger lifts
+  from its first key (`Keypad.touched`, which the screen calls at that lift).
+  A test makes its entries inside a real click (`atATap` in
   `tests/v2/platform.spec.cjs`). A test browser's Back is not the button
   that jumps, so no test shows the jump: the stand-in trail of the core's
   tests does what the browsers' sources say (`FakeHistory.jumps`).

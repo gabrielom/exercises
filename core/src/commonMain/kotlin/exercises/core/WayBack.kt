@@ -5,10 +5,15 @@ package exercises.core
  * the keypad or the figure full screen.
  *
  * @param name what it is, in one word, for a test or a report.
+ * @param tapped a tap of the user's brought it on, or has been made on it
+ *   since. Only then does it get an entry of the browser's trail
+ *   ([WayBack]). The player and the figure come on at a tap. The keypad
+ *   comes on at a long press, and says no until a finger has lifted from
+ *   one of its keys.
  * @param close takes it away again, as its own button does: the cross, or
  *   Cancel.
  */
-class Layer(val name: String, val close: () -> Unit) {
+class Layer(val name: String, val tapped: Boolean = true, val close: () -> Unit) {
     override fun toString(): String = name
 }
 
@@ -22,7 +27,7 @@ class Layer(val name: String, val close: () -> Unit) {
  *
  * A browser goes back along the entries of its trail ([PageHistory]), so the
  * trail is kept as deep as the app: an entry is added when something comes
- * on, and when the app takes something away by itself, with its own cross or
+ * on at a tap, and when the app takes something away by itself, with its own cross or
  * its OK, the browser is asked to go back over that entry, so that the next
  * Back does not land on it and do nothing. Where a browser can tell that
  * such a walk would end outside the page, it is not asked, and the entry is
@@ -39,9 +44,12 @@ class Layer(val name: String, val close: () -> Unit) {
  * jumps over the entry from which a page went on with no touch of the
  * user's: Chrome's, until the page is touched again, and Safari's for as long
  * as that entry lives. Whatever comes on at a tap says so then. The keypad
- * comes on at a long press and says so at its first key ([Keypad.comeOrGone]).
- * Until then the browser stands on the player's entry, and a Back closes
- * the keypad and the player together.
+ * comes on at a long press and says so when a finger lifts from its first
+ * key ([Keypad.touched]): to a browser a finger has touched the page when
+ * it lifts, and not as it comes down. Until then the keypad is on top and
+ * is not counted ([Layer.tapped]): the browser stands on the player's
+ * entry, a Back closes the keypad and the player together, and nothing
+ * that happens meanwhile, such as a walk that lands late, makes its entry.
  *
  * Tabs make no entries: Back does not walk through the screens. And the
  * address stays as it is. Nothing reads an address yet, and one that nothing
@@ -90,8 +98,9 @@ class WayBack(
 
     /**
      * Something came on or went, or may have: the trail is brought into
-     * step. Asked for nothing, it does nothing, and it asks the browser
-     * nothing while the app is as deep as the browser was last known to be.
+     * step with what is on top and has been tapped ([Layer.tapped]). Asked
+     * for nothing, it does nothing, and it asks the browser nothing while
+     * the app is as deep as the browser was last known to be.
      *
      * At the first look of a page that was opened again, the entry it
      * stands on can say that it is deeper than the app, which starts with
@@ -102,7 +111,8 @@ class WayBack(
         if (closing || waiting()) return
         // A walk that is no longer waited for is forgotten here, so that a clock which is set back cannot bring it back.
         askedAt = null
-        val want = over().size
+        // What no tap has been made on yet is on top of the rest, and gets its entry at its first tap.
+        val want = over().count { it.tapped }
         if (want == known) return
         val first = known == UNKNOWN
         var at = history.depth()

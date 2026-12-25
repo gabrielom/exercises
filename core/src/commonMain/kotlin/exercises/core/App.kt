@@ -130,8 +130,9 @@ class App(
             key == "Escape" -> if (asking) keypad.cancel() else viewer.escape()
             !asking || !alone -> false
             key == "Enter" -> { keypad.enter(); true }
-            key == "Backspace" || key == "Delete" -> keypad.erase()
-            else -> key.length == 1 && keypad.key(key[0])
+            // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.
+            key == "Backspace" || key == "Delete" -> keypad.erase().also { keypad.touched() }
+            else -> key.length == 1 && keypad.key(key[0]).also { keypad.touched() }
         }
     }
 

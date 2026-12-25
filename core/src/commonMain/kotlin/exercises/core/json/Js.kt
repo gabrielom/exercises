@@ -327,6 +327,9 @@ object Js {
     /** `Math.round`. */
     fun round(value: Double): Double = JsNumber.round(value)
 
+    /** `+value.toFixed(1)`: rounded to one place behind the point, and a number again. */
+    fun tenths(value: Double): Double = JsNumber.tenths(value)
+
     /** `Math.max(a, b)` and `Math.min(a, b)`: not a number if either side is not. */
     fun max(a: Double, b: Double): Double = if (a.isNaN() || b.isNaN()) Double.NaN else maxOf(a, b)
     fun min(a: Double, b: Double): Double = if (a.isNaN() || b.isNaN()) Double.NaN else minOf(a, b)

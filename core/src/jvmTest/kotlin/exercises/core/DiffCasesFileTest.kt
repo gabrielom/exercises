@@ -21,7 +21,7 @@ class DiffCasesFileTest {
      */
     private class Tally(
         val cases: Int, val steps: Int, val kinds: Map<String, Int>, val pages: Int, val closingPages: Int,
-        val views: Int = 0, val zoomedViews: Int = 0, val routinePages: Int = 0,
+        val views: Int = 0, val zoomedViews: Int = 0, val routinePages: Int = 0, val historyPages: Int = 0,
     )
 
     private fun replay(name: String): Tally {
@@ -33,6 +33,7 @@ class DiffCasesFileTest {
         var views = 0
         var zoomedViews = 0
         var routinePages = 0
+        var historyPages = 0
         val kinds = HashMap<String, Int>()
         val wrong = ArrayList<String>()
         GZIPInputStream(file.inputStream()).bufferedReader(Charsets.UTF_8).useLines { lines ->
@@ -47,18 +48,19 @@ class DiffCasesFileTest {
                 views += replay.views
                 zoomedViews += replay.zoomedViews
                 routinePages += replay.routinePages
+                historyPages += replay.historyPages
                 for ((kind, n) in replay.kinds) kinds[kind] = (kinds[kind] ?: 0) + n
                 for (what in replay.reached) kinds["a case with $what"] = (kinds["a case with $what"] ?: 0) + 1
                 if (problem != null) wrong.add(problem)
             }
         }
         if (wrong.isNotEmpty()) fail("${wrong.size} of $cases cases in $name disagree with the classic app. The first:\n" + wrong.take(8).joinToString("\n\n"))
-        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps, the Routine screen at $routinePages" + (if (views > 0) ", the viewer open at $views" else ""))
+        println("$name: $cases cases, $steps steps agree with the classic app, the player's page among them at $pages steps, the Routine screen at $routinePages, the History screen at $historyPages" + (if (views > 0) ", the viewer open at $views" else ""))
         if (System.getProperty("exercises.diff.tally") != null) {
             println("  per case: " + kinds.entries.sortedBy { it.key }.joinToString { "\"${it.key}\" to ${"%.3f".format(it.value.toDouble() / cases)}" })
-            println("  per case: pages ${pages.toDouble() / cases}, closing pages ${closingPages.toDouble() / cases}, views ${views.toDouble() / cases}, zoomed views ${zoomedViews.toDouble() / cases}, routine pages ${routinePages.toDouble() / cases}")
+            println("  per case: pages ${pages.toDouble() / cases}, closing pages ${closingPages.toDouble() / cases}, views ${views.toDouble() / cases}, zoomed views ${zoomedViews.toDouble() / cases}, routine pages ${routinePages.toDouble() / cases}, history pages ${historyPages.toDouble() / cases}")
         }
-        return Tally(cases, steps, kinds, pages, closingPages, views, zoomedViews, routinePages)
+        return Tally(cases, steps, kinds, pages, closingPages, views, zoomedViews, routinePages, historyPages)
     }
 
     /** What the Routine screen shows only of values that the app does not write itself: a file that was edited by hand holds them, or another device sends them. */
@@ -299,6 +301,16 @@ class DiffCasesFileTest {
         val tally = replay("routine.jsonl.gz")
         assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
         if (tally.cases >= 40) assertTheRoutineWasUsed("routine.jsonl.gz", tally)
+    }
+
+    /**
+     * The History screen: days opened and closed, the weight changes,
+     * Settings and back, deletes and their Undo. After every step all that
+     * stands on the screen is compared with the classic app's.
+     */
+    @Test fun theHistoryScreenAgreesWithTheClassicApp() {
+        val tally = replay("history.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
     }
 
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {

@@ -2,6 +2,7 @@ package exercises.core
 
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeHistory
+import exercises.core.fakes.FakeZone
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
@@ -62,7 +63,8 @@ internal object DiffText {
  * app's page shows: every word, every button, and what a screen reader is
  * told for each. The same goes for the Routine screen while its tab is the
  * chosen one, with every number that the classic app gives a bar or the
- * ring, and at every step for the bar at the foot of the screen.
+ * ring, for the History screen under its tab, with every square of its heat
+ * map, and at every step for the bar at the foot of the screen.
  *
  * In a case on the image viewer the core's viewer also has to keep what the
  * classic app's keeps between two events, number for number, and while it
@@ -99,6 +101,7 @@ internal class DiffReplay(line: String) {
     private lateinit var rules: Rules
     private lateinit var player: PlayerEngine
     private lateinit var routine: RoutineEngine
+    private lateinit var history: HistoryEngine
     private lateinit var screens: Screens
 
     /** The classic app's position on a page is a number of pixels. */
@@ -106,10 +109,20 @@ internal class DiffReplay(line: String) {
     private lateinit var grid: Grid
     private lateinit var theme: Theme
 
-    private class Removed(val weights: Boolean, val list: List<JsonValue>)
+    /** What a delete of the data functions gave back, by step number, for a later restore. */
+    private val removed = HashMap<Int, List<JsonValue>>()
 
-    /** What a delete gave back, by step number, for a later undo. */
-    private val removed = HashMap<Int, Removed>()
+    /** The Undo of the message that a delete ended with, by step number. */
+    private val undos = HashMap<Int, () -> Unit>()
+
+    /** What the Undo beside the last message of this step does. */
+    private var undo: (() -> Unit)? = null
+
+    /** The classic app has drawn the grid over its History screen, and the core has not. */
+    private var covered = false
+
+    /** The History screen's page that was last compared, and its text: it stays the same one from drawing to drawing, and most steps draw nothing. */
+    private var written: Pair<HistoryPage, String>? = null
 
     var steps = 0
         private set
@@ -129,6 +142,10 @@ internal class DiffReplay(line: String) {
 
     /** At how many steps the Routine screen showed and was compared. */
     var routinePages = 0
+        private set
+
+    /** At how many steps the History screen showed and was compared. */
+    var historyPages = 0
         private set
 
     /** What the last long press on the weight asked, for the step to answer with. */
@@ -180,7 +197,7 @@ internal class DiffReplay(line: String) {
     /** Null if every step agreed with the classic app, else what differed first. */
     fun run(): String? {
         for ((key, value) in (case["initial"] as JsonObject).entries) storage.map[key] = (value as JsonString).value
-        clock.offsetMinutes = number(case, "offset").toInt()
+        clock.zone = zone(text(case, "zone"))
         device.name = text(case, "deviceName")
         (case["window"] as? JsonArray)?.let {
             windowW = (it.items[0] as JsonNumber).value
@@ -217,6 +234,7 @@ internal class DiffReplay(line: String) {
 
         device.nextId = (op["newId"] as? JsonString)?.value
         said.clear()
+        undo = null
         asked = null
         val wasOpen = viewerCase && ::player.isInitialized && name != "load" && player.viewer.state.value != null
         val tapBefore = if (viewerCase && ::player.isInitialized && name != "load") player.viewer.kept().lastTap else 0L
@@ -262,9 +280,7 @@ internal class DiffReplay(line: String) {
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
 
-        var wantSaid = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
-        // History's swipe to delete is made here by hand (see "del" below), and so is what History says of it.
-        if (name == "del") wantSaid = wantSaid.filterNot { it.startsWith("Deleted · ") }
+        val wantSaid = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
         val nowSaid = said.map(DiffText::short)
         if (nowSaid != wantSaid) return "the core said $nowSaid, and the classic app said $wantSaid"
 
@@ -289,6 +305,7 @@ internal class DiffReplay(line: String) {
             val held = if (screens.bar() is TransportBar) "the bar compared with the routine's buttons in it" else "the bar compared with the tabs in it"
             kinds[held] = (kinds[held] ?: 0) + 1
             routineAgrees(op)?.let { return it }
+            historyAgrees(op)?.let { return it }
             if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
             trailAgrees()?.let { return it }
         }
@@ -349,6 +366,29 @@ internal class DiffReplay(line: String) {
             }
         }
         if (page != null) routinePages++
+        return null
+    }
+
+    /**
+     * The History screen after a step: what the core's page of it shows
+     * against what stands on the classic app's, while the History tab is
+     * the chosen one.
+     */
+    private fun historyAgrees(op: JsonObject): String? {
+        val page = history.page.value
+        covered = op["ho"] != null
+        if (covered) {
+            // A tick, called as a function under the History tab, draws the grid there (tools/diff/cases.mjs, historyPage).
+            if (page == null) return "the classic app's History tab is the chosen one, with the grid drawn over it, and the core has no page of the screen"
+            return null
+        }
+        if (page !== written?.first) written = page?.let { it to Json.stringify(historyPage(it)) }
+        val shown = written?.second
+        val wanted = (op["hp"] as? JsonString)?.value
+        if (shown?.let(DiffText::short) != wanted) {
+            return "the History screen shows ${shown ?: "nothing, another screen is on"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, another screen is on"}"
+        }
+        if (page != null) historyPages++
         return null
     }
 
@@ -447,13 +487,16 @@ internal class DiffReplay(line: String) {
         if (wholeApp) {
             // A page that is opened again says nothing of what the page before had to say.
             val toast = Toast()
-            toast.heard = { said += it.text }
+            toast.heard = { said += it.text; undo = it.undo }
             rules = Rules(store, fx, toast)
             player = PlayerEngine(store, rules, clock, fx.effects, toast)
             player.viewer.window(windowW, windowH)
             routine = RoutineEngine(store, clock, fx.effects, toast)
-            // A page that is opened again remembers nothing of where it was. As the app does it (App.kt): the routine hears when its screen comes on.
-            screens = Screens(routine)
+            history = HistoryEngine(store, clock, English, fx, toast)
+            // As the app does it (App.kt).
+            player.closed = history::redraw
+            // A page that is opened again remembers nothing of where it was. As the app does it: the routine and the History screen hear when theirs comes on.
+            screens = Screens(routine, history)
             scroll = ScrollMemory(screens, 0.0)
             grid = Grid(screens, store, rules, player)
             theme = Theme(store, toast)
@@ -590,7 +633,7 @@ internal class DiffReplay(line: String) {
             "logSets" -> store.logSets(op["entry"] as JsonObject, number(op, "n"))
             "deleteEntries" -> {
                 val gone = store.deleteEntries(matching(op["d"], op["ex"]))
-                removed[i] = Removed(false, gone)
+                removed[i] = gone
                 return DiffText.short(Json.stringify(JsonArray(gone)))
             }
             "restoreEntries" -> store.restoreEntries(listOf(op))
@@ -603,7 +646,7 @@ internal class DiffReplay(line: String) {
             "logWeightChange" -> store.logWeightChange(text(op, "ex"), op["a"], op["b"])
             "deleteWeightChanges" -> {
                 val gone = store.deleteWeightChanges(matching(op["d"], op["ex"]))
-                removed[i] = Removed(true, gone)
+                removed[i] = gone
                 return DiffText.short(Json.stringify(JsonArray(gone)))
             }
             "clearWeightChanges" -> return store.clearWeightChanges().toString()
@@ -633,7 +676,7 @@ internal class DiffReplay(line: String) {
                 is JsonString -> storage.map[text(op, "key")] = t.value
                 else -> storage.map.remove(text(op, "key"))
             }
-            "zone" -> clock.offsetMinutes = number(op, "offset").toInt()
+            "zone" -> clock.zone = zone(text(op, "zone"))
             "advance", "sleep" -> Unit   // time passed in the ticks above
             // The long press was among those ticks. The step answers what it asked: the question, and the text to start from.
             "type" -> return Json.stringify(asked?.let { JsonArray(listOf(JsonString(it.title), JsonString(it.text))) } ?: JsonNull)
@@ -721,23 +764,22 @@ internal class DiffReplay(line: String) {
             }
             "vis" -> if (text(op, "state") == "hidden") routine.background() else routine.foreground()
             "pagehide" -> routine.background()
-            "del" -> {
-                // History's swipe to delete: "day:<day>", "ex:<day>:<exercise>" or "wc:<day>:<exercise>" for a weight change.
-                val parts = text(op, "target").split(':')
-                val day = JsonString(parts[1])
-                val weights = parts[0] == "wc"
-                val gone = when (parts[0]) {
-                    "wc" -> store.deleteWeightChanges(matching(day, JsonString(parts[2])))
-                    "day" -> store.deleteEntries(matching(day, null))
-                    else -> store.deleteEntries(matching(day, JsonString(parts[2])))
-                }
-                removed[i] = Removed(weights, gone)
-                if (gone.isNotEmpty()) fx.vibrate(listOf(14))   // the screen's own buzz
+
+            // ————— the History screen —————
+            // A step marked "absent" is a tap on what the classic app was not showing. It is made here all the same, and nothing may
+            // come of it, unless the core shows more than the classic app does ([covered]). A delete that is absent is not made: the
+            // function behind the button takes a call whatever the screen shows, as the classic app's does.
+            "h" -> when (val act = text(op, "act")) {
+                "day" -> if (op["absent"] == null || !covered) history.toggleDay(text(op, "d"))
+                "weights" -> if (op["absent"] == null || !covered) history.toggleWeights()
+                // The screen puts the page to its top, where the classic app does.
+                "gear" -> if ((op["absent"] == null || !covered) && history.openSettings()) scroll.scrolled(0.0)
+                "back" -> if ((op["absent"] == null || !covered) && history.closeSettings()) scroll.scrolled(0.0)
+                "del" -> if (op["absent"] == null) delete(i, op)
+                else -> error("the History screen has nothing called $act")
             }
-            "undo" -> {
-                val kept = removed.getValue(number(op, "from").toInt())
-                if (kept.weights) store.restoreWeightChanges(kept.list) else store.restoreEntries(kept.list)
-            }
+            "del" -> delete(i, op)
+            "undo" -> undos.getValue(number(op, "from").toInt())()
 
             // ————— the screens —————
             // A step marked "absent" is a tap on what the classic app was not showing. It is made here all the same, and nothing may come of it.
@@ -770,6 +812,19 @@ internal class DiffReplay(line: String) {
         return null
     }
 
+    /** The delete button of a row, by the address that the classic app gives it: "day:<day>", "ex:<day>:<exercise>", or "wc:<day>:<exercise>" for a weight change. */
+    private fun delete(i: Int, op: JsonObject) {
+        val (kind, day) = text(op, "target").split(':')
+        val exercise = text(op, "target").split(':').getOrNull(2)
+        history.delete(when (kind) {
+            "day" -> HistoryTarget.Day(day)
+            "ex" -> HistoryTarget.OneExercise(day, exercise!!)
+            "wc" -> HistoryTarget.WeightChange(day, exercise!!)
+            else -> error("nothing on the History screen has an address like ${text(op, "target")}")
+        })
+        undo?.let { undos[i] = it }
+    }
+
     /** `e => e.d === d && e.ex === ex`, or the day alone. */
     private fun matching(d: JsonValue?, ex: JsonValue?): (JsonValue) -> Boolean = { e ->
         Js.strictEquals(Js.prop(e, "d"), d) && (ex == null || Js.strictEquals(Js.prop(e, "ex"), ex))
@@ -777,7 +832,7 @@ internal class DiffReplay(line: String) {
 
     /** The list a restore is given: what an earlier delete returned, a list written out, or nothing. */
     private fun listOf(op: JsonObject): List<JsonValue>? {
-        (op["from"] as? JsonNumber)?.let { return removed.getValue(it.value.toInt()).list }
+        (op["from"] as? JsonNumber)?.let { return removed.getValue(it.value.toInt()) }
         (op["list"] as? JsonArray)?.let { return it.items }
         return if (text(op, "none") == "null") null else emptyList()
     }
@@ -950,6 +1005,61 @@ internal class DiffReplay(line: String) {
         return JsonArray(things)
     }
 
+    /**
+     * Everything on the History screen in the order it stands there, as
+     * readHistory of tools/diff/cases.mjs reads it from the classic app's
+     * page.
+     */
+    private fun historyPage(page: HistoryPage): JsonArray {
+        val things = ArrayList<JsonValue>()
+        val w = HistoryWords
+        if (page is SettingsPage) return JsonArray(listOf(thing("settings")))
+        things += thing("head", w.TITLE, w.SAY_THEME, w.SAY_SETTINGS)
+        if (page !is LogPage) return JsonArray(things + thing("nothing", w.NOTHING, w.NOTHING_TAP, w.DONE, w.NOTHING_OR))
+
+        things += thing("tile", page.added, w.WEIGHTS_TILE, page.showsWeights)
+        things += thing("tile", page.streak.toString(), w.STREAK_TILE)
+        things += thing("tile", page.sessions.toString(), w.SESSIONS_TILE)
+        things += thing("heat", page.since?.let { w.SINCE + it } ?: w.LAST_WEEKS, w.LESS, w.MORE, *w.WEEKDAYS.toTypedArray())
+        for (week in page.weeks) things += JsonArray(listOf<JsonValue>(JsonString("week"), JsonString(week.label.orEmpty())) + week.days.map { thing(it.level, it.future, it.title) })
+        when (val list = page.list) {
+            is RecentDays -> {
+                things += thing("lab", w.RECENT)
+                for (day in list.days) {
+                    things += JsonArray(listOf(
+                        JsonString("day"), JsonString(day.day), JsonString(day.label), JsonString(day.meta), JsonArray(day.chips.map(::JsonString)), flag(day.open != null),
+                    ))
+                    for (section in day.open.orEmpty()) {
+                        section.label?.let { things += thing("xhead", it) }
+                        for (e in section.exercises) {
+                            things += JsonArray(listOf(
+                                JsonString("ex"), JsonString(e.day), JsonString(e.exercise), JsonString(e.name), JsonString(e.detail),
+                                JsonArray(e.bars.map { thing(if (it.weight == null) "none" else it.height, it.title) }), JsonString(e.weight.orEmpty()),
+                            ))
+                        }
+                    }
+                }
+                if (list.days.isEmpty()) things += thing("none", w.NO_SETS_TAP, w.DONE, w.NO_SETS_TO_START)
+            }
+            is WeightChanges -> {
+                things += thing("lab", w.WEIGHT_CHANGES)
+                for (month in list.months) {
+                    things += thing("month", month.title)
+                    for (c in month.changes) {
+                        val (kind, day, exercise) = when (val t = c.target) {
+                            is HistoryTarget.Day -> error("a weight change that would delete a day")
+                            is HistoryTarget.OneExercise -> Triple("ex", t.day, t.exercise)
+                            is HistoryTarget.WeightChange -> Triple("wc", t.day, t.exercise)
+                        }
+                        things += thing("change", kind, day, exercise, c.name, c.line, c.change, c.way.name.lowercase(), c.delta)
+                    }
+                }
+                if (list.months.isEmpty()) things += thing("none", w.NO_CHANGES)
+            }
+        }
+        return JsonArray(things)
+    }
+
     /** How long the classic app's ring is: a circle of radius 78. */
     private val RING = 2 * PI * 78
 
@@ -971,6 +1081,13 @@ internal class DiffReplay(line: String) {
         val scrolled = scroll.remembered.entries.filter { it.value != 0.0 }.sortedBy { it.key }.joinToString(",") { it.key + "=" + Js.str(it.value) }
         val groups = screens.remembered.entries.filter { it.value != Screens.ALL }.sortedBy { it.key }.joinToString(",") { it.key + "=" + it.value }
         return listOf(s.tab, s.category, s.group, Js.str(scroll.position), DiffText.short(scrolled), groups).joinToString("|")
+    }
+
+    /** A time zone of the cases, with every turn of its clocks. The generator writes them down, because not every target has a calendar of the world's zones. */
+    private fun zone(name: String): FakeZone = zones[name] ?: error("the fixture holds no time zone called $name")
+
+    private companion object {
+        val zones: Map<String, FakeZone> by lazy { DiffFixture.zones.associate(FakeZone::read) }
     }
 
     private fun text(o: JsonObject, key: String): String = (o[key] as? JsonString)?.value ?: error("the case has no text \"$key\" here")

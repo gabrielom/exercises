@@ -1453,8 +1453,50 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   await sized(320, 568 - appTop);
   await stands('on a small phone the figure is as large as the classic app\'s, and everything else stands as there');
   await info.attach('3-small-phone', { body: await page.screenshot(), contentType: 'image/png' });
+
+  // ————— a page that was pushed starts at its top again —————
+  // The classic app makes its card anew at every drawing: after Edit, after
+  // Reps and Timer, and when another exercise comes on. A page that was
+  // pushed up stands at its top again after each of them, and so does the
+  // app's. A phone held on its side is low enough for the page to be pushed
+  // far, and wide enough for the row of badges to be one row in both apps.
+  await sized(568, 400);
+  const pushedBy = () => beside.evaluate(() => Math.round(document.querySelector('#player .p-card').scrollTop));
+  const bothPlayers = async () => [await classicPlayer(beside), await appPlayer(page, appTop, {})];
+  const asFarDown = (model, app, name) => !!model[name] && !!app[name] && Math.abs(model[name][1] - app[name][1]) <= 2;
+  const atItsTop = when => agree(async () => {
+    const [model, app] = await bothPlayers(), pushed = await pushedBy();
+    return [pushed === 0 && asFarDown(model, app, 'close') && asFarDown(model, app, 'figure'),
+      JSON.stringify({ pushed, classic: [model.close, model.figure], app: [app.close, app.figure] })];
+  }, when + ' the page stands at its top, as the classic app\'s does');
+  const pushedToItsEnd = async () => {
+    await page.mouse.move(284, appTop + 200);
+    await page.mouse.wheel(0, 900);
+    await beside.mouse.move(284, 200);
+    await beside.mouse.wheel(0, 900);
+    await agree(async () => {
+      const [model, app] = await bothPlayers(), pushed = await pushedBy();
+      return [pushed > 100 && asFarDown(model, app, 'done') && asFarDown(model, app, 'edit'),
+        JSON.stringify({ pushed, classic: [model.done, model.edit], app: [app.done, app.edit] })];
+    }, 'pushed to its end, the page ends where the classic app\'s ends');
+  };
+  await atItsTop('in a low window');
+  for (const [when, classicThing, appThing] of [
+    ['after Edit', '[data-p="edit"]', () => button(page, 'Edit weight, reps and timer')],
+    ['after Timer', '[data-mode="time"]', () => tab(page, 'Timer')],
+    ['after Reps', '[data-mode="reps"]', () => tab(page, 'Reps')],
+    ['after the end of editing', '[data-p="edit"]', () => button(page, 'Finish editing')],
+    ['when the next exercise has come on', '.p-card > .donebtn', () => page.getByRole('button', { name: /^Done( early)?$/ })],
+  ]) {
+    await pushedToItsEnd();
+    await onBoth(page, beside, classicThing, appThing());
+    await atItsTop(when);
+  }
+
   await tap(page, button(page, 'Close'));
   await expect(page.getByRole('heading', { name: sided, exact: true })).toHaveCount(0);
+  await beside.click('#player .p-top [data-p="close"]');
+  await expect(beside.locator('#player')).toBeHidden();
   for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: 0, bottomMax: 0 } });
 
   // ————— the same row on a phone —————

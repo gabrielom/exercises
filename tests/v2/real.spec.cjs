@@ -2972,6 +2972,205 @@ test.describe('on a touch screen', () => {
 // along a round edge would be a kind of drawing of its own (Kept.kt of
 // app/). That is the same picture as long as no figure has paint in the
 // corners that the classic app cuts away, which is asked of every file here.
+// The browser's trail as the page sees it: how deep the entry says it is that
+// the page stands on, which entry of the trail that is (Chromium lists them),
+// and each entry the page has made so far, with the event that the browser
+// was handing to the page at that moment.
+const trailOf = page => page.evaluate(() => {
+  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
+  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
+});
+// The page's own code never sees the browser's trail without this: it is on
+// the page before any of it. An event is the one in hand from the moment the
+// window first hears of it until it has passed through the page, or until
+// the page's next turn where something on the way stops it.
+const watchTheTrail = page => page.addInitScript(() => {
+  const trail = globalThis.__trail = { made: [], during: null };
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
+    addEventListener(type, event => { trail.during = event.type; setTimeout(() => { if (trail.during === event.type) trail.during = null; }, 0); }, true);
+    addEventListener(type, event => { if (trail.during === event.type) trail.during = null; });
+  }
+  const push = History.prototype.pushState;
+  History.prototype.pushState = function (...given) {
+    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
+    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
+    return push.apply(this, given);
+  };
+});
+
+test('the browser\'s Back takes away what lies on top, one thing at a time: the figure\'s screen and the player as their crosses do and the keypad as Cancel does, and what the app closes by itself leaves no entry behind', async ({ page, server, seen, tmp }) => {
+  test.setTimeout(180_000);
+  const real = realBuild(tmp);
+  await server.serve(real);
+  page.setDefaultTimeout(20000);
+  await watchTheTrail(page);
+  await page.goto(server.v2);
+  await started(page);
+  const first = (await settledTiles(page))[0][0];
+  const app = page.locator('#app');
+  const player = page.getByRole('heading', { name: first, exact: true }), figure = app.getByRole('img'), keypad = app.getByRole('dialog');
+  const weight = button(page, 'Weight — long-press to type');
+  // Where the trail stands, counted from the entry that the app started on.
+  const start = await trailOf(page);
+  const trail = async () => { const { depth, at } = await trailOf(page); return { depth, entry: at - start.at }; };
+  const stands = (depth, entry, message) => expect.poll(trail, { message }).toEqual({ depth, entry });
+  const lastMade = async () => (await trailOf(page)).made.at(-1);
+  // The page is the same page all the while: nothing here may load it again.
+  await page.evaluate(() => { globalThis.__sinceTheStart = true; });
+  const samePage = () => page.evaluate(() => globalThis.__sinceTheStart === true);
+  // The player with the weight between its round buttons, and a press on the
+  // weight that rests until the keypad is there.
+  const editing = async () => {
+    await open(page, first);
+    await tap(page, button(page, 'Edit weight, reps and timer'));
+    await expect(button(page, 'Finish editing')).toHaveCount(1);
+  };
+  const ask = async () => {
+    const box = await weight.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(keypad, 'a press that rests on the weight asks for it on the keypad').toHaveCount(1);
+    await page.mouse.up();
+  };
+  const key = name => tap(page, keypad.getByRole('button', { name, exact: true }));
+
+  // ————— the player —————
+  expect(start.depth, 'at its start nothing lies on top, and the entry that the app stands on says so').toBe(0);
+  expect(start.made, 'the app makes no entry at its start').toEqual([]);
+  await open(page, first);
+  await stands(1, 1, 'a tap on a tile opens the player, and the trail has an entry for it');
+  // Safari's and Chrome's own Back jump over an entry that a page went on from
+  // with no touch of the user's. So the entry is made in the page's turn at the
+  // lift of the tap itself, and not a frame after it.
+  expect(await lastMade(), 'that entry is made while the browser hands the lift of the tap to the page').toBe('1 at a pointerup');
+  await page.goBack();
+  await expect(player, 'Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'and the trail stands where the app started');
+  await expect(tileOf(page, first), 'the grid is there').toHaveCount(1);
+  expect(await quiet(page), 'nothing is open any more: a waiting build may start').toBe(true);
+  expect(await samePage(), 'and the page was not loaded again').toBe(true);
+
+  // ————— the figure on a screen of its own —————
+  await open(page, first);
+  await tap(page, button(page, 'View image full screen'));
+  await expect(figure, 'a tap on the player\'s figure shows it on a screen of its own').toHaveCount(1);
+  await stands(2, 2, 'which is one entry more');
+  expect(await lastMade(), 'made at the lift of that tap').toBe('2 at a pointerup');
+  await page.goBack();
+  await expect(figure, 'Back closes the figure\'s screen').toHaveCount(0);
+  await expect(player, 'and the player under it stays').toHaveCount(1);
+  await stands(1, 1, 'on the player\'s entry');
+  // What the app closes by itself is walked back over. Left where it was, the
+  // trail would stand on the entry of something that is gone, and the next
+  // Back would close nothing.
+  await tap(page, button(page, 'View image full screen'));
+  await expect(figure).toHaveCount(1);
+  await stands(2, 2, 'the figure\'s screen again');
+  await tap(page, button(page, 'Close'));
+  await expect(figure, 'its cross closes it').toHaveCount(0);
+  await stands(1, 1, 'and the app walks the trail back over the entry of what it closed');
+  await page.goBack();
+  await expect(player, 'so that the next Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'down to where the app started');
+  await open(page, first);
+  await stands(1, 1, 'the player again');
+  await tap(page, button(page, 'Close'));
+  await expect(player, 'the player\'s cross closes it').toHaveCount(0);
+  await stands(0, 0, 'and the trail is walked back over the player\'s entry as well');
+
+  // ————— the keypad —————
+  // It comes on at a long press, with the finger still down, which to a
+  // browser is no touch yet. So it has no entry until its first key.
+  await editing();
+  const stored = await weight.textContent();
+  const before = (await trailOf(page)).made.length;
+  await ask();
+  await stands(1, 1, 'the keypad has come on, and the trail still stands on the player\'s entry');
+  expect((await trailOf(page)).made.length - before, 'no entry was made for it').toBe(0);
+  await page.goBack();
+  await expect(keypad, 'before a key is typed, Back closes the keypad').toHaveCount(0);
+  await expect(player, 'and the player with it').toHaveCount(0);
+  await stands(0, 0, 'which is where that Back went');
+  await editing();
+  await ask();
+  // A key is taken as the finger comes down, so that two thumbs type. To a
+  // browser a finger has touched the page when it lifts, and the entry waits
+  // for that.
+  const devtools = await page.context().newCDPSession(page);
+  await hearsTouches(page);
+  let stamp = Date.now() / 1000;
+  const touch = (type, ...at) => { stamp += 1; return heard(page, () => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ id: 1, x, y })), timestamp: stamp })); };
+  const middle = async of => { const box = await of.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const on = name => middle(keypad.getByRole('button', { name, exact: true }));
+  const [seven, point, beside] = [await on('7'), await on('Decimal point'), await middle(keypad.getByRole('heading'))];
+  const shows = (number, message) => expect(keypad.getByText(number, { exact: true }), message).toHaveCount(1);
+  await touch('touchStart', point);
+  await shows('0. kg', 'a key is typed as the finger comes down on it');
+  await stands(1, 1, 'and makes no entry while the finger is down');
+  // A finger that the device takes for a gesture of its own has not touched the page, as a browser sees it.
+  await touch('touchCancel');
+  await stands(1, 1, 'nor when the device takes the finger away');
+  expect((await trailOf(page)).made.length - before, 'nothing was made since the player\'s').toBe(1);
+  await touch('touchStart', point);
+  await touch('touchEnd');
+  await stands(2, 2, 'as a finger lifts from a key the keypad gets its entry, also from a key that is not taken, as a second point is not');
+  expect(await lastMade(), 'made in the page\'s turn at that lift').toBe('2 at a pointerup');
+  await shows('0. kg', 'which typed nothing');
+  await page.goBack();
+  await expect(keypad, 'Back is the keypad\'s Cancel').toHaveCount(0);
+  await expect(weight, 'which leaves the weight as it was stored').toHaveText(stored);
+  await expect(button(page, 'Finish editing'), 'and the player as it stood').toHaveCount(1);
+  await stands(1, 1, 'on the player\'s entry');
+  await ask();
+  await page.mouse.move(...seven);
+  await page.mouse.down();
+  await shows('7 kg', 'the keypad again, and a mouse held down on a key');
+  await stands(1, 1, 'which makes no entry either until it is let go');
+  await page.mouse.move(...beside);
+  await page.mouse.up();
+  await stands(2, 2, 'and then makes it, also where it is let go beside the key');
+  await page.goBack();
+  await expect(keypad).toHaveCount(0);
+  await stands(1, 1, 'closed again');
+  await ask();
+  // What a screen reader sends for a press: a click on the thing it was told of, and no pointer.
+  await keypad.getByRole('button', { name: '7', exact: true }).evaluate(element => element.click());
+  await shows('7 kg', 'a screen reader\'s press on a key types it');
+  await stands(2, 2, 'and gives the keypad its entry');
+  expect(await lastMade(), 'at that press').toBe('2 at a click');
+  await key('OK');
+  await expect(keypad, 'OK closes the keypad').toHaveCount(0);
+  await expect(weight, 'and stores what was typed').not.toHaveText(stored);
+  await stands(1, 1, 'and its entry is walked back over');
+
+  // ————— Forward, onto the entry of something that is gone —————
+  await page.goBack();
+  await expect(player, 'Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'where the app started');
+  await page.goForward();
+  await stands(0, 0, 'Forward lands on the entry of a player that is gone, and the app walks back at once');
+  await expect(player, 'nothing has opened').toHaveCount(0);
+  expect(await samePage(), 'the page was not loaded again through any of it').toBe(true);
+
+  // ————— a page that is loaded again —————
+  await open(page, first);
+  await stands(1, 1, 'the player, before the page is loaded again');
+  await page.reload();
+  await started(page);
+  await expect(tileOf(page, first), 'loaded again, the app starts on its grid').toHaveCount(1);
+  await expect(player, 'with nothing on top').toHaveCount(0);
+  await stands(0, 1, 'and the entry it stands on, which said a player, is written over: nothing walks at a start');
+  expect((await trailOf(page)).made, 'no entry is made at a start').toEqual([]);
+  await open(page, first);
+  await stands(1, 2, 'a tap opens the player on an entry of its own');
+  await page.goBack();
+  await expect(player, 'and Back closes it').toHaveCount(0);
+  await stands(0, 1, 'back on the entry that the page was loaded on');
+  expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+  expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
+});
+
 test('no figure has paint in the corners that the classic app\'s player rounds off', async ({ page, server }) => {
   test.setTimeout(180_000);
   await page.goto(server.classic + '?classic=1');

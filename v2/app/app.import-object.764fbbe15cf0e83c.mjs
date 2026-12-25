@@ -245,6 +245,51 @@ const js_code = {
                 if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
             } catch (e) { /* not allowed here */ }
         })(),
+    'exercises.platform.jsDepth' : (deepest) => (() => {
+            try {
+                const says = globalThis.history.state;
+                const ours = says && typeof says === 'object' ? says.exv2 : null;
+                const depth = ours && typeof ours === 'object' ? ours.depth : 0;
+                return Number.isInteger(depth) && depth > 0 && depth <= deepest ? depth : 0;
+            } catch (e) {
+                return 0;
+            }
+        })(),
+    'exercises.platform.jsPush' : (depth) => (() => {
+            try {
+                globalThis.history.pushState({ exv2: { depth: depth } }, '');
+                const says = globalThis.history.state;
+                return !!(says && says.exv2 && says.exv2.depth === depth);
+            } catch (e) {
+                return false;
+            }
+        })(),
+    'exercises.platform.jsMark' : (depth) => (() => {
+            try {
+                const was = globalThis.history.state;
+                const says = was && typeof was === 'object' && !Array.isArray(was) ? Object.assign({}, was) : {};
+                says.exv2 = Object.assign({}, says.exv2 && typeof says.exv2 === 'object' ? says.exv2 : null, { depth: depth });
+                globalThis.history.replaceState(says, '');
+                const now = globalThis.history.state;
+                return !!(now && now.exv2 && now.exv2.depth === depth);
+            } catch (e) {
+                return false;
+            }
+        })(),
+    'exercises.platform.jsGo' : (by) => (() => {
+            try {
+                const list = globalThis.navigation;
+                if (list && list.currentEntry && typeof list.entries === 'function') {
+                    const to = list.entries()[list.currentEntry.index + by];
+                    if (!to || to.sameDocument !== true) return false;
+                }
+                globalThis.history.go(by);
+                return true;
+            } catch (e) {
+                return false;
+            }
+        })(),
+    'exercises.platform.jsOnPop' : (block) => void globalThis.addEventListener('popstate', () => { block(); }),
     'exercises.platform.jsOnBackInView' : (block) => (() => {
             const look = () => { if (globalThis.document.visibilityState === 'visible') block(); };
             globalThis.document.addEventListener('visibilitychange', look);
@@ -495,7 +540,7 @@ const js_code = {
     'kotlinx.browser.window_$external_prop_getter' : () => window,
     'kotlinx.browser.document_$external_prop_getter' : () => document,
     'org.w3c.dom.length_$external_prop_getter' : (_this) => _this.length,
-    'androidx.compose.runtime.internal.weakMap_js_code' : () => (new WeakMap()),
+    'androidx.compose.runtime.internal.weakMap_js_code' : () => { const numbers = new WeakMap(); let made = 0; return { get(it) { let n = numbers.get(it); if (n === undefined) numbers.set(it, n = Math.imul(++made, 0x9E3779B1)); return n }, set(it, n) { numbers.set(it, n) } } },
     'androidx.compose.runtime.internal.set_$external_fun' : (_this, p0, p1) => _this.set(p0, p1),
     'androidx.compose.runtime.internal.get_$external_fun' : (_this, p0) => _this.get(p0),
     'androidx.compose.runtime.internal.WeakRef_$external_fun' : (p0) => new WeakRef(p0),

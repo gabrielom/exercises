@@ -17,6 +17,9 @@ package exercises.core
  *   on, for the player. The tick on a tile vibrates through these too.
  * @param routineEffects the same for the routine, which keeps running while
  *   the player is opened and closed, and so has a say of its own.
+ * @param history the browser's trail of entries for the page, which its Back
+ *   button walks. Whoever hands one over also says when the browser has
+ *   walked it ([WayBack.went]). Without one, Back is not the app's.
  */
 class App(
     storage: Storage,
@@ -24,6 +27,7 @@ class App(
     device: DeviceIdentity,
     playerEffects: Effects,
     routineEffects: Effects,
+    history: PageHistory = NoPageHistory,
 ) {
     val toast = Toast()
     val store = Store(storage, clock, device, Preview.DATA_PREFIX)
@@ -53,6 +57,19 @@ class App(
     val screens = Screens()
     val grid = Grid(screens, store, rules, player)
     val theme = Theme(store, toast)
+
+    /**
+     * Back takes away what lies on top: the keypad, the figure full screen,
+     * the player. It hears by itself when one of them comes on or goes, and
+     * a page says only when the browser has walked ([WayBack.went]).
+     */
+    val wayBack = WayBack(history, clock) { player.over() }
+
+    init {
+        player.comeOrGone = wayBack::settle
+        // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
+        wayBack.settle()
+    }
 
     /**
      * What stands in the way of the data being kept as it should, in a few
@@ -107,8 +124,9 @@ class App(
             key == "Escape" -> if (asking) keypad.cancel() else viewer.escape()
             !asking || !alone -> false
             key == "Enter" -> { keypad.enter(); true }
-            key == "Backspace" || key == "Delete" -> keypad.erase()
-            else -> key.length == 1 && keypad.key(key[0])
+            // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.
+            key == "Backspace" || key == "Delete" -> keypad.erase().also { keypad.touched() }
+            else -> key.length == 1 && keypad.key(key[0]).also { keypad.touched() }
         }
     }
 

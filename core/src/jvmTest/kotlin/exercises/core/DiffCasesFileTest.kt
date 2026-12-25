@@ -95,6 +95,8 @@ class DiffCasesFileTest {
                 "tab" to 4.3, "setPref" to 1.2,
                 "g cat absent" to 0.43, "g group absent" to 0.46, "g card absent" to 0.28, "g tick absent" to 0.24, "tab absent" to 0.1,
                 "a tap on what is not there" to 1.5,
+                // What the replay asked of the browser's trail, which it keeps in step at every step (trailAgrees).
+                "an entry for what came on" to 3.3, "a walk back over what went" to 3.0,
             ),
             together = "a tap on what is not there" to { kind -> kind.endsWith(" absent") && (kind.startsWith("g ") || kind.startsWith("tab")) },
             look = "The cases may have stopped reaching the grid: look at what a case does (node tools/diff-gen.mjs --explain G00000).",
@@ -119,6 +121,8 @@ class DiffCasesFileTest {
                 // Cancel, with a text that no key of it makes, and by OK after everything was erased.
                 "typed key by key" to 0.40, "typed OK at once" to 0.057, "typed waved away" to 0.059,
                 "typed as a text that no key makes" to 0.060, "typed all erased" to 0.027,
+                // What the replay asked of the browser's trail, which it keeps in step at every step (trailAgrees).
+                "an entry for what came on" to 4.8, "a walk back over what went" to 3.9,
                 "p pausetime absent" to 0.24, "p plus absent" to 0.20, "p minus absent" to 0.22, "p wplus absent" to 0.22,
                 "p wminus absent" to 0.22, "p wtype absent" to 0.24, "p splus absent" to 0.14, "p sminus absent" to 0.15,
                 "p tplus absent" to 0.27, "p tminus absent" to 0.22,
@@ -159,6 +163,8 @@ class DiffCasesFileTest {
             mapOf(
                 "p zoom" to 3.6, "v down" to 16.5, "v move" to 17.2, "v up" to 15.4, "v wheel" to 6.2, "v cancel" to 0.47, "v close" to 0.53,
                 "key" to 0.95, "resize" to 0.48, "advance" to 3.0,
+                // What the replay asked of the browser's trail, which it keeps in step at every step (trailAgrees).
+                "an entry for what came on" to 5.3, "a walk back over what went" to 3.5,
                 "v down absent" to 0.62, "v wheel absent" to 0.094,
                 "a step that came after the viewer had closed by itself" to 0.75,
                 "a case with zoomed" to 0.99, "a case with an edge at the window's edge" to 0.93, "a case with at the most" to 0.53,

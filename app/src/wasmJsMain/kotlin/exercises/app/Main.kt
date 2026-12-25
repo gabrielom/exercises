@@ -7,6 +7,7 @@ import exercises.core.json.Js
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
+import exercises.platform.BrowserHistory
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Shell
@@ -22,7 +23,7 @@ fun main() {
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
     val clock = BrowserClock()
-    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
+    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory)
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app, effects, clock)
     session.reportData()
@@ -35,6 +36,11 @@ fun main() {
 
     // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
     BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
+
+    // The browser's Back, the gesture a phone has for it and the swipe from the
+    // edge of a screen: the browser has walked along its trail, and the core
+    // takes away what lies on top of the entry it now stands on.
+    BrowserHistory.onWent { app.wayBack.went() }
 
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.

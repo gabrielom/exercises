@@ -158,7 +158,7 @@ Sixteen more, learned in milestone 2:
   measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
   typed in one breath, and typed and tapped with nothing in between.
 
-Fifty-five more, learned in milestone 3:
+Sixty more, learned in milestone 3:
 
 - The body of a `js("…")` function is JavaScript that no compiler reads. Each
   one in `platform/` is called by a test in a browser
@@ -251,7 +251,7 @@ Fifty-five more, learned in milestone 3:
   new kind of answer is taught to the generator (`someTypedWeight` in
   `tools/diff/cases.mjs`). What the keys make in between is held by
   `KeypadTest`, which walks every text they can reach. Only OK and Cancel
-  close it.
+  close it, and Back, which is Cancel.
 - A replay can go around the very thing its cases are there to hold, and
   agree: an answer that is handed over whole is the same answer. So the
   replay counts how it answered, and a file is asked what share of its
@@ -264,6 +264,41 @@ Fifty-five more, learned in milestone 3:
   it was pressed alone: with Ctrl, Alt or the command key it is a shortcut,
   and on a button or in a field it is theirs. A screen hands keys on and
   decides nothing about them.
+- Back is v2's own: the classic app does nothing with the browser's trail.
+  `WayBack` in `core/` keeps the trail as deep as what lies over the
+  screens, and asks the app what that is each time (`PlayerEngine.over()`).
+  Whatever the app gains that lies over a screen is one more `Layer` there,
+  with what closes it as its own button does, and it says when it has come
+  on or gone (`comeOrGone`). An entry says how deep it is and nothing else
+  (`{ exv2: { depth } }`, a format). Tabs make no entries, and the address
+  is left as it is until something reads one. An app that is handed no
+  trail (`NoPageHistory`) leaves Back to the browser.
+- An entry of the trail is made at a tap and at nothing else. Safari's and
+  Chrome's own Back jump over the entry that a page went on from with no
+  touch of the user's (`docs/rewrite/M3.md`, "An entry is made at a tap"),
+  and to a browser a finger has touched the page when it lifts and not as it
+  comes down. So what comes on without a tap says so (`Layer.tapped`) and
+  gets its entry at its first tap, as the keypad does when a finger lifts
+  from its first key (`Keypad.touched`, which the screen calls at that lift).
+  A test makes its entries inside a real click (`atATap` in
+  `tests/v2/platform.spec.cjs`). A test browser's Back is not the button
+  that jumps, so no test shows the jump: the stand-in trail of the core's
+  tests does what the browsers' sources say (`FakeHistory.jumps`).
+- A tap reaches the core in the page's turn at the browser's own event:
+  Compose calls its scene inside its listener, and a screen calls the core
+  from there. Nothing between a tap and the core waits for a frame, a
+  timer or a coroutine that starts later, or the entry that the tap makes
+  is made with no touch in hand. The test of Back in the built app reads
+  the event in hand at each new entry (`watchTheTrail` in
+  `tests/v2/real.spec.cjs`).
+- A browser walks a moment after it is asked to, and tells the page of it
+  as it tells of the user's own Back. The core waits for that word
+  (`WayBack.WALK_MS`) and takes the first walk it hears of for its own.
+  `platform/` asks only for walks back, because `history.go(0)` loads the
+  page again, and for none that would leave the page where the browser can
+  tell. A stand-in trail walks when its test says so (`FakeHistory.land`),
+  and the replay of the cases lets it walk before the next thing happens
+  and then asks that it stands as deep as the app (`trailAgrees`).
 - What only a rare situation shows has a plain test of its own
   (`PlayerPageTest`): a device that keeps nothing more, a stored value that
   only reads like a number, a choice that arrives while the page stands. A
@@ -487,6 +522,13 @@ Fifty-five more, learned in milestone 3:
   it taps next (`pushedToItsEnd` in `tests/v2/real.spec.cjs`;
   `docs/rewrite/M3.md`, "Two pages read a moment apart"). A new step is
   run several times on the unchanged app before it is believed.
+- Compose for the web can take a change for none and not draw it: it tells a
+  record from another by a number that it only counts (`docs/rewrite/M3.md`,
+  "A change that was taken for none"). The assembler spreads those numbers
+  (`withScatteredNumbers`), and `tests/v2/numbers.spec.cjs` shows the fault
+  with that kept back and none with it. A test of the built app that finds
+  the old picture now and then is looked into and not run again: this one
+  failed once in 229.
 
 ## Building v2
 
@@ -569,9 +611,10 @@ on GitHub:
 playwright test -c tests --project chromium platform
 ```
 
-`tests/v2/real.spec.cjs` runs the built app committed in `v2/`, in Chromium
-only. `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests
-install it and then update to today's. Do not change it.
+`tests/v2/real.spec.cjs` and `tests/v2/numbers.spec.cjs` run the built app
+committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
+milestone 0 shipped it: the tests install it and then update to today's. Do
+not change it.
 
 The classic app, as plain scripts against a server started by hand:
 

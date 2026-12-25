@@ -107,8 +107,35 @@ class Keypad internal constructor(
     /** Null while nothing is asked. */
     val state: StateFlow<KeypadState?> get() = published
 
+    /**
+     * Called for whoever keeps count of what lies on top ([WayBack]): when
+     * the keypad has gone, and when a touch of one of its keys is complete
+     * ([touched]). Not when it comes on, and not as a finger comes down.
+     * A long press brings it on, and to a browser a finger is no touch of
+     * the user's until it lifts. An entry that a page adds to the browser's
+     * trail with no touch behind it is one that Safari and Chrome do not
+     * trust: their Back jumps over the entry before it, which is the
+     * player's, and would close the player with the keypad from then on. So
+     * the keypad is counted from the lift after its first key, which is the
+     * end of a tap.
+     */
+    internal var comeOrGone: () -> Unit = {}
+
+    /** A key was pressed since the keypad came on, whether or not it was taken. */
+    private var keyed = false
+
+    /**
+     * A touch of one of its keys is complete since the keypad came on
+     * ([touched]). Until then it is on top and has no entry of the
+     * browser's trail ([Layer.tapped]).
+     */
+    internal var tapped = false
+        private set
+
     /** Opens it on a question and on the text to start from. */
     internal fun ask(title: String, text: String) {
+        keyed = false
+        tapped = false
         // Nothing stored that could be selected: the keys start from nothing.
         published.value = KeypadState(title, text, whole = text.isNotEmpty())
     }
@@ -117,9 +144,13 @@ class Keypad internal constructor(
      * A key with a digit on it, or the point. A keyboard's digits, its point
      * and its comma come here as well. True if the key was taken, and then
      * the device ticks as it does for the player's steppers.
+     *
+     * A screen may call this as the finger comes down on the key, so that
+     * two thumbs can type. It then calls [touched] when that finger lifts.
      */
     fun key(char: Char): Boolean {
         val now = published.value ?: return false
+        keyed = true
         val next = after(now.typed, char) ?: return false
         haptics.vibrate(listOf(8))
         published.value = KeypadState(now.title, next, whole = false)
@@ -133,10 +164,28 @@ class Keypad internal constructor(
      */
     fun erase(): Boolean {
         val now = published.value ?: return false
+        keyed = true
         if (!now.erases) return false
         haptics.vibrate(listOf(8))
         published.value = KeypadState(now.title, now.typed.dropLast(1), whole = false)
         return true
+    }
+
+    /**
+     * A touch of the keypad is complete, as a browser counts a touch: a
+     * finger has lifted from one of its keys, a digit, the point or the key
+     * that erases, whether or not the key was taken. A screen says so at
+     * that lift. A keyboard's key is a touch as it goes down, and
+     * [App.keyboard] says so itself.
+     *
+     * From here on the keypad is counted among what lies on top
+     * ([comeOrGone]). A lift with no key before it is none of the keypad's:
+     * the finger that pressed long to bring it on lifts over it too.
+     */
+    fun touched() {
+        if (published.value == null || !keyed) return
+        tapped = true
+        comeOrGone()
     }
 
     /**
@@ -148,10 +197,11 @@ class Keypad internal constructor(
         published.value?.let { answer(it.text) }
     }
 
-    /** Cancel, and a keyboard's Escape. The keypad goes and nothing changes. True if it was open. */
+    /** Cancel, a keyboard's Escape, and Back. The keypad goes and nothing changes. True if it was open. */
     fun cancel(): Boolean {
         if (published.value == null) return false
         published.value = null
+        comeOrGone()
         return true
     }
 
@@ -166,6 +216,8 @@ class Keypad internal constructor(
         if (published.value == null) return false
         // Gone before the player hears of it, which takes nothing while a keypad is open.
         published.value = null
-        return given(text)
+        val set = given(text)
+        comeOrGone()
+        return set
     }
 }

@@ -304,6 +304,11 @@ test('the language: days and numbers are written as the classic app writes them,
         const classic = globalThis.__classic[way](day);
         if (classic !== core[i][k]) differ.push([day, way, classic, core[i][k]]);
       }));
+      // The month before the year 100 is in the year 99. The core works that out, and the browser must not take that year for 1999.
+      globalThis.__probe.run('language.days', '99-12-5').split('\t').forEach((says, k) => {
+        const classic = globalThis.__classic[ways[k]]('100-00-05');
+        if (classic !== says) differ.push(['100-00-05', ways[k], classic, says]);
+      });
       const numbers = [0, 7, 999, 1000, 2700, 12345, 1234567, 0.5, 42.5, 1234.5678, 0.0005, 0.00049, -3, -0, 1e21, 123456789012, 1.005, NaN, Infinity, -Infinity];
       for (const n of numbers) {
         const classic = globalThis.__classic.number(n), says = globalThis.__probe.run('language.number', String(Object.is(n, -0) ? '-0.0' : n));

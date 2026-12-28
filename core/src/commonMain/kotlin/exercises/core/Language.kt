@@ -76,12 +76,10 @@ private class Readable(private val device: Language, private val canWrite: (Char
     private val chosen: Language by lazy { if (everyWord().all { word -> word.all(canWrite) }) device else English }
 
     /** The names of the months, alone and in each of the three ways they are written with something else, those of the weekdays, and digits. */
-    private fun everyWord(): List<String> {
-        val firsts = (1..12).map { CalendarDay(2026, it, 1) }
-        val week = (1..7).map { CalendarDay(2026, 6, it) }
-        return firsts.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it)) } +
-            (firsts + week).map { device.weekdayAndDay(it) } + listOf(device.number(9876543210.125), device.number(-0.5))
-    }
+    private fun everyWord(): List<String> =
+        // The firsts of a year's twelve months fall on all seven days of the week, in any year.
+        (1..12).map { CalendarDay(2026, it, 1) }.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it), device.weekdayAndDay(it)) } +
+            listOf(device.number(9876543210.125), device.number(-0.5))
 
     override fun weekdayAndDay(day: CalendarDay): String = chosen.weekdayAndDay(day)
     override fun month(day: CalendarDay): String = chosen.month(day)

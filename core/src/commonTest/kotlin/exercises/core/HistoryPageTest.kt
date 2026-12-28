@@ -541,6 +541,18 @@ class HistoryPageTest {
         assertEquals(0, Rig().stored("log", """[{"t":1,"d":"","ex":"push-up","mode":"reps","v":20}]""").shown().sheet.weeks.size, "a first day that is no day leaves no heat map")
     }
 
+    @Test fun theCalendarEndsWhereJavaScriptsDoes() {
+        assertEquals(CalendarDay(275_760, 9, 12), Calendar.day("275760-09-12"))
+        assertEquals(CalendarDay(-271_821, 4, 21), Calendar.day(-271_821.0, 3.0, 21.0))
+        // The very last day on either side is one in some time zones and none in others. Here it is none.
+        assertNull(Calendar.day("275760-09-13"))
+        assertNull(Calendar.day(-271_821.0, 3.0, 20.0))
+        // A month before the year 0 is where the classic app's own division puts it: a year early.
+        assertEquals(CalendarDay(-2, 12, 1), Calendar.month(-1.0))
+        assertEquals(CalendarDay(-1, 1, 1), Calendar.month(-12.0))
+        assertEquals("Dec", Calendar.month(-1.0)?.let(English::month))
+    }
+
     @Test fun whatJavaScriptCannotMakeATextOfIsLeftOut() {
         // An object that brings its own "toString" stops the classic app. Its neighbours are shown here.
         val odd = """{"t":5,"d":"2027-01-13","ex":"lat-machine","mode":"reps","v":{"toString":1,"valueOf":1},"w":35}"""

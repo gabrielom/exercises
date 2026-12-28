@@ -660,7 +660,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Twenty more, learned in milestone 5:
+Twenty-six more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -754,6 +754,39 @@ Twenty more, learned in milestone 5:
   test with real fingers (`fingersOn`) taps the classic app once more than the
   app. Chromium keeps the first 15 points of a finger's scroll to itself and
   Compose the first 8: how far a page went is compared with that much room.
+- What the classic app has the browser ask (`confirm`) is a question of the
+  app's own (`Questions` in `core/`). It lies over everything, is a layer that
+  Back and Escape close as a no, and no key is a yes. A new question goes
+  there, with a button that is named for what it does. Whoever draws it sees
+  to it that this button does not come on under the finger that has just
+  tapped.
+- The user's files and the clipboard are ports (`UserFiles`, `Clipboard`), and
+  a browser answers them only within a touch. So the core asks them in the
+  same call that the tap makes, and a screen makes that call in the tap's own
+  event and not after a frame. A test asks for them at a real tap
+  (`atATap` in `tests/v2/platform.spec.cjs`).
+- Settings are read from the classic app twice, like the other pages
+  (`readSettings`, `settingsOnThePage`), and made by the core in
+  `settingsPage`. What stands under "About" is read and not compared, because
+  each app speaks of itself there. What a tap in them needs is part of its
+  step: the answer to a question, the file, whether the clipboard takes a
+  text. It is handed on in three places (`tapSettings` in
+  `tools/diff/cases.mjs` and in `DiffReplay.kt`, `settingsTap` in
+  `tests/classic-harness.test.cjs`), and what left the app is compared to the
+  character.
+- What a browser says in words of its own, such as what is wrong with a file
+  that is no JSON, is no part of a case: the generator puts a fixed text in
+  its place (`NO_JSON`), and v2 has its own words.
+- In the page test one DevTools session answers for the list of files, from
+  the start of a case to its end (`Page.setInterceptFileChooserDialog`, which
+  needs `Page.enable`). Playwright's own way is turned on when a test first
+  listens, which can be too late for a tap. A file is put on the disk under a
+  name that no step before had: a browser that is handed the same one again
+  reports no change.
+- A replay that agrees says something only while it is able to disagree.
+  `DiffReplayTest` alters whatever a step of a case says of itself, one thing
+  at a time, and the replay has to stop at that step. A new thing that a step
+  says gets its alteration there (`alterations`).
 
 ## Building v2
 
@@ -801,10 +834,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 15,042 generated cases
+./gradlew :core:jvmTest                                   # all 16,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen, D00042: one in Settings)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 

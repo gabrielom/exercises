@@ -12,6 +12,7 @@ import exercises.core.Store
 import exercises.core.WayBack
 import exercises.core.json.Json
 import exercises.core.json.JsonObject
+import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
@@ -19,6 +20,7 @@ import exercises.platform.BrowserHistory
 import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.BrowserUserFiles
 import exercises.platform.Files
 import exercises.platform.Shell
 import exercises.platform.afterPendingInput
@@ -114,6 +116,8 @@ fun main() {
     // Files that were asked for, by the number each asking was given: nothing
     // yet, "=" with size and fingerprint, or "!" with what went wrong.
     val files = ArrayList<String?>()
+    // What became of the user's own files and of the clipboard, in order.
+    val told = ArrayList<String>()
     val scope = CoroutineScope(Dispatchers.Default)
 
     jsExpose { what, a, b ->
@@ -133,9 +137,9 @@ fun main() {
                 // The moment at which each of the days in `a` begins.
                 "clock.midnights" -> days(a).joinToString(" ") { clock.midnight(it).toString() }
 
-                // Each of the days in `a` in the browser's words, on a line of its own: the four ways to write one, with tabs between them.
+                // Each of the days in `a` in the browser's words, on a line of its own: the five ways to write one, with tabs between them.
                 "language.days" -> days(a).joinToString("\n") { day ->
-                    with(BrowserLanguage) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day)).joinToString("\t") }
+                    with(BrowserLanguage) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day), date(day)).joinToString("\t") }
                 }
                 "language.number" -> BrowserLanguage.number(number(a))
                 "language.refusal" -> BrowserLanguage.refusal() ?: ""
@@ -232,6 +236,19 @@ fun main() {
                 }
                 "files.result" -> files[a.toInt()] ?: ""
                 "files.failed" -> Files.failed.toString()
+
+                // The user's own files: the text in `b` goes out under the name in `a`, and one is chosen.
+                "backup.save" -> {
+                    BrowserUserFiles.save(a, b, { told.add(if (it == null) "saved" else "saved as $it") }, { told.add("not saved: $it") })
+                    ""
+                }
+                "backup.choose" -> {
+                    BrowserUserFiles.choose({ told.add("chosen: $it") }, { told.add("none chosen") }, { told.add("not read: $it") })
+                    ""
+                }
+                "clipboard.copy" -> { BrowserClipboard.copy(a) { told.add(if (it) "copied" else "not copied") }; "" }
+                // What became of them, each on a line of its own.
+                "told" -> told.joinToString("\n").also { told.clear() }
 
                 "tick.start" -> { stopTicking?.invoke(); ticks = 0; stopTicking = every(a.toInt()) { ticks++ }; "" }
                 "tick.stop" -> { stopTicking?.invoke(); stopTicking = null; "" }

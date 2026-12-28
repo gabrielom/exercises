@@ -32,6 +32,8 @@ object BrowserLanguage : Language {
 
     override fun wholeMonthAndYear(day: CalendarDay): String = write("wholeMonthAndYear", day) ?: English.wholeMonthAndYear(day)
 
+    override fun date(day: CalendarDay): String = write("date", day) ?: English.date(day)
+
     override fun number(n: Double): String = jsNumber(writers, n) ?: English.number(n)
 
     /** What the browser said when it refused, or null: it writes. */
@@ -49,6 +51,7 @@ private fun jsWriters(): JsAny = js(
                 month: day({ month: 'short' }),
                 monthAndYear: day({ month: 'short', year: 'numeric' }),
                 wholeMonthAndYear: day({ month: 'long', year: 'numeric' }),
+                date: day({ year: 'numeric', month: 'numeric', day: 'numeric' }),
                 number: new Intl.NumberFormat(),
                 refusal: null,
             };

@@ -79,6 +79,10 @@ class DiffCasesFileTest {
         "a case with a sheet with an exercise that is not in the catalog", "a case with a sheet with a pair of months with no weight after one with",
     )
 
+    private val rareInSettings = setOf(
+        "a case with Settings with a mark in the number of sets", "a case with a theme that is none of the three", "a case with no list of devices",
+    )
+
     /**
      * Cases that agree say nothing if they have stopped doing what they are
      * for. The stand-in page once left the grid out until the first change of
@@ -328,6 +332,49 @@ class DiffCasesFileTest {
         )
     }
 
+    /**
+     * The same for Settings, with the numbers of a case that starts in them:
+     * the taps on their buttons, what came of those, and what Settings said.
+     * The cases that start from a real backup file ([ownData] is false) make
+     * the same taps on what that file holds, and a backup holds no sync. So
+     * of them only the taps are counted.
+     */
+    private fun assertSettingsWereUsed(name: String, tally: Tally, ownData: Boolean = true) {
+        // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
+        val taps = mapOf(
+            "h export" to 3.35, "h import" to 5.3, "h reset-weights" to 3.4, "h reset" to 1.48, "h theme-set" to 5.4,
+            "h gear" to 3.7, "h back" to 1.5, "tab" to 5.9, "sleep" to 2.4, "load" to 1.8, "scroll" to 0.98, "quickLog" to 0.95,
+            "a tap on what is not there" to 1.05,
+            "a case with a backup that came in" to 0.965, "a case with a file that is no JSON" to 0.40, "a case with a file that is no backup" to 0.36,
+            "a case with a list of files that was closed" to 0.39, "a case with a question answered no" to 0.82, "a case with all data reset" to 0.61,
+        )
+        val data = mapOf(
+            "a case with weight changes that were cleared" to 0.35, "a case with no weight change to clear" to 0.54,
+            "h sync-code" to 2.0, "h sync-code-copy" to 0.71,
+            "a case with a setup code that was copied" to 0.545, "a case with a setup code that could not be copied" to 0.29, "a case with the setup code" to 0.575,
+            "a case with Settings of a device that syncs" to 0.68, "a case with Settings of a device that does not sync" to 0.73,
+            "a case with Settings with a single set logged" to 0.395, "a case with Settings with no set logged" to 0.735,
+            "a case with a device that syncs with no other" to 0.21, "a case with three devices and more" to 0.295, "a case with two devices of one name" to 0.26,
+            "a case with a list of devices without this one" to 0.14,
+            "a case with synced or seen: just now" to 0.385, "a case with synced or seen: min ago" to 0.455, "a case with synced or seen: h ago" to 0.485,
+            "a case with synced or seen on a day in figures" to 0.49, "a case with synced or seen: never" to 0.165,
+            // A case counts here once for each of these that it comes to.
+            "what is rare" to 0.115,
+        )
+        assertItsShare(
+            name, tally, if (ownData) taps + data else taps,
+            together = "what is rare" to { kind -> kind in rareInSettings },
+            look = "The cases may have stopped reaching Settings: look at what a case does (node tools/diff-gen.mjs --explain D00000).",
+            alsoTogether = "a tap on what is not there" to { kind -> kind.startsWith("h ") && kind.endsWith(" absent") },
+        )
+        // A case usually has the History screen on, and compared, at 38 of its steps. Most of them are Settings.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
+        assertTrue(
+            tally.historyPages >= 38 * share * tally.cases,
+            "$name: the History screen was compared at ${tally.historyPages} steps of ${tally.cases} cases. ${38 * tally.cases} is usual.",
+        )
+    }
+
     /** How many cases the build asked for. The milestone asks for 10,000. */
     private val asked: Int get() = System.getProperty("exercises.diff.cases")?.toInt() ?: 10_000
 
@@ -395,6 +442,20 @@ class DiffCasesFileTest {
         if (tally.cases >= 40) assertTheHistoryWasUsed("history.jsonl.gz", tally)
     }
 
+    /**
+     * Settings, a page of the History screen: a backup that goes out and
+     * one that comes in, the two resets with either answer to their
+     * question, the theme, and the setup code. After every step all that
+     * stands on the page is compared with the classic app's, and so is what
+     * left it: the file, the question, what lies on the clipboard.
+     */
+    @Test fun settingsAgreeWithTheClassicApp() {
+        val tally = replay("settings.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        // Four cases, as a very small run makes, are too few to count on.
+        if (tally.cases >= 40) assertSettingsWereUsed("settings.jsonl.gz", tally)
+    }
+
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {
         val tally = replay("corpo.jsonl.gz")
         assertTrue(tally.cases == 2 && tally.steps > 600, "${tally.cases} cases, ${tally.steps} steps")
@@ -453,6 +514,16 @@ class DiffCasesFileTest {
         val tally = replay("export-history.jsonl.gz")
         assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
         assertTheHistoryWasUsed("export-history.jsonl.gz", tally, ownLog = false)
+    }
+
+    @Test fun settingsFromARealBackupFileAgree() {
+        if (!File(DiffFiles.dir, "export-settings.jsonl.gz").exists()) {
+            println("export-settings.jsonl.gz: no backup file was given to this build (-Pexercises.diff.export), so nothing to replay")
+            return
+        }
+        val tally = replay("export-settings.jsonl.gz")
+        assertTrue(tally.cases >= 40, "only ${tally.cases} cases")
+        assertSettingsWereUsed("export-settings.jsonl.gz", tally, ownData = false)
     }
 
     @Test fun theViewerFromARealBackupFileAgrees() {

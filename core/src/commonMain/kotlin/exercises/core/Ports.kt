@@ -62,6 +62,9 @@ interface Language {
     /** The same with the month in full: "December 2026". */
     fun wholeMonthAndYear(day: CalendarDay): String
 
+    /** The whole day in figures: "12/25/2026". */
+    fun date(day: CalendarDay): String
+
     /** A number with its thousands set apart and at most three places behind the point: "2,700". */
     fun number(n: Double): String
 }
@@ -107,6 +110,50 @@ interface WakeLock {
 }
 
 class Effects(val sound: Sound, val haptics: Haptics, val wakeLock: WakeLock)
+
+/**
+ * The user's own files: a backup goes out as one and comes back in as one.
+ *
+ * Both are asked for within the tap that wants them. A browser opens its
+ * list of files, and lets a page hand one out, only while it answers a touch
+ * of the user's.
+ */
+interface UserFiles {
+    /**
+     * Hands a text out as a file.
+     *
+     * @param saved it is out. [saved] is told where, if the device says so,
+     *   and null where a browser took it for a download, which it puts where
+     *   the user has told it to.
+     * @param failed it is not, with the reason in a few words.
+     */
+    fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit)
+
+    /**
+     * Lets the user choose a file. One of the three is called, once, whenever
+     * that is: [chosen] with what it holds, [none] if the list of files was
+     * closed again, [failed] with the reason why it cannot be read. If the
+     * user is asked anew meanwhile, only that counts.
+     */
+    fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit)
+}
+
+/** For an app that was handed no way to the user's files. */
+object NoUserFiles : UserFiles {
+    private const val WHY = "this build cannot reach your files"
+    override fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit) = failed(WHY)
+    override fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit) = failed(WHY)
+}
+
+/** The device's clipboard, to be asked within a tap like [UserFiles]. */
+interface Clipboard {
+    /** Puts a text on it and says whether it is there. */
+    fun copy(text: String, done: (copied: Boolean) -> Unit)
+}
+
+object NoClipboard : Clipboard {
+    override fun copy(text: String, done: (copied: Boolean) -> Unit) = done(false)
+}
 
 /**
  * The trail of entries that a browser keeps for a page, and that its Back

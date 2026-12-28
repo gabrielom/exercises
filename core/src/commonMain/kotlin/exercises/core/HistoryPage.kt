@@ -71,9 +71,6 @@ sealed interface HistoryPage
 /** Nothing was ever logged and no weight was changed: the head of the screen, and the two lines of [HistoryWords.NOTHING]. */
 data object EmptyHistory : HistoryPage
 
-/** Settings, which are a page of this screen. What stands on it is not part of the core yet. */
-data object SettingsPage : HistoryPage
-
 /** The three tiles, the heat map and a list, which the first tile switches between days and weight changes. */
 class LogPage(
     /** "+12.5": what all weight changes add up to, in kilograms. The tile is a button ([HistoryEngine.toggleWeights]). */

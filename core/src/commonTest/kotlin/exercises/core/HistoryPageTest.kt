@@ -76,13 +76,13 @@ class HistoryPageTest {
         rig.history.toggleWeights()
         assertFalse(rig.history.closeSettings(), "there was a way back from the list")
         assertTrue(rig.history.openSettings())
-        assertSame<Any?>(SettingsPage, rig.page)
+        assertTrue(rig.page is SettingsPage)
         assertFalse(rig.history.openSettings(), "Settings came on twice")
         // Nothing of the list can be tapped here.
         rig.history.toggleDay("2027-01-14")
         rig.history.toggleWeights()
         rig.shown()
-        assertSame<Any?>(SettingsPage, rig.page, "a tap on its own tab left Settings")
+        assertTrue(rig.page is SettingsPage, "a tap on its own tab left Settings")
         assertTrue(rig.history.closeSettings())
         assertFalse(rig.drawn.showsWeights)
         // Under another tab neither button is there.
@@ -588,6 +588,7 @@ class HistoryPageTest {
         override fun month(day: CalendarDay) = month
         override fun monthAndYear(day: CalendarDay) = "$month ${day.year}"
         override fun wholeMonthAndYear(day: CalendarDay) = "$month ${day.year}"
+        override fun date(day: CalendarDay) = "${day.day}.${day.month}.${day.year}"
         override fun number(n: Double) = "1${point}5"
     }
 
@@ -595,11 +596,11 @@ class HistoryPageTest {
         val latin = (' '..'~').toSet() + ('\u00A0'..'\u00FF')
         val day = CalendarDay(2026, 12, 25)
         val portuguese = Words("março").orEnglish { it in latin }
-        assertEquals(listOf("25. março", "março", "março 2026", "março 2026", "1,5"), with(portuguese) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day), number(1.5)) })
+        assertEquals(listOf("25. março", "março", "março 2026", "março 2026", "25.12.2026", "1,5"), with(portuguese) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day), date(day), number(1.5)) })
         // One word it cannot write, wherever it comes, and all of it is English: also the numbers, and from the first word on.
         for (other in listOf(Words("Δεκ"), Words("dez", point = "\u066B"))) {
             val english = other.orEnglish { it in latin }
-            assertEquals(listOf("1,234.5", "Fri, Dec 25", "Dec", "Dec 2026", "December 2026"), with(english) { listOf(number(1234.5), weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day)) })
+            assertEquals(listOf("1,234.5", "Fri, Dec 25", "Dec", "Dec 2026", "December 2026", "12/25/2026"), with(english) { listOf(number(1234.5), weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day), date(day)) })
         }
         // It is found wherever it stands: in one month alone, on one day of the week, in a sign that only some numbers have.
         class One(val odd: (String) -> Boolean) : Language {
@@ -608,9 +609,10 @@ class HistoryPageTest {
             override fun month(day: CalendarDay) = word("month ${day.month}")
             override fun monthAndYear(day: CalendarDay) = word("month and year ${day.month}")
             override fun wholeMonthAndYear(day: CalendarDay) = word("whole month ${day.month}")
+            override fun date(day: CalendarDay) = word("a date in month ${day.month}")
             override fun number(n: Double) = word(if (n < 0) "below nothing" else if (n % 1 != 0.0) "a fraction" else "whole")
         }
-        val places = (1..12).flatMap { listOf("month of day $it", "month $it", "month and year $it", "whole month $it") } + (0..6).map { "day $it" } + "below nothing" + "a fraction"
+        val places = (1..12).flatMap { listOf("month of day $it", "month $it", "month and year $it", "whole month $it", "a date in month $it") } + (0..6).map { "day $it" } + "below nothing" + "a fraction"
         assertEquals(emptyList(), places.filter { place -> One { it == place }.orEnglish { it in latin }.month(day) != "Dec" })
         assertEquals("a", One { false }.orEnglish { it in latin }.month(day))
         // The year is looked at once.

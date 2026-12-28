@@ -37,6 +37,8 @@ class HistoryEngine(
     private val language: Language,
     private val haptics: Haptics,
     private val toast: Toast,
+    /** Settings, which are a page of this screen: what stands on it, and what its buttons do. */
+    val settings: Settings = Settings(store, clock, language, toast, Theme(store, toast)),
 ) {
     companion object {
         /** No more days than this are listed. */
@@ -67,6 +69,11 @@ class HistoryEngine(
 
     private val shown = MutableStateFlow<HistoryPage?>(null)
     private val lifted = MutableStateFlow<ExerciseSheet?>(null)
+
+    init {
+        settings.shown = { shown.value as? SettingsPage }
+        settings.redraw = ::redraw
+    }
 
     /** What stands on the screen, or null while another screen shows. */
     val page: StateFlow<HistoryPage?> get() = shown
@@ -131,7 +138,7 @@ class HistoryEngine(
     /** The gear. True if Settings came on: the page is put to its top then, which is for whoever draws it to do. */
     fun openSettings(): Boolean {
         val now = shown.value
-        if (now == null || now === SettingsPage) return false
+        if (now == null || now is SettingsPage) return false
         view = View.SETTINGS
         draw()
         return true
@@ -139,7 +146,7 @@ class HistoryEngine(
 
     /** The way back out of Settings, to the days. True if it was taken, and the page is put to its top then as well. */
     fun closeSettings(): Boolean {
-        if (shown.value !== SettingsPage) return false
+        if (shown.value !is SettingsPage) return false
         view = View.LIST
         draw()
         return true
@@ -224,9 +231,10 @@ class HistoryEngine(
     private fun draw() {
         swipe.reset()
         if (view == View.SETTINGS) {
-            shown.value = SettingsPage
+            shown.value = settings.draw()
             return
         }
+        settings.left()
         val log = store.log().filter { it is JsonObject }
         val weights = store.weightLog().filter { it is JsonObject && !Js.truthy(it["deleted"]) }
         shown.value = try {

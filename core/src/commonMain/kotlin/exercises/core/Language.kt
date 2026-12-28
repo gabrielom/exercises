@@ -24,6 +24,8 @@ object English : Language {
 
     override fun wholeMonthAndYear(day: CalendarDay): String = "${MONTHS[day.month - 1]} ${day.year}"
 
+    override fun date(day: CalendarDay): String = "${day.month}/${day.day}/${day.year}"
+
     override fun number(n: Double): String {
         if (n.isNaN()) return "NaN"
         val sign = if (n < 0 || n == 0.0 && 1 / n < 0) "-" else ""
@@ -78,12 +80,13 @@ private class Readable(private val device: Language, private val canWrite: (Char
     /** The names of the months, alone and in each of the three ways they are written with something else, those of the weekdays, and digits. */
     private fun everyWord(): List<String> =
         // The firsts of a year's twelve months fall on all seven days of the week, in any year.
-        (1..12).map { CalendarDay(2026, it, 1) }.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it), device.weekdayAndDay(it)) } +
+        (1..12).map { CalendarDay(2026, it, 1) }.flatMap { listOf(device.month(it), device.monthAndYear(it), device.wholeMonthAndYear(it), device.weekdayAndDay(it), device.date(it)) } +
             listOf(device.number(9876543210.125), device.number(-0.5))
 
     override fun weekdayAndDay(day: CalendarDay): String = chosen.weekdayAndDay(day)
     override fun month(day: CalendarDay): String = chosen.month(day)
     override fun monthAndYear(day: CalendarDay): String = chosen.monthAndYear(day)
     override fun wholeMonthAndYear(day: CalendarDay): String = chosen.wholeMonthAndYear(day)
+    override fun date(day: CalendarDay): String = chosen.date(day)
     override fun number(n: Double): String = chosen.number(n)
 }

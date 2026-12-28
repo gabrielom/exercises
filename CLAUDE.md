@@ -630,7 +630,9 @@ Nineteen more, learned in milestone 4:
   tested at three and on a page that is shown a tenth larger as well.
 - The Routine screen's tests (`tests/v2/routine.spec.cjs`) have the classic
   app's page write in the app's own font (`inTheAppsFont`), and then compare
-  every line whole. The two pages are read just before half a second and just
+  every line whole. Chromium is started for that with letters as the font has
+  them (`tests/playwright.config.cjs`): by itself it makes each as wide as a
+  whole number of pixels. The two pages are read just before half a second and just
   before a full one after a phase began, and a tap that holds or carries on
   is made at one of the classic app's looks (`toALook`): the clock is shown
   rounded up, what is left to the nearest, and the classic app notices an end

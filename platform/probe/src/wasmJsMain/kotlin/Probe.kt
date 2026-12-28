@@ -128,6 +128,8 @@ fun main() {
 
                 "clock.now" -> clock.nowMs().toString()
                 "clock.day" -> clock.localDay(a.toLong())
+                // The time of day at each of the moments in `a`.
+                "clock.times" -> a.split(' ').joinToString(" ") { clock.localTime(it.toLong()) }
                 // The moment at which each of the days in `a` begins.
                 "clock.midnights" -> days(a).joinToString(" ") { clock.midnight(it).toString() }
 

@@ -1,10 +1,12 @@
-// Five things Chromium does with fingers that the classic app's image viewer
-// meets, shown on an empty page with no app: a layer over two buttons, a round
-// button in its corner, and fingers sent through the browser's own input
+// Six things Chromium does with fingers that the classic app meets, five in
+// its image viewer and one on the rows of its History screen. They are shown
+// on an empty page with no app: a layer over two buttons, a round button in
+// its corner, and fingers sent through the browser's own input
 // (Input.dispatchTouchEvent of the DevTools protocol).
 // Not a test: it prints what happened and judges nothing. What follows from it
 // for the check of the viewer is at the top of tests/classic-harness.test.cjs,
-// and the story is in docs/rewrite/M3.md, "What Chromium does with a finger".
+// and the story is in docs/rewrite/M3.md, "What Chromium does with a finger",
+// and for the sixth in docs/rewrite/M5.md, "The row that is pulled aside".
 //
 //   node tests/chromium-touch.cjs
 //
@@ -25,6 +27,13 @@
 //    viewer takes every move of two fingers for a move. So the test of v2's
 //    screen says that one event in the browser's place (`harder` in
 //    tests/v2/real.spec.cjs).
+// 6. No click after a finger that pulls, and one after a mouse. A row that
+//    may only be scrolled up and down (touch-action: pan-y) is pulled across
+//    by a finger, and the page hears every step of it and no click at the
+//    end. The same pull by a mouse ends in a click on the row. A finger that
+//    goes up or down is taken over by the browser, which scrolls: the page
+//    hears that its pointer was taken away (pointercancel). Once it went
+//    across, it can go anywhere and stays the page's.
 //
 // It needs no server.
 
@@ -209,6 +218,46 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
     console.log(`   one of them a pixel aside: ${moves(await t.heard())}`);
     await t.touch('touchEnd', []);
     await t.context.close();
+  }
+
+  console.log('\n6. A row that the browser may only scroll up and down is pulled');
+  {
+    const ROWS = `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><style>body { margin: 0; } .row { height: 80px; touch-action: pan-y; }</style>
+      ${Array.from({ length: 40 }, (_, i) => `<div class="row" id="r${i}">row ${i}</div>`).join('')}`;
+    const ways = [
+      ['across', [[4, 0], [9, 0], [20, 1], [60, 2]]],
+      ['across and then down', [[4, 0], [9, 0], [30, 0], [30, 40], [30, 120]]],
+      ['up', [[0, -4], [0, -9], [1, -20], [2, -60], [2, -90]]],
+      ['aslant, further across', [[4, 3], [9, 7], [20, 16], [60, 48]]],
+      ['aslant, further down', [[3, 4], [7, 9], [16, 20], [48, 60], [60, 75]]],
+    ];
+    for (const by of ['finger', 'mouse']) {
+      for (const [name, path] of ways) {
+        const t = await fresh(1);
+        await t.page.setContent(ROWS);
+        await t.page.evaluate(() => {
+          window.heard = [];
+          for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'click']) window.addEventListener(type, e => window.heard.push({ type, on: e.target.id }), true);
+        });
+        const [x, y] = [100, 440];
+        if (by === 'finger') {
+          await t.touch('touchStart', [[x, y]]);
+          for (const [dx, dy] of path) await t.touch('touchMove', [[x + dx, y + dy]]);
+          await t.touch('touchEnd', []);
+        } else {
+          await t.page.mouse.move(x, y);
+          await t.heard();
+          await t.page.mouse.down();
+          for (const [dx, dy] of path) await t.page.mouse.move(x + dx, y + dy);
+          await t.page.mouse.up();
+        }
+        await sleep(400);
+        const events = (await t.heard()).filter((e, i, all) => i === 0 || e.type !== all[i - 1].type).map(e => (e.type === 'click' ? `a click on ${e.on === 'r5' ? 'the row' : e.on || 'the page'}` : e.type.replace('pointer', '')));
+        const scrolled = await t.page.evaluate(() => scrollY);
+        console.log(`   a ${by} goes ${name}: ${events.join(', ')}${scrolled ? `, and the page has scrolled` : ''}`);
+        await t.context.close();
+      }
+    }
   }
 
   await browser.close();

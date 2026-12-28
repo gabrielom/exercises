@@ -29,6 +29,11 @@ class FakeClock(var now: Long = 0, var offsetMinutes: Int = 0, var zone: FakeZon
 
     override fun localDay(ms: Long): String = Calendar.dayString((ms + eastAt(ms)).floorDiv(Calendar.DAY_MS))
 
+    override fun localTime(ms: Long): String {
+        val minutes = (ms + eastAt(ms)).mod(Calendar.DAY_MS) / 60_000
+        return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
+    }
+
     override fun midnight(day: CalendarDay): Long {
         val local = Calendar.dayOfDate(day.year.toLong(), day.month, day.day.toLong()) * Calendar.DAY_MS
         return zone?.momentOf(local) ?: (local - offsetMinutes * 60_000L)

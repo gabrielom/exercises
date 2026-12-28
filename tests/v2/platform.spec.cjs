@@ -220,8 +220,10 @@ function classicHistoryWords() {
     ${find('reads a day', /^(const dateOf = d => \{.*\};)$/m)}
     ${find('counts months', /^(const monthIdx = ymd => \{.*\};)$/m)}
     ${find('names a month', /^(const monthName = mi => .*;)$/m)}
+    ${find('writes a time of day', /^(const clockOf = t => \{.*\};)$/m)}
     return {
       dateOf,
+      clockOf,
       weekdayAndDay: d => { ${find('writes the label of a day', new RegExp(`^(  const \\[y, m, day\\] = d${split}\\n  return new Date\\(y, m - 1, day\\)\\.toLocaleDateString\\(.*\\);)$`, 'm'))} },
       month: d => monthName(monthIdx(d)),
       monthAndYear: d => { const days = [d]; return ${find('writes the first day of the log', /^    \? (dateOf\(days\[days\.length - 1\]\)\.toLocaleDateString\(.*\))$/m)}; },
@@ -271,6 +273,32 @@ test('the clock: a day begins when the classic app has it begin, also where the 
     expect(found.ancient, 'the year 50').toEqual(['50-05-05', '50-05-06']);
     // Where the clocks go forward at midnight, a day begins at one o'clock.
     if (/Sao_Paulo|Santiago|Cairo/.test(timezoneId)) expect(found.begins, `${timezoneId} has days without a midnight`).toEqual([0, 60]);
+    await context.close();
+  }
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+test('the clock: a time of day is written as the classic app writes it, in any time zone and on the days when the clocks turn', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  // Zones that are off by a half and by three quarters of an hour among them, and clocks that turn at midnight and by half an hour.
+  for (const timezoneId of ['America/Sao_Paulo', 'America/New_York', 'Europe/Lisbon', 'Africa/Cairo', 'Asia/Kathmandu', 'Asia/Kolkata', 'Australia/Lord_Howe', 'Pacific/Kiritimati']) {
+    const { context, page } = await another(browser, { timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      // Every hour and a half and a little of two years, so that every minute of an hour comes up, and the ends of the calendar.
+      const moments = [0, -1, 59999, 60000, -86400000 * 365 * 100, 8.64e15, -8.64e15];
+      for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2028, 0, 1); t += 91 * 60000) moments.push(t);
+      const core = globalThis.__probe.run('clock.times', moments.join(' ')).split(' ');
+      const classic = moments.map(globalThis.__classic.clockOf);
+      const differ = moments.map((t, i) => [t, classic[i], core[i]]).filter(([, a, b]) => a !== b);
+      return { compared: moments.length, differ: differ.slice(0, 5), times: new Set(core).size, early: core.find(t => t.startsWith('0:0')) };
+    });
+    expect(found.differ, `in ${timezoneId}, every time of day reads as the classic app's clockOf`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(11000);
+    expect(found.times, 'every minute of a day came up').toBe(1440);
+    expect(found.early, 'the hour has one digit where it needs no more, and the minutes always two').toMatch(/^0:0\d$/);
     await context.close();
   }
   expect(errors, 'no page errors').toEqual([]);

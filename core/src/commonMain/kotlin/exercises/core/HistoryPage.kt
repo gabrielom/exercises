@@ -41,6 +41,17 @@ object HistoryWords {
 
     /** What a screen reader is told for the button that a row shows when it is swiped aside. */
     const val SAY_DELETE = "Delete"
+
+    // The sheet of an exercise ([ExerciseSheet]). Its sets stand on a line: "Logged 30 · 30 reps at 40 kg — 9:12, 9:19".
+    const val LOGGED = "Logged "
+    const val REPS = " reps"
+    const val AT = " at "
+    const val WHEN = " — "
+    /** In place of the weight above a pair of months without sets. */
+    const val NO_WEIGHT = "·"
+    const val OPEN_EXERCISE = "Open exercise"
+    const val SAY_CLOSE_SHEET = "Close"
+    const val SAY_DELETE_SETS = "Delete these sets"
 }
 
 /**
@@ -132,8 +143,8 @@ data class DayRow(
     /** The exercises of the day, or null while it is closed. One day is open at a time. */
     val open: List<DaySection>?,
 ) {
-    /** What the row's delete button takes away. The row of an open day has none. */
-    val target: HistoryTarget get() = HistoryTarget.Day(day)
+    /** The row of an open day stays where it is and has no delete button. */
+    val id: RowId get() = RowId(HistoryTarget.Day(day))
 }
 
 /** The exercises of a day that belong together: a série, a block of stretching. */
@@ -145,6 +156,7 @@ data class DaySection(
 
 /** One exercise of an open day. */
 data class ExerciseRow(
+    val id: RowId,
     val day: String,
     /** The exercise's id, as text. */
     val exercise: String,
@@ -155,14 +167,14 @@ data class ExerciseRow(
     val bars: List<WeightBar>,
     /** "42.5 kg", or null for an exercise that has no weight. */
     val weight: String?,
-) {
-    val target: HistoryTarget get() = HistoryTarget.OneExercise(day, exercise)
-}
+)
 
 /** Two months of an exercise. */
 data class WeightBar(
     /** "Nov–Dec". */
     val period: String,
+    /** "Dec", the later of the two. */
+    val month: String,
     /** The weight of the last day in them that it was trained, or null where it was not trained at all. Then the classic app draws a short pale stub. */
     val weight: Double?,
     /** How high the bar stands, in hundredths: the page took this height. Null where it took none, which leaves a bar without a height, and that is nothing to see. */
@@ -171,6 +183,59 @@ data class WeightBar(
     /** "Nov–Dec · 40 kg". The classic app shows it to a mouse that rests on the bar. */
     val title: String get() = "$period · " + (if (weight == null) "no sets" else Js.str(weight) + " kg")
 }
+
+/**
+ * One exercise of a day, lifted out of the list as a card of its own: what
+ * was logged, when, and where its weight has gone over the year. The day
+ * stays open under it. It is drawn once, as it opens, and says what it said
+ * then until it is closed.
+ */
+data class ExerciseSheet(
+    val day: String,
+    /** The exercise's id, as text. */
+    val exercise: String,
+    /** What it is called, and what a screen reader is told that the card is. */
+    val name: String,
+    /** "Série G · 2d ago", over the figure. */
+    val chip: String,
+    /** Under the name: what the exercise is called in Portuguese, which is how the gym knows it, and what it works. Empty for one that is not in the catalog. */
+    val about: String,
+    /** Two or three numbers with what they count: "3×" sets, "90" reps or "1:30" time, "2,700" kg total or "40" kg. */
+    val totals: List<SheetTotal>,
+    /** Every set by itself: "30 · 30 · 28", or "1:00 · 0:45". */
+    val sets: String,
+    /** They are reps ([HistoryWords.REPS]), and not times. */
+    val reps: Boolean,
+    /** "40 kg" or "37.5–40 kg", or null where none of the sets had a weight. */
+    val weight: String?,
+    /** When they were logged: "9:12, 9:19". Sets that one tap logged share a time, and it stands there once. */
+    val times: String,
+    /** The six bars of the row once more, large enough to read. None at all for an exercise that had no weight all year. */
+    val bars: List<SheetBar>,
+    /** It is in the catalog, so there is a figure of it and the player can open it. */
+    val known: Boolean,
+) {
+    val target: HistoryTarget get() = HistoryTarget.OneExercise(day, exercise)
+}
+
+/** "90" and "reps". */
+data class SheetTotal(val value: String, val label: String)
+
+/** Two months of an exercise on its sheet. */
+data class SheetBar(
+    /** "Dec", under the bar: the later of the two months. */
+    val month: String,
+    /** "40", over the bar, or [HistoryWords.NO_WEIGHT]. */
+    val value: String,
+    /** How high the bar stands, in hundredths: the lightest of the year at 45 and the heaviest at 100, so that a small climb can be seen. Null where there was no weight, or where the page took no height. */
+    val height: Double?,
+    /** There was no weight in these months, and a short pale stub stands there. */
+    val none: Boolean,
+    /** The last pair of months with a weight, which has the full colour. */
+    val now: Boolean,
+    /** "Nov–Dec · 40 kg". The classic app shows it to a mouse that rests on the bar. */
+    val title: String,
+)
 
 /** The weight changes of a month, or a part of them: a month stands once, where its newest change comes. */
 data class MonthOfChanges(
@@ -181,8 +246,8 @@ data class MonthOfChanges(
 
 /** One weight change. */
 data class ChangeRow(
-    /** What its delete button takes away: the record of the change where the weight was edited, and that day's sets of the exercise where the change is read off the sets. */
-    val target: HistoryTarget,
+    /** Its delete button takes away the record of the change where the weight was edited, and that day's sets of the exercise where the change is read off the sets. */
+    val id: RowId,
     val name: String,
     /** "Today · Série A". */
     val line: String,
@@ -195,6 +260,16 @@ data class ChangeRow(
 
 /** Which way a weight went. */
 enum class Way { UP, DOWN, FLAT }
+
+/**
+ * A row of the list that can be swiped aside, and which one: no two rows of
+ * a page have the same.
+ */
+data class RowId(
+    val target: HistoryTarget,
+    /** Of several rows about the same thing, how many stand above this one. An exercise whose sets of one day show two changes of its weight has two, and either's button takes both away. */
+    val nth: Int = 0,
+)
 
 /** What a row's delete button takes away ([HistoryEngine.delete]). */
 sealed interface HistoryTarget {

@@ -124,6 +124,9 @@ internal class DiffReplay(line: String) {
     /** The History screen's page that was last compared, and its text: it stays the same one from drawing to drawing, and most steps draw nothing. */
     private var written: Pair<HistoryPage, String>? = null
 
+    /** The same for the sheet of an exercise. */
+    private var drawn: Pair<ExerciseSheet, String>? = null
+
     var steps = 0
         private set
 
@@ -309,6 +312,8 @@ internal class DiffReplay(line: String) {
             kinds[held] = (kinds[held] ?: 0) + 1
             routineAgrees(op)?.let { return it }
             historyAgrees(op)?.let { return it }
+            sheetAgrees(op)?.let { return it }
+            rowAgrees(op)?.let { return it }
             if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
             trailAgrees()?.let { return it }
         }
@@ -410,6 +415,134 @@ internal class DiffReplay(line: String) {
         return null
     }
 
+    /** The sheet of an exercise after a step, against the classic app's. It lies over whatever screen shows. */
+    private fun sheetAgrees(op: JsonObject): String? {
+        val sheet = history.sheet.value
+        if (sheet !== drawn?.first) {
+            drawn = sheet?.let { it to Json.stringify(sheetPage(it)) }
+            if (sheet != null) noteWhatTheSheetShows(sheet)
+        }
+        val shown = drawn?.second
+        val wanted = (op["hs"] as? JsonString)?.value
+        if (shown?.let(DiffText::short) != wanted) {
+            return "the sheet of an exercise shows ${shown ?: "nothing, there is none"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, there is none"}"
+        }
+        if (sheet != null) kinds["a sheet compared"] = (kinds["a sheet compared"] ?: 0) + 1
+        return null
+    }
+
+    /** The row of the History screen that lies aside after a step, against the classic app's. */
+    private fun rowAgrees(op: JsonObject): String? {
+        // Drawn over by the grid, the classic app's rows are gone.
+        if (covered) return null
+        val shown = history.swipe.state.value?.let { Json.stringify(rowAside(it)) }
+        val wanted = (op["hr"] as? JsonString)?.value
+        if (shown != wanted) return "aside lies the row ${shown ?: "of nothing"}, and in the classic app ${wanted ?: "none does"}"
+        if (shown != null) kinds["a row that lies aside compared"] = (kinds["a row that lies aside compared"] ?: 0) + 1
+        return null
+    }
+
+    /** As the stand-in page of the classic app has it (historyRows in tools/diff/classic.mjs). */
+    private fun rowAside(row: RowAside, by: Double = row.by): JsonArray = JsonArray(listOf(
+        JsonString(address(row.id.target)), JsonNumber(row.id.nth.toDouble()), JsonNumber(by), JsonBool.of(row.held),
+    ))
+
+    private fun address(target: HistoryTarget): String = when (target) {
+        is HistoryTarget.Day -> "day:${target.day}"
+        is HistoryTarget.OneExercise -> "ex:${target.day}:${target.exercise}"
+        is HistoryTarget.WeightChange -> "wc:${target.day}:${target.exercise}"
+    }
+
+    /**
+     * A finger or a mouse pulls at a row (pullRow in tools/diff/cases.mjs).
+     * The answer says which row lay aside, and how far, after the press,
+     * after every move and after the lift.
+     *
+     * While a row is pulled that lay aside before, the two do not agree and
+     * are not meant to: here it goes on from where it rested, and the
+     * classic app's jumps back under the finger. So the place it should have
+     * here is worked out, and the answer holds the classic app's.
+     */
+    private fun pull(op: JsonObject): String {
+        fun place(at: JsonValue): Pair<Double, Double> = (at as JsonArray).items.map { (it as JsonNumber).value }.let { (x, y) -> x to y }
+        val swipe = history.swipe
+        val id = RowId(target(text(op, "target")), number(op, "nth").toInt())
+        val (fromX, fromY) = place(op["from"]!!)
+        val before = swipe.state.value
+        val layAside = before?.id == id
+        val stood = ArrayList<JsonValue>()
+        var way = 0.0
+        fun note() {
+            val now = swipe.state.value
+            if (now != null && now.held && layAside) {
+                check(now.by == (Swipe.OPEN + way).coerceIn(0.0, Swipe.MOST)) { "a row that lay aside and was pulled by $way stands at ${now.by}" }
+                stood += rowAside(now, by = way.coerceIn(0.0, Swipe.MOST))
+            } else stood += now?.let(::rowAside) ?: JsonNull
+        }
+        swipe.down(id, fromX, fromY)
+        note()
+        var had = false
+        for (point in (op["path"] as JsonArray).items) {
+            if (point is JsonString) {
+                history.redraw()
+                if (had) reached += "the screen drawn again under a pull"
+            } else {
+                val (x, y) = place(point)
+                way = x - fromX
+                had = swipe.move(x, y)
+                // A finger that has the row has it until it lifts, also when the screen is drawn again.
+                check(had || swipe.state.value?.held != true) { "a row is pulled by a finger that does not have it" }
+            }
+            note()
+        }
+        swipe.up()
+        note()
+        val now = swipe.state.value
+        val whose = if (layAside) " that lay aside" else ""
+        reached += when {
+            !had -> "a pull that never got the row$whose"
+            now?.id == id -> "a row$whose pulled and left aside"
+            else -> "a row$whose pulled and gone back"
+        }
+        if (had && before != null && !layAside) reached += "a pull that put another row back"
+        return Json.stringify(JsonArray(stood))
+    }
+
+    /** What the sheets show, of the things that are rare or that a rule of theirs turns on ([reached]). Asked of each sheet once, as it opens. */
+    private fun noteWhatTheSheetShows(sheet: ExerciseSheet) {
+        fun note(what: String, isSo: Boolean = true) { if (isSo) reached += "a sheet with $what" }
+        note("reps", sheet.reps)
+        note("times", !sheet.reps)
+        note("a volume", sheet.totals.any { it.label == "kg total" })
+        note("a weight and no volume", sheet.totals.any { it.label == "kg" })
+        note("neither", sheet.totals.size == 2)
+        note("sets that weighed differently", sheet.weight?.contains('–') == true)
+        note("several times", sheet.times.contains(", "))
+        note("no bars", sheet.bars.isEmpty())
+        note("bars of one height", sheet.bars.count { !it.none } > 1 && sheet.bars.all { it.none || it.height == 100.0 })
+        note("a climb", sheet.bars.any { it.height != null && it.height!! < 100 })
+        note("a pair of months with no weight after one with", sheet.bars.isNotEmpty() && !sheet.bars.last().now)
+        note("a name in Portuguese", Catalog.byId(sheet.exercise)?.pt != null)
+        note("an exercise that is not in the catalog", !sheet.known)
+        note("a time that is none", sheet.times.contains("NaN"))
+        note("a bar whose height the page did not take", sheet.bars.any { !it.none && it.height == null })
+    }
+
+    /** Everything on the sheet, as readSheet of tools/diff/cases.mjs reads it from the classic app's. */
+    private fun sheetPage(sheet: ExerciseSheet): JsonArray {
+        val w = HistoryWords
+        return JsonArray(
+            listOf(thing("card", sheet.name, sheet.chip, "img/gen/${sheet.exercise}.webp", sheet.about, w.SAY_CLOSE_SHEET)) +
+                sheet.totals.map { thing("total", it.value, it.label) } +
+                thing("sets", w.LOGGED, sheet.sets, if (sheet.reps) w.REPS else "", sheet.weight.orEmpty(), sheet.times) +
+                sheet.bars.map { thing("bar", it.month, it.value, if (it.none) "none" else it.height, it.now, it.title) } +
+                thing("acts", w.OPEN_EXERCISE, w.SAY_DELETE_SETS),
+        )
+    }
+
+    /** What lies over the screens, as the app counts it (App.kt). */
+    private fun over(): List<Layer> = history.over() + player.over()
+
     private fun openDayOf(page: HistoryPage?): DayRow? = ((page as? LogPage)?.list as? RecentDays)?.days?.firstOrNull { it.open != null }
 
     /** What came about on the History screen, of the things its cases are bent towards ([reached]). Asked of each page once, when it is drawn. */
@@ -473,8 +606,9 @@ internal class DiffReplay(line: String) {
                 note("weight changes of several months", list.months.size > 1)
                 note("a weight that went down", rows.any { it.way == Way.DOWN })
                 note("a weight that went nowhere", rows.any { it.way == Way.FLAT })
-                note("a change that was edited", rows.any { it.target is HistoryTarget.WeightChange })
-                note("a change that is read off the sets", rows.any { it.target is HistoryTarget.OneExercise })
+                note("a change that was edited", rows.any { it.id.target is HistoryTarget.WeightChange })
+                note("a change that is read off the sets", rows.any { it.id.target is HistoryTarget.OneExercise })
+                note("two changes with one address", rows.any { it.id.nth > 0 })
                 for (ago in listOf("Today", "yesterday", "d ago", "w ago", "mo ago")) note("a change: $ago", rows.any { it.line.substringBefore(" · ").endsWith(ago) })
                 note("a change on a day that is no day", rows.any { it.line.startsWith("NaN") } || list.months.any { it.title == "Invalid Date" })
             }
@@ -592,8 +726,10 @@ internal class DiffReplay(line: String) {
             grid = Grid(screens, store, rules, player)
             theme = Theme(store, toast)
             // As the app does it (App.kt): the trail hears of what comes on and goes, and of a browser that has walked.
-            wayBack = WayBack(trail, clock) { player.over() }
+            wayBack = WayBack(trail, clock, ::over)
             player.comeOrGone = wayBack::settle
+            history.comeOrGone = wayBack::settle
+            history.openPlayer = player::open
             trail.went = { wayBack.went() }
             wayBack.settle()
         }
@@ -609,9 +745,9 @@ internal class DiffReplay(line: String) {
      * when something else happens is held by WayBackTest.
      */
     private fun trailAgrees(): String? {
-        val open = player.over().map { it.name }
+        val open = over().map { it.name }
         trail.land()
-        val after = player.over().map { it.name }
+        val after = over().map { it.name }
         if (after != open) return "the browser's walk back closed something: on top were $open, and now $after"
         if (trail.left) return "the browser was walked back past the entry the page began on"
         if (trail.depth() != open.size) return "the browser stands on an entry that says ${trail.depth()}, and on top are $open"
@@ -832,7 +968,8 @@ internal class DiffReplay(line: String) {
             }
             "key" -> {
                 check(text(op, "key") == "Escape") { "the only key of the cases is Escape" }
-                player.viewer.escape()
+                // As the app does it (App.kt).
+                player.viewer.escape() || history.closeSheet()
             }
             "resize" -> {
                 windowW = number(op, "w")
@@ -866,7 +1003,24 @@ internal class DiffReplay(line: String) {
                 // The screen puts the page to its top, where the classic app does.
                 "gear" -> if ((op["absent"] == null || !covered) && history.openSettings()) scroll.scrolled(0.0)
                 "back" -> if ((op["absent"] == null || !covered) && history.closeSettings()) scroll.scrolled(0.0)
+                "row" -> if (op["absent"] == null || !covered) text(op, "r").let { history.openSheet(it.substringBefore('|'), it.substringAfter('|')) }
                 "del" -> if (op["absent"] == null) delete(i, op)
+                // On nothing, or on a row that opens nothing.
+                "beside" -> if (op["absent"] == null) history.swipe.tap(op["target"]?.let { target((it as JsonString).value) })
+                "swipe" -> if (op["absent"] == null) return pull(op)
+                // The tap that the classic app swallows after a finger's pull. Nothing here swallows one, so there is none to make.
+                "lost" -> reached += "a tap that the classic app swallowed"
+                // The sheet of an exercise: its cross and a tap beside its card, which are one to the core, a tap on the card itself, its two buttons.
+                "sclose", "sbeside" -> history.closeSheet()
+                "scard" -> {}
+                "sopen" -> {
+                    history.openExercise()
+                    return player.state.value?.let { DiffText.short(Json.stringify(JsonArray(it.list.map(::JsonString)))) + "@" + it.index }
+                }
+                "sdel" -> {
+                    history.deleteSheet()
+                    undo?.let { undos[i] = it }
+                }
                 else -> error("the History screen has nothing called $act")
             }
             "del" -> delete(i, op)
@@ -875,10 +1029,16 @@ internal class DiffReplay(line: String) {
             // ————— the screens —————
             // A step marked "absent" is a tap on what the classic app was not showing. It is made here all the same, and nothing may come of it.
             "tab" -> screens.show(text(op, "name"))
-            "scroll" -> scroll.scrolled(number(op, "y"))
+            "scroll" -> {
+                scroll.scrolled(number(op, "y"))
+                history.swipe.scrolled()
+            }
             "theme" -> when (val to = op["to"]) {
                 // The button. The classic app's toast says "undefined" where it found no theme to go on to.
-                null -> return theme.next() ?: "undefined"
+                null -> {
+                    history.swipe.tap(null)
+                    return theme.next() ?: "undefined"
+                }
                 else -> theme.set((to as JsonString).value)
             }
             "g" -> when (val act = text(op, "act")) {
@@ -903,17 +1063,22 @@ internal class DiffReplay(line: String) {
         return null
     }
 
-    /** The delete button of a row, by the address that the classic app gives it: "day:<day>", "ex:<day>:<exercise>", or "wc:<day>:<exercise>" for a weight change. */
+    /** The delete button of a row. */
     private fun delete(i: Int, op: JsonObject) {
-        val (kind, day) = text(op, "target").split(':')
-        val exercise = text(op, "target").split(':').getOrNull(2)
-        history.delete(when (kind) {
+        history.delete(target(text(op, "target")))
+        undo?.let { undos[i] = it }
+    }
+
+    /** What a row is about, by the address that the classic app gives it: "day:<day>", "ex:<day>:<exercise>", or "wc:<day>:<exercise>" for a weight change. */
+    private fun target(address: String): HistoryTarget {
+        val (kind, day) = address.split(':')
+        val exercise = address.split(':').getOrNull(2)
+        return when (kind) {
             "day" -> HistoryTarget.Day(day)
             "ex" -> HistoryTarget.OneExercise(day, exercise!!)
             "wc" -> HistoryTarget.WeightChange(day, exercise!!)
-            else -> error("nothing on the History screen has an address like ${text(op, "target")}")
-        })
-        undo?.let { undos[i] = it }
+            else -> error("nothing on the History screen has an address like $address")
+        }
     }
 
     /** `e => e.d === d && e.ex === ex`, or the day alone. */
@@ -1137,7 +1302,7 @@ internal class DiffReplay(line: String) {
                 for (month in list.months) {
                     things += thing("month", month.title)
                     for (c in month.changes) {
-                        val (kind, day, exercise) = when (val t = c.target) {
+                        val (kind, day, exercise) = when (val t = c.id.target) {
                             is HistoryTarget.Day -> error("a weight change that would delete a day")
                             is HistoryTarget.OneExercise -> Triple("ex", t.day, t.exercise)
                             is HistoryTarget.WeightChange -> Triple("wc", t.day, t.exercise)

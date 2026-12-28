@@ -12,6 +12,7 @@ import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Shell
 import exercises.platform.every
+import kotlinx.coroutines.MainScope
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -45,16 +46,17 @@ fun main() {
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
     every(30_000) { session.lookAtTheDay() }
+    val countdowns = Countdowns(app, clock)
     BrowserPage.onAwayAndBack(
         away = { app.away() },
         back = {
             // Time that passed is caught up on, and what the classic app logged meanwhile is taken in.
-            app.back()
+            countdowns.back { app.back() }
             session.lookAtTheDay()
             session.reportData()
         },
     )
-    every(250) { if (app.running()) app.tick() }
+    countdowns.start(MainScope())
     every(1000) { session.lookAtEffects() }
 
     // The one way to be rid of what was logged in the preview alone. The

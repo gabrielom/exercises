@@ -28,8 +28,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.unit.dp
+import exercises.core.App
+import exercises.core.Bar
 import exercises.core.PlayerState
+import exercises.core.RoutinePage
+import exercises.core.RoutineState
 import exercises.core.Screens
+import exercises.core.ScreensState
+import exercises.core.SeriesPage
 import exercises.core.Theme
 import exercises.core.ViewerState
 import exercises.core.json.Js
@@ -80,7 +86,7 @@ private class StartMarks {
     }
 }
 
-/** Everything on the app's part of the page: the screen that shows, over it the tab bar, the player and the message. */
+/** Everything on the app's part of the page: the screen that shows, over it the bar at the foot, the player and the message. */
 @Composable
 internal fun Root(session: Session) {
     // Nothing is drawn until the font is in. The shell's splash is on the screen meanwhile.
@@ -96,7 +102,8 @@ internal fun Root(session: Session) {
     SideEffect { if (start.composed == 0.0) start.composed = Shell.sinceStartMs() }
 
     val app = session.app
-    val where by app.screens.state.collectAsState()
+    val shown = app.screens.state.collectAsState()
+    val where by shown
     val revision by app.store.revision.collectAsState()
     val writes by app.store.writes.collectAsState()
     val failed by app.store.failedWrites.collectAsState()
@@ -105,7 +112,12 @@ internal fun Root(session: Session) {
     // Only the player reads all of it. What is read here changes at a tap.
     val playing = app.player.state.collectAsState()
     val playerOpen by remember { derivedStateOf { playing.value != null } }
-    val counting by remember { derivedStateOf { playing.value?.timer?.running == true } }
+    // So does the routine's, and so does its page. Only the Routine screen reads all of that.
+    val live = app.routine.state.collectAsState()
+    val routine = app.routine.page.collectAsState()
+    val counting by remember { derivedStateOf { playing.value?.timer?.running == true || live.value?.running == true } }
+    // What the bar at the foot holds follows from the screen that shows and from the série that is live, if one is.
+    val bar by remember { derivedStateOf { barOf(app, shown.value, live.value) } }
     // The viewer's state changes at every frame while a finger moves the figure. Only the viewer reads all of it.
     val viewing = app.viewer.state.collectAsState()
     val viewerOpen by remember { derivedStateOf { viewing.value != null } }
@@ -140,7 +152,7 @@ internal fun Root(session: Session) {
     }
     LaunchedEffect(session.thumbs) { session.thumbs.serve() }
     LaunchedEffect(session.figures) { session.figures.serve() }
-    HeldFigures(session, playing, viewing)
+    HeldFigures(session, playing, viewing, live, routine)
     // The shell's own bar wears the theme that is chosen here.
     LaunchedEffect(theme) { Shell.look(theme) }
     LaunchedEffect(failed.size) { session.reportData() }
@@ -174,13 +186,10 @@ internal fun Root(session: Session) {
         Box(if (playerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             when (where.tab) {
                 Screens.EXERCISES -> ExercisesScreen(session, where, asked = Triple(revision, writes, session.today), look = look, safeBottom = safeBottom)
-                Screens.ROUTINE -> ComingScreen("Routine", look)
+                Screens.ROUTINE -> RoutineScreen(session, routine, look, width = width, height = height, safeBottom = safeBottom)
                 else -> ComingScreen("History", look)
             }
-            TabBar(
-                where.tab, look, shadow = settled,
-                Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)),
-            ) { if (!session.measuring) app.screens.show(it) }
+            BottomBar(bar, session, look, shadow = settled, Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)))
         }
         // While a figure is on a screen of its own, a screen reader is told of that screen alone.
         Box(if (viewerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
@@ -204,20 +213,39 @@ internal fun Root(session: Session) {
 }
 
 /**
+ * What the bar at the foot holds. The core works it out from its own state
+ * when it is asked, so it is asked again whenever one of the two changes
+ * that it follows from.
+ */
+@Suppress("UNUSED_PARAMETER")
+private fun barOf(app: App, shown: ScreensState, live: RoutineState?): Bar = app.screens.bar()
+
+/**
  * Says which figures are held at their full size: the one that is on a
- * screen of its own, the one the player shows, and the ones a tap may bring
- * on next. Everything else is let go, and with nothing open nothing is held.
+ * screen of its own, the one the player or the routine shows, and the ones a
+ * tap or the end of a hold may bring on next. Everything else is let go, and
+ * with nothing open nothing is held.
  */
 @Composable
-private fun HeldFigures(session: Session, playing: State<PlayerState?>, viewing: State<ViewerState?>) {
+private fun HeldFigures(
+    session: Session, playing: State<PlayerState?>, viewing: State<ViewerState?>, live: State<RoutineState?>, routine: State<RoutinePage?>,
+) {
     val wanted by remember {
         derivedStateOf {
             val player = playing.value
+            // A série that goes on under another screen shows no figure.
+            val hold = live.value?.takeIf { routine.value is SeriesPage }
+            val slots = hold?.series?.slots.orEmpty().map { it.ex }
+            val at = hold?.slotIndex ?: 0
             listOfNotNull(
                 viewing.value?.exercise?.id,
                 player?.list?.getOrNull(player.index),
                 player?.list?.getOrNull(player.index + 1),
                 player?.list?.getOrNull(player.index - 1),
+                // An exercise with two sides is two holds with one figure: the one after it is the one that is not here yet.
+                slots.getOrNull(at),
+                slots.drop(at).firstOrNull { it != slots[at] },
+                slots.take(at).lastOrNull { it != slots[at] },
             ).distinct()
         }
     }

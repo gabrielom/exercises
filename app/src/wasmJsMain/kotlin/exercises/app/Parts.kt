@@ -1,0 +1,158 @@
+package exercises.app
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+// What the player and the Routine screen are both made of.
+
+/**
+ * What stands at the top, what stands at the foot, and between the two the
+ * rest, in the middle of the room that is left. Where that room is too small
+ * the whole is as high as what it holds, and whoever holds it scrolls.
+ */
+@Composable
+internal fun TopMiddleFoot(modifier: Modifier, head: @Composable () -> Unit, body: @Composable () -> Unit, foot: @Composable () -> Unit) {
+    Layout(contents = listOf(head, body, foot), modifier = modifier) { (heads, bodies, feet), constraints ->
+        val free = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
+        val top = heads.map { it.measure(free) }
+        val bottom = feet.map { it.measure(free) }
+        val taken = top.sumOf { it.height } + bottom.sumOf { it.height }
+        val middle = bodies.map { it.measure(free.copy(minHeight = (constraints.minHeight - taken).coerceAtLeast(0))) }
+        val height = (taken + middle.sumOf { it.height }).coerceAtLeast(constraints.minHeight)
+        layout(constraints.maxWidth, height) {
+            // What is in the middle fills the room that is left, so what follows it ends at the foot.
+            var y = 0
+            for (part in top + middle + bottom) {
+                part.placeRelative(0, y)
+                y += part.height
+            }
+        }
+    }
+}
+
+/**
+ * A line of the height CSS gives it, where that is less than the letters
+ * need: the classic app writes its large numbers in a line as high as the
+ * font's size (`line-height: 1`), and the letters reach over it above and
+ * below. A text of Compose is never lower than its font, so the text keeps
+ * its own height and stands in the middle of the room it is given here.
+ */
+internal fun Modifier.lineOf(height: Dp) = layout { measurable, constraints ->
+    val text = measurable.measure(constraints)
+    val line = height.roundToPx()
+    layout(text.width, line) { text.place(0, (line - text.height) / 2) }
+}
+
+/**
+ * A number in large digits, in a line of the height that CSS gives it
+ * ([lineOf]).
+ *
+ * Skia draws letters of 162 pixels and more in a way of their own, from a
+ * picture that says of each place how far off the letter's edge is. The
+ * player's number is that large on an iPhone, which has three pixels to a
+ * point, and nothing else of the app is. That would be one more kind of
+ * drawing (Kept.kt), and the screen would stand still for it when the first
+ * exercise opens. So a number of that size is written on the processor, once
+ * for each new number, and drawn as a picture.
+ */
+@Composable
+internal fun LargeNumber(number: String, line: Dp, style: TextStyle) {
+    val asPicture = with(LocalDensity.current) { style.fontSize.toPx() } >= 162f
+    val written = remember { WrittenNumber() }
+    BasicText(
+        number,
+        if (asPicture) Modifier.lineOf(line).drawWithContent { written.picture(this, style.color)?.let { drawPicture(it) } } else Modifier.lineOf(line),
+        style = style, maxLines = 1, onTextLayout = { written.text = it },
+    )
+}
+
+/** The number that shows, as a picture. It is made when the first frame with it is drawn. */
+private class WrittenNumber {
+    var text: TextLayoutResult? = null
+
+    private var picture: ImageBitmap? = null
+    private var isOf: Pair<TextLayoutResult, Color>? = null
+
+    fun picture(scope: DrawScope, color: Color): ImageBitmap? {
+        val text = text ?: return null
+        if (isOf != text to color) {
+            picture = scope.pictureOf(text.size.width, text.size.height) { drawText(text, color) }
+            isOf = text to color
+        }
+        return picture
+    }
+}
+
+/** Small words that are drawn in capitals. A screen reader is told them as they are written. */
+@Composable
+internal fun Label(words: String, style: TextStyle, modifier: Modifier = Modifier) {
+    Words(words.uppercase(), style, modifier.clearAndSetSemantics { text = AnnotatedString(words) }, maxLines = 1)
+}
+
+private val Shrunk985 = Pressed.shrunkTo(0.985f)
+
+/** A large button: at the foot of the player, on the page after its last exercise and on the one after a série. */
+@Composable
+internal fun WideButton(words: String, look: Look, onTap: () -> Unit) {
+    BasicText(
+        words,
+        Modifier
+            .widthIn(max = 520.dp).fillMaxWidth()
+            .clickable(interactionSource = null, indication = Shrunk985, role = Role.Button, onClick = onTap)
+            .field(look.c.accent, 16.dp)
+            .padding(15.dp),
+        style = look.type.done, maxLines = 1,
+    )
+}
+
+/** The same for the less likely of two: a line around it in place of the accent, as Cancel has it on the keypad. */
+@Composable
+internal fun PaleWideButton(words: String, look: Look, onTap: () -> Unit) {
+    BasicText(
+        words,
+        Modifier
+            .widthIn(max = 520.dp).fillMaxWidth()
+            .clickable(interactionSource = null, indication = Shrunk985, role = Role.Button, onClick = onTap)
+            .lined(look.c.card, look.c.lineStrong, 1.5.dp, 16.dp)
+            .padding(15.dp),
+        style = look.type.donePale, maxLines = 1,
+    )
+}
+
+/**
+ * Makes what is drawn here fainter: over it lies a veil of the colour that
+ * is under it. On the screen that is the classic app's `opacity` to the last
+ * bit, and it is made of what the app draws anyway. Pictures and letters
+ * drawn half transparent would be a kind of drawing of their own (Kept.kt).
+ *
+ * @param under the colour of what this stands on
+ * @param shows how much of it still shows, from 0 to 1
+ * @param radius the veil's corners, which are those of the field it lies on
+ */
+internal fun Modifier.fainter(under: Color, shows: Float, radius: Dp): Modifier = drawWithContent {
+    drawContent()
+    drawField(under.copy(alpha = 1f - shows), radius.toPx())
+}

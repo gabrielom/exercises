@@ -50,9 +50,8 @@ import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.onClick
@@ -60,8 +59,6 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.text
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -95,7 +92,6 @@ private const val LONG_PRESS_MS = 500L
 private val Ease = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 private val Shrunk94 = Pressed.shrunkTo(0.94f)
-private val Shrunk985 = Pressed.shrunkTo(0.985f)
 
 /**
  * The player, where one is open: the whole of the app's box on a phone, and
@@ -135,9 +131,10 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
         val frame = if (wide) {
             // A tap beside the card closes the player.
             Spacer(Modifier.fillMaxSize().background(c.dim).pointerInput(player) { detectTapGestures { player.close() } })
+            val below = with(LocalDensity.current) { whole(24.dp) }
             Modifier
                 .align(Alignment.Center).padding(24.dp).width(448.dp)
-                .dropShadow(RoundedCornerShape(28.dp), Shadow(radius = 60.dp, color = c.cardShadow, offset = DpOffset(0.dp, 24.dp)))
+                .dropShadow(RoundedCornerShape(28.dp), Shadow(radius = 60.dp, color = c.cardShadow, offset = DpOffset(0.dp, below)))
                 // The line around the card is part of its size, as a border is in CSS.
                 .lined(c.card, c.line, 1.dp, 28.dp)
                 .pointerInput(Unit) { }
@@ -149,7 +146,7 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
                 .verticalScroll(scroll)
                 .padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 16.dp + safeBottom)
         }
-        Card(
+        TopMiddleFoot(
             frame,
             head = {
                 Column(Modifier.fillMaxWidth()) {
@@ -195,36 +192,6 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
                 }
             },
         )
-    }
-}
-
-/**
- * The player's card: what stands at its top, what stands at its foot, and
- * between the two the exercise, in the middle of the room that is left. Where
- * that room is too small the card is as high as what it holds, and whoever
- * holds the card scrolls.
- */
-@Composable
-private fun Card(modifier: Modifier, head: @Composable () -> Unit, body: @Composable () -> Unit, foot: @Composable () -> Unit) {
-    Layout(contents = listOf(head, body, foot), modifier = modifier) { (heads, bodies, feet), constraints ->
-        val free = constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity)
-        val top = heads.map { it.measure(free) }
-        val bottom = feet.map { it.measure(free) }
-        val taken = top.sumOf { it.height } + bottom.sumOf { it.height }
-        val middle = bodies.map { it.measure(free.copy(minHeight = (constraints.minHeight - taken).coerceAtLeast(0))) }
-        val height = (taken + middle.sumOf { it.height }).coerceAtLeast(constraints.minHeight)
-        layout(constraints.maxWidth, height) {
-            var y = 0
-            for (part in top + middle) {
-                part.placeRelative(0, y)
-                y += part.height
-            }
-            y = height - bottom.sumOf { it.height }
-            for (part in bottom) {
-                part.placeRelative(0, y)
-                y += part.height
-            }
-        }
     }
 }
 
@@ -337,12 +304,10 @@ private fun Figure(exercise: String, side: Dp, session: Session, onTap: () -> Un
             .pointerHoverIcon(ZoomIn)
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTap)
             .semantics { contentDescription = PlayerWords.SAY_FIGURE }
-            // A figure is four times as large as it is drawn on a screen of one pixel to
-            // the point: the steps between are used. The classic app rounds the picture's
-            // corners off. No figure has anything in them, which a test looks at
-            // (tests/v2/real.spec.cjs), so nothing is cut here: a picture cut to a round
-            // corner would be a kind of drawing of its own (Kept.kt).
-            .drawBehind { if (picture != null) drawPicture(picture, smooth = true) },
+            // The classic app rounds the picture's corners off. No figure has anything in
+            // them, which a test looks at (tests/v2/real.spec.cjs), so nothing is cut here:
+            // a picture cut to a round corner would be a kind of drawing of its own (Kept.kt).
+            .drawBehind { if (picture != null) drawPicture(picture, exercise) },
     )
 }
 
@@ -557,7 +522,7 @@ private fun Stepper(
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         if (steppers) LargeRound(plus = false, sayLess, look, onLess)
         Column(Modifier.widthIn(min = 96.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            BasicText(number, Modifier.lineOf(62.dp), style = look.type.counter, maxLines = 1)
+            LargeNumber(number, line = 62.dp, look.type.counter)
             Spacer(Modifier.height(4.dp))
             Label(label, look.type.counterLabel)
         }
@@ -591,42 +556,9 @@ private fun Clock(countdown: Countdown, look: Look, onTap: () -> Unit) {
             .semantics { contentDescription = PlayerWords.SAY_PAUSE },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BasicText(countdown.text, Modifier.lineOf(65.1.dp), style = if (countdown.paused) look.type.clockPaused else look.type.clock, maxLines = 1)
+        LargeNumber(countdown.text, line = 65.1.dp, if (countdown.paused) look.type.clockPaused else look.type.clock)
         Label(countdown.label, look.type.clockLabel)
     }
-}
-
-/**
- * A line of the height CSS gives it, where that is less than the letters
- * need: the classic app writes its large numbers in a line as high as the
- * font's size (`line-height: 1`), and the letters reach over it above and
- * below. A text of Compose is never lower than its font, so the text keeps
- * its own height and stands in the middle of the room it is given here.
- */
-private fun Modifier.lineOf(height: Dp) = layout { measurable, constraints ->
-    val text = measurable.measure(constraints)
-    val line = height.roundToPx()
-    layout(text.width, line) { text.place(0, (line - text.height) / 2) }
-}
-
-/** The small words under a number, drawn in capitals. A screen reader is told them as they are written. */
-@Composable
-private fun Label(words: String, style: TextStyle) {
-    Words(words.uppercase(), style, Modifier.clearAndSetSemantics { text = AnnotatedString(words) }, maxLines = 1)
-}
-
-/** The large button at the foot of the card, and the one on the page after the last exercise. */
-@Composable
-private fun WideButton(words: String, look: Look, onTap: () -> Unit) {
-    BasicText(
-        words,
-        Modifier
-            .widthIn(max = 520.dp).fillMaxWidth()
-            .clickable(interactionSource = null, indication = Shrunk985, role = Role.Button, onClick = onTap)
-            .field(look.c.accent, 16.dp)
-            .padding(15.dp),
-        style = look.type.done, maxLines = 1,
-    )
 }
 
 /** The page after the last exercise of a list: how many of them have a set today, and the way back. */

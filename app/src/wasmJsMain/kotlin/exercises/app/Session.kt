@@ -9,6 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import exercises.core.App
 import exercises.core.Clock
+import exercises.core.RoutineEngine
 import exercises.core.Screens
 import exercises.core.ScrollMemory
 import exercises.core.json.JsonString
@@ -71,6 +72,20 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         // one that leads to a chime: a countdown that runs out, a list that is done.
         effects.sound.prime()
         app.grid.open(exercise)
+    }
+
+    /** How far the Routine screen is scrolled. Its three pages have one place between them, as in the classic app. */
+    val routinePlace = ScrollState(0)
+
+    /**
+     * A tap on a button of the routine, on its screen or in the bar at the
+     * foot. Every one of them can lead to a chime, and a browser lets a page
+     * start its sound inside a touch.
+     */
+    fun routine(tap: RoutineEngine.() -> Unit) {
+        if (measuring) return
+        effects.sound.prime()
+        app.routine.tap()
     }
 
     /**
@@ -181,10 +196,16 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
      */
     suspend fun scrollTest(density: Float) {
         if (measuring) return
-        // The grid lies under the player, and a countdown may be running there.
-        // The Diagnostics screen comes back and says why nothing was measured.
-        if (app.player.state.value != null) {
-            Shell.report("notNow", "\"Close the player first. The scroll test runs on the grid under it.\"")
+        // The grid lies under the player, and a countdown may be running there. A série that
+        // is live keeps its own screen, because the bar holds no tabs then. The Diagnostics
+        // screen comes back and says why nothing was measured.
+        val inTheWay = when {
+            app.player.state.value != null -> "Close the player first. The scroll test runs on the grid under it."
+            app.routine.state.value != null -> "End the série first. The scroll test runs on the Exercises screen."
+            else -> null
+        }
+        if (inTheWay != null) {
+            Shell.report("notNow", "\"$inTheWay\"")
             doing("not now")
             doing("")
             return

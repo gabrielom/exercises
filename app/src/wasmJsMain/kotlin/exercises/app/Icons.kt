@@ -47,6 +47,11 @@ internal object Icons {
     val back = Icon("M15 5l-7 7 7 7", lineWidth = 2.4f)
     val pencil = Icon("M17 3a2.8 2.8 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5z")
 
+    // The routine's, in the bar at the foot. The two signs on the round button are filled and have no line.
+    val skip = Icon("M9 5l7 7-7 7", lineWidth = 2.4f)
+    val pause = Icon("", filled = "M7 5h3.6v14H7zM13.4 5H17v14h-3.6z")
+    val play = Icon("", filled = "M8 5.5v13l11-6.5z")
+
     /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
     val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 

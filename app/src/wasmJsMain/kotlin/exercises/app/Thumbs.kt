@@ -1,9 +1,14 @@
 package exercises.app
 
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.decodeToImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.layout.onSizeChanged
 import exercises.core.Catalog
 import exercises.platform.Files
 import exercises.platform.Shell
@@ -11,15 +16,28 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.Codec
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorSpace
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.ImageInfo
+import org.jetbrains.skia.impl.use
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The small pictures of the grid.
+ * The small pictures of the grid, and of the row of what comes next.
  *
- * A thumbnail is 320 pixels square and 0.4 MB once it is decoded, so the app
- * decodes the ones that are on the screen and keeps a few screens of them.
- * Milestone 0 measured 250 MiB for all 122 figures at their full size, and a
- * phone ends a page that takes that much.
+ * Each is decoded exactly as large as its place on the screen. So a pixel of
+ * the picture is a pixel of the screen, and none is passed over or stretched
+ * (docs/rewrite/M4.md, "A figure made smaller"). The files hold 480 pixels a
+ * side (tools/thumbnails.mjs), as many as a tile of a large phone has.
+ *
+ * The app decodes the ones that are on the screen and keeps a few screens of
+ * them. Milestone 0 measured 250 MiB for all 122 figures at their full size,
+ * and a phone ends a page that takes that much.
  *
  * Decoding is done on the one thread there is, so it is done one picture to
  * a frame: a row that scrolls into view gets its pictures over the next
@@ -40,8 +58,11 @@ internal class Thumbs {
     private val files = HashMap<String, ByteArray>()
     private val fetching = HashSet<String>()
 
-    /** The exercises whose tiles are on the screen now, or about to be. */
-    private val showing = HashSet<String>()
+    /** How large the file of an exercise holds its picture, for those that were decoded. */
+    private val whole = HashMap<String, Int>()
+
+    /** The exercises whose tiles are on the screen now, or about to be, each with how large the tile draws it: pixels a side. */
+    private val showing = HashMap<String, Int>()
 
     /** Every exercise that was ever shown, the one shown last at the end. */
     private val order = LinkedHashSet<String>()
@@ -52,15 +73,23 @@ internal class Thumbs {
     private var missing = 0
     private var reported = ""
 
-    /** The picture of an exercise, or null while there is none to draw. */
+    /** The picture of an exercise, or null while there is none to draw. It can be of another size for a moment, when the tile has just changed its own. */
     fun picture(exercise: String): ImageBitmap? = pictures[exercise]
 
-    /** A tile of this exercise is on the screen, or the grid is getting it ready. */
-    fun shows(exercise: String) {
-        showing += exercise
+    /** A tile of this exercise is on the screen, or the grid is getting it ready, and its figure is to be [side] pixels large there. */
+    fun shows(exercise: String, side: Int) {
+        if (side <= 0) return
+        showing[exercise] = side
         order.remove(exercise)
         order += exercise
-        if (exercise !in pictures) wake.trySend(Unit)
+        if (!fits(exercise)) wake.trySend(Unit)
+    }
+
+    /** Whether the picture that is held is the one to draw: as large as its place, or as large as the file has it. */
+    private fun fits(exercise: String): Boolean {
+        val held = pictures[exercise]?.width ?: return false
+        val side = showing[exercise] ?: return true
+        return held == side || held < side && held == whole[exercise]
     }
 
     /** The tile has left the screen. Its picture stays for a while, in case it comes back. */
@@ -86,8 +115,8 @@ internal class Thumbs {
      */
     suspend fun serve(): Unit = coroutineScope {
         while (true) {
-            for (exercise in showing) {
-                if (exercise in pictures || exercise in files || exercise in fetching) continue
+            for (exercise in showing.keys) {
+                if (exercise in files || exercise in fetching) continue
                 val address = address(exercise) ?: continue
                 fetching += exercise
                 launch {
@@ -99,7 +128,7 @@ internal class Thumbs {
                     wake.trySend(Unit)
                 }
             }
-            val next = order.lastOrNull { it in showing && it !in pictures && it in files }
+            val next = order.lastOrNull { it in showing && it in files && !fits(it) }
             if (next == null) {
                 if (fetching.isEmpty()) report()
                 wake.receive()
@@ -113,9 +142,15 @@ internal class Thumbs {
 
     private fun decode(exercise: String) {
         val bytes = files[exercise] ?: return
+        val side = showing[exercise] ?: return
         val before = Shell.sinceStartMs()
         try {
-            pictures[exercise] = bytes.decodeToImageBitmap()
+            pictures[exercise] = Data.makeFromBytes(bytes).use { data ->
+                Codec.makeFromData(data).use { file ->
+                    whole[exercise] = file.size.x
+                    file.square(min(side, file.size.x))
+                }
+            }
             decoded++
         } catch (e: CancellationException) {
             throw e
@@ -129,13 +164,26 @@ internal class Thumbs {
         letGo()
     }
 
-    /** Lets go of the pictures that were shown longest ago, down to [KEPT], and of none that is on the screen. */
+    /**
+     * The picture as a square of so many pixels a side. A file of this kind can
+     * be read at any smaller size, and each pixel is then the mean of all that it covers.
+     */
+    private fun Codec.square(side: Int): ImageBitmap {
+        val picture = Bitmap()
+        check(picture.allocPixels(ImageInfo(side, side, ColorType.N32, ColorAlphaType.PREMUL, ColorSpace.sRGB))) { "no room for $side × $side pixels" }
+        readPixels(picture)
+        // A picture that may still change is handed to the graphics card again at every frame.
+        picture.setImmutable()
+        return picture.asComposeImageBitmap()
+    }
+
+    /** Lets go of the pictures that were shown longest ago, down to [MOST_PIXELS] together, and of none that is on the screen. */
     private fun letGo() {
-        if (pictures.size <= KEPT) return
+        var pixels = pictures.values.sumOf { it.width * it.height }
         val oldest = order.iterator()
-        while (pictures.size > KEPT && oldest.hasNext()) {
+        while (pixels > MOST_PIXELS && oldest.hasNext()) {
             val exercise = oldest.next()
-            if (exercise !in showing) pictures.remove(exercise)
+            if (exercise !in showing) pictures.remove(exercise)?.let { pixels -= it.width * it.height }
         }
     }
 
@@ -151,7 +199,22 @@ internal class Thumbs {
     }
 
     companion object {
-        /** How many decoded pictures are kept: a few screens of the widest grid, about 25 MB. */
-        const val KEPT = 60
+        /** 32 MB of decoded pictures are kept: five screens of a phone, three of a tablet. */
+        const val MOST_PIXELS = 8_000_000
     }
+}
+
+/**
+ * The small picture of an exercise, as large as fits. Its size is what it is
+ * decoded for. Whoever shows it says when it has gone ([Thumbs.hides]). It
+ * says nothing that the name under it does not say, so a screen reader is not
+ * told of it.
+ */
+@Composable
+internal fun Thumb(exercise: String, thumbs: Thumbs, modifier: Modifier) {
+    Spacer(
+        modifier
+            .onSizeChanged { thumbs.shows(exercise, min(it.width, it.height)) }
+            .drawBehind { thumbs.picture(exercise)?.let { drawPicture(it) } },
+    )
 }

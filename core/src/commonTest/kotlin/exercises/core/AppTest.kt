@@ -133,6 +133,23 @@ class AppTest {
         assertNull(app.history.page.value)
     }
 
+    @Test fun thePlayerHasGoneBeforeTheScreenUnderItIsDrawnAgain() {
+        val rig = AppRig()
+        rig.classic.logSet(set("pull-up"))
+        lateinit var app: App
+        val gone = ArrayList<Boolean>()
+        // The names of the months are asked for while the screen is drawn.
+        val watching = object : Language by English {
+            override fun month(day: CalendarDay) = English.month(day).also { gone += app.player.state.value == null }
+        }
+        app = with(rig) { App(storage, clock, device, playerFx.effects, routineFx.effects, language = watching) }
+        app.screens.show(Screens.HISTORY)
+        app.player.open(listOf("push-up"), 0)
+        gone.clear()
+        app.player.close()
+        assertTrue(gone.isNotEmpty() && gone.all { it }, "a player still stood over the screen as it was drawn: $gone")
+    }
+
     @Test fun backInViewHistoryShowsWhatTheClassicAppLoggedMeanwhile() {
         val rig = AppRig()
         rig.classic.logSet(set("pull-up"))

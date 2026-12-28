@@ -167,13 +167,13 @@ const js_code = {
                 setTimeout(function () { throw error }, 0);
             }
          },
+    'exercises.platform.jsEvery' : (ms, block) => setInterval(() => { block(); }, ms),
+    'exercises.platform.jsStop' : (id) => clearInterval(id),
     'exercises.platform.jsNow' : () => Date.now(),
     'exercises.platform.jsLocalDay' : (ms) => (() => {
             const d = new Date(ms), two = n => String(n).padStart(2, '0');
             return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
         })(),
-    'exercises.platform.jsEvery' : (ms, block) => setInterval(() => { block(); }, ms),
-    'exercises.platform.jsStop' : (id) => clearInterval(id),
     'exercises.platform.jsNewContext' : () => (() => {
             try {
                 const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -290,17 +290,17 @@ const js_code = {
             }
         })(),
     'exercises.platform.jsOnPop' : (block) => void globalThis.addEventListener('popstate', () => { block(); }),
-    'exercises.platform.jsOnBackInView' : (block) => (() => {
-            const look = () => { if (globalThis.document.visibilityState === 'visible') block(); };
-            globalThis.document.addEventListener('visibilitychange', look);
-            globalThis.addEventListener('pageshow', e => { if (e && e.persisted) look(); });
-        })(),
     'exercises.platform.jsInView' : () => globalThis.document.visibilityState === 'visible',
     'exercises.platform.jsOnAway' : (block) => (() => {
             globalThis.document.addEventListener('visibilitychange', () => {
                 if (globalThis.document.visibilityState !== 'visible') block();
             });
             globalThis.addEventListener('pagehide', () => { block(); });
+        })(),
+    'exercises.platform.jsOnBackInView' : (block) => (() => {
+            const look = () => { if (globalThis.document.visibilityState === 'visible') block(); };
+            globalThis.document.addEventListener('visibilitychange', look);
+            globalThis.addEventListener('pageshow', e => { if (e && e.persisted) look(); });
         })(),
     'exercises.platform.jsSafeBottom' : () => (() => {
             const probe = globalThis.document.createElement('div');

@@ -25,6 +25,7 @@
 //   <folder>/viewer.jsonl.gz   cases on the image viewer: another tenth of --cases
 //   <folder>/routine.jsonl.gz  cases on the Routine screen: another tenth of --cases
 //   <folder>/history.jsonl.gz  cases on the History screen: another tenth of --cases
+//   <folder>/settings.jsonl.gz  cases on Settings: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
@@ -33,6 +34,7 @@
 //   <folder>/export-viewer.jsonl.gz  only with --export: the image viewer, starting from that backup file
 //   <folder>/export-routine.jsonl.gz  only with --export: the Routine screen, starting from that backup file
 //   <folder>/export-history.jsonl.gz  only with --export: the History screen, starting from that backup file
+//   <folder>/export-settings.jsonl.gz  only with --export: Settings, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
 //                              targets that cannot read files (WebAssembly), and the
@@ -218,6 +220,7 @@ await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall('P', Math.min(
 await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall('V', Math.min(8, Math.ceil(gridCases / 10)), 30000) });
 await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min(20, Math.ceil(gridCases / 10)), 30000) });
 await family('L', gridCases, 'history.jsonl.gz', { keep: keepSmall('L', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
+await family('D', gridCases, 'settings.jsonl.gz', { keep: keepSmall('D', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
@@ -228,6 +231,7 @@ if (exportFile) {
   await family('W', 40, 'export-viewer.jsonl.gz', { fromBackup });
   await family('T', 40, 'export-routine.jsonl.gz', { fromBackup });
   await family('K', 40, 'export-history.jsonl.gz', { fromBackup });
+  await family('F', 40, 'export-settings.jsonl.gz', { fromBackup });
 }
 helpers.end();
 

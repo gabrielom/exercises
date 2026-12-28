@@ -1,6 +1,8 @@
 package exercises.core
 
+import exercises.core.fakes.FakeClipboard
 import exercises.core.fakes.FakeClock
+import exercises.core.fakes.FakeFiles
 import exercises.core.fakes.FakeHistory
 import exercises.core.fakes.FakeZone
 import exercises.core.fakes.MemoryStorage
@@ -102,7 +104,12 @@ internal class DiffReplay(line: String) {
     private lateinit var player: PlayerEngine
     private lateinit var routine: RoutineEngine
     private lateinit var history: HistoryEngine
+    private lateinit var settings: Settings
     private lateinit var screens: Screens
+
+    /** What a backup is written to and read from, and what the setup code is copied to. */
+    private val files = FakeFiles()
+    private val clipboard = FakeClipboard()
 
     /** The classic app's position on a page is a number of pixels. */
     private lateinit var scroll: ScrollMemory<Double>
@@ -264,7 +271,7 @@ internal class DiffReplay(line: String) {
         if (error != wantError) return "the classic app ${wantError?.let { "threw $it" } ?: "did not throw"}, the core ${error?.let { "threw $it" } ?: "did not"}"
 
         val want = op["k"] as? JsonObject ?: JsonObject.EMPTY
-        for (key in before.keys + storage.map.keys) {
+        for (key in before.keys + storage.map.keys + want.entries.map { it.key }) {
             val now = storage.map[key]
             if (now == before[key]) {
                 if (key in want) return "\"$key\" did not change, and in the classic app it did"
@@ -286,7 +293,9 @@ internal class DiffReplay(line: String) {
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
 
-        val wantSaid = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
+        // What is wrong with a file that is no JSON, a browser says in its own words. v2 says of it what it says of any file that is no backup.
+        val wantSaid = (op["say"] as? JsonArray)?.items?.map { said -> (said as JsonString).value.let { if (it == NO_JSON) "Import failed: Not an Exercises backup file" else it } } ?: emptyList()
+        if (NO_JSON in (op["say"] as? JsonArray)?.items.orEmpty().map { (it as JsonString).value }) reached += "a file that is no JSON"
         val nowSaid = said.map(DiffText::short)
         if (nowSaid != wantSaid) return "the core said $nowSaid, and the classic app said $wantSaid"
 
@@ -541,16 +550,97 @@ internal class DiffReplay(line: String) {
     }
 
     /** What lies over the screens, as the app counts it (App.kt). */
-    private fun over(): List<Layer> = history.over() + player.over()
+    private fun over(): List<Layer> = history.over() + player.over() + settings.questions.over()
 
     private fun openDayOf(page: HistoryPage?): DayRow? = ((page as? LogPage)?.list as? RecentDays)?.days?.firstOrNull { it.open != null }
+
+    /**
+     * A tap on a button of Settings, and what the case says came of it: the
+     * question's answer, the file that was chosen, what the clipboard did.
+     * Gives back what left the app, as tapSettings of tools/diff/cases.mjs
+     * does.
+     */
+    private fun tapSettings(act: String, op: JsonObject): String? {
+        files.out.clear()
+        clipboard.holds = null
+        clipboard.takes = (op["board"] as? JsonString)?.value != "refuses"
+        when (act) {
+            "export" -> settings.export()
+            "import" -> settings.import()
+            "reset-weights" -> settings.resetWeights()
+            "reset" -> settings.reset()
+            "theme-set" -> settings.choose(text(op, "to"))
+            "sync-code" -> settings.toggleCode()
+            else -> settings.copyCode()
+        }
+        val question = settings.questions.state.value
+        if (op["absent"] != null) {
+            check(files.out.isEmpty() && !files.open && question == null && clipboard.holds == null) { "a tap on \"$act\", which is not on the page, did something" }
+            return null
+        }
+        check(files.open == (act == "import")) { "a tap on \"$act\" " + if (files.open) "opened the list of files" else "opened no list of files" }
+        check((question != null) == ("yes" in op)) { "a tap on \"$act\" " + if (question != null) "asked \"${question.text}\"" else "asked nothing" }
+        check(question == null || settings.busy && over().last().name == "question") { "the question does not lie on top" }
+        if (act == "import") {
+            check(settings.busy) { "a new build could start while a file is chosen" }
+            val file = op["file"]
+            if (file is JsonString) files.choose(file.value) else files.chooseNone()
+        }
+        if (question != null) if (op["yes"] == JsonBool.TRUE) settings.questions.yes() else settings.questions.no()
+        check(!settings.busy) { "Settings stay busy after \"$act\"" }
+        noteWhatCameOfIt(act, op)
+        return when (act) {
+            "export" -> files.out.single().let { (name, text) -> DiffText.short(Json.stringify(JsonArray(listOf(JsonString(name), JsonString(text))))) }
+            "sync-code", "sync-code-copy" -> clipboard.holds ?: "nothing"
+            else -> question?.text
+        }
+    }
+
+    /** What the classic app said came of a tap in Settings, for the count of what the cases reach ([reached]). */
+    private fun noteWhatCameOfIt(act: String, op: JsonObject) {
+        val said = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value }.orEmpty()
+        fun note(what: String, holds: Boolean) { if (holds) reached += what }
+        note("a backup that came in", "Backup imported" in said)
+        note("a file that is no backup", "Import failed: Not an Exercises backup file" in said)
+        note("a list of files that was closed", act == "import" && op["file"] !is JsonString)
+        note("weight changes that were cleared", said.any { it.startsWith("Cleared ") })
+        note("no weight change to clear", "Nothing to clear" in said)
+        note("all data reset", "Data reset" in said)
+        note("a question answered no", op["yes"] == JsonBool.FALSE)
+        note("a setup code that was copied", said.any { it.startsWith("Setup code copied") })
+        note("a setup code that could not be copied", said.any { it.startsWith("Clipboard unavailable") })
+    }
+
+    /** The same as [noteWhatHistoryShows], for Settings. */
+    private fun noteWhatSettingsShow(page: SettingsPage, note: (String, Boolean) -> Unit) {
+        note("Settings", true)
+        note("Settings with a single set logged", page.sets == "1 set")
+        note("Settings with no set logged", page.sets == "0 sets")
+        note("Settings with a mark in the number of sets", "," in page.sets)
+        note("a theme that is none of the three", page.theme == null)
+        when (val card = page.sync) {
+            is SyncSetup -> note("Settings of a device that does not sync", true)
+            is SyncStatus -> {
+                note("Settings of a device that syncs", true)
+                note("the setup code", card.code != null)
+                note("a device that syncs with no other", card.devices.size == 1)
+                note("no list of devices", card.devices.isEmpty())
+                note("three devices and more", card.devices.size > 2)
+                note("two devices of one name", card.devices.any { it.name.endsWith(" 2") })
+                note("a list of devices without this one", card.devices.isNotEmpty() && card.devices.none { it.self })
+                val agos = listOf(card.synced) + card.devices.map { it.seen }
+                for (ago in listOf("never", "just now", " min ago", " h ago")) note("synced or seen: ${ago.trim()}", agos.any { it.endsWith(ago) })
+                note("synced or seen on a day in figures", agos.any { '/' in it })
+            }
+        }
+    }
 
     /** What came about on the History screen, of the things its cases are bent towards ([reached]). Asked of each page once, when it is drawn. */
     private fun noteWhatHistoryShows(page: HistoryPage) {
         fun note(what: String, there: Boolean = true) { if (there) reached += what }
         val log = when (page) {
             is EmptyHistory -> return note("nothing logged at all")
-            is SettingsPage -> return note("Settings")
+            is SettingsPage -> return noteWhatSettingsShow(page, ::note)
             is LogPage -> page
         }
         note("a weight total that is no number", log.added == "NaN")
@@ -717,18 +807,20 @@ internal class DiffReplay(line: String) {
             player = PlayerEngine(store, rules, clock, fx.effects, toast)
             player.viewer.window(windowW, windowH)
             routine = RoutineEngine(store, clock, fx.effects, toast)
-            history = HistoryEngine(store, clock, English, fx, toast)
+            theme = Theme(store, toast)
+            settings = Settings(store, clock, English, toast, theme, files, clipboard)
+            history = HistoryEngine(store, clock, English, fx, toast, settings)
             // As the app does it (App.kt).
             player.closed = history::redraw
             // A page that is opened again remembers nothing of where it was. As the app does it: the routine and the History screen hear when theirs comes on.
             screens = Screens(routine, history)
             scroll = ScrollMemory(screens, 0.0)
             grid = Grid(screens, store, rules, player)
-            theme = Theme(store, toast)
             // As the app does it (App.kt): the trail hears of what comes on and goes, and of a browser that has walked.
             wayBack = WayBack(trail, clock, ::over)
             player.comeOrGone = wayBack::settle
             history.comeOrGone = wayBack::settle
+            settings.questions.comeOrGone = wayBack::settle
             history.openPlayer = player::open
             trail.went = { wayBack.went() }
             wayBack.settle()
@@ -1010,6 +1102,8 @@ internal class DiffReplay(line: String) {
                 "swipe" -> if (op["absent"] == null) return pull(op)
                 // The tap that the classic app swallows after a finger's pull. Nothing here swallows one, so there is none to make.
                 "lost" -> reached += "a tap that the classic app swallowed"
+                // The buttons of Settings.
+                "export", "import", "reset-weights", "reset", "theme-set", "sync-code", "sync-code-copy" -> if (op["absent"] == null || !covered) return tapSettings(act, op)
                 // The sheet of an exercise: its cross and a tap beside its card, which are one to the core, a tap on the card itself, its two buttons.
                 "sclose", "sbeside" -> history.closeSheet()
                 "scard" -> {}
@@ -1269,7 +1363,7 @@ internal class DiffReplay(line: String) {
     private fun historyPage(page: HistoryPage): JsonArray {
         val things = ArrayList<JsonValue>()
         val w = HistoryWords
-        if (page is SettingsPage) return JsonArray(listOf(thing("settings")))
+        if (page is SettingsPage) return settingsPage(page)
         things += thing("head", w.TITLE, w.SAY_THEME, w.SAY_SETTINGS)
         if (page !is LogPage) return JsonArray(things + thing("nothing", w.NOTHING, w.NOTHING_TAP, w.DONE, w.NOTHING_OR))
 
@@ -1316,6 +1410,48 @@ internal class DiffReplay(line: String) {
         return JsonArray(things)
     }
 
+    /**
+     * Everything in Settings, as readSettings of tools/diff/cases.mjs reads
+     * it from the classic app's page. What stands under "About" is not among
+     * it, but for that name: there each app speaks of itself.
+     */
+    private fun settingsPage(page: SettingsPage): JsonArray {
+        val w = SettingsWords
+        val things = ArrayList<JsonValue>()
+        fun button(act: String, text: String) = thing("button", act, text)
+        things += thing("settings", w.SAY_BACK, w.TITLE)
+        things += thing("lab", w.SYNC)
+        when (val card = page.sync) {
+            is SyncSetup -> {
+                w.STEPS.forEachIndexed { i, pieces -> things += JsonArray(listOf(JsonString("step"), JsonString("${i + 1}")) + pieces.map(::JsonString)) }
+                things += thing("field", w.ASKS_FOR)
+                things += button("sync-connect", w.CONNECT)
+                things += thing("fine", w.WHERE_IT_GOES)
+            }
+            is SyncStatus -> {
+                things += thing("synced", w.SYNCED + card.synced)
+                if (card.devices.isNotEmpty()) things += thing("devices", card.devices.joinToString(" · ") { it.name }, card.devices.joinToString("\n") { it.title })
+                things += thing("note", w.GIST, card.gist, w.GIST_HOLDS)
+                things += button("sync-now", w.SYNC_NOW)
+                things += thing("button", "sync-code", if (card.code != null) w.HIDE_CODE else w.SHOW_CODE, card.code != null)
+                things += button("sync-off", w.DISCONNECT)
+                card.code?.let {
+                    things += thing("code", w.CODE_HELP, it)
+                    things += button("sync-code-copy", w.COPY)
+                }
+                things += thing("fine", w.CODE_CARE)
+            }
+        }
+        things += thing("lab", w.YOUR_DATA)
+        for ((act, row) in listOf("export" to w.EXPORT, "import" to w.IMPORT, "reset-weights" to w.RESET_WEIGHTS, "reset" to w.RESET)) {
+            things += thing("row", act, row.title, row.help, if (act == "export") page.sets else "", row.danger)
+        }
+        things += thing("lab", w.APPEARANCE)
+        things += JsonArray(listOf<JsonValue>(JsonString("themes"), JsonString(w.SAY_THEMES)) + w.THEMES.map { (theme, name) -> thing(theme, name, theme == page.theme) })
+        things += thing("lab", w.ABOUT)
+        return JsonArray(things)
+    }
+
     /** How long the classic app's ring is: a circle of radius 78. */
     private val RING = 2 * PI * 78
 
@@ -1343,6 +1479,9 @@ internal class DiffReplay(line: String) {
     private fun zone(name: String): FakeZone = zones[name] ?: error("the fixture holds no time zone called $name")
 
     private companion object {
+        /** What tools/diff/cases.mjs writes for the message about a file that is no JSON. */
+        const val NO_JSON = "Import failed: (the browser's own words)"
+
         val zones: Map<String, FakeZone> by lazy { DiffFixture.zones.associate(FakeZone::read) }
     }
 

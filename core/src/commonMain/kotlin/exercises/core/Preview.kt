@@ -57,6 +57,13 @@ class Preview(private val storage: Storage, private val store: Store, private va
 
         const val FORMAT = 1
 
+        /**
+         * What is said before all of the preview's data are deleted: the note
+         * goes with them, and so the next start takes the classic app's in
+         * again.
+         */
+        const val ON_RESET = "This empties the preview only. The classic app keeps its data, and v2 takes that in again the next time it opens."
+
         /** Merged into the preview's own. */
         val MERGED = listOf("log", "deleted", "prefs", "wlog")
 

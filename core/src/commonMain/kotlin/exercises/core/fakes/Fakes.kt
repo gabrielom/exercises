@@ -2,6 +2,7 @@ package exercises.core.fakes
 
 import exercises.core.Calendar
 import exercises.core.CalendarDay
+import exercises.core.Clipboard
 import exercises.core.Clock
 import exercises.core.DeviceIdentity
 import exercises.core.Effects
@@ -11,6 +12,7 @@ import exercises.core.PageHistory
 import exercises.core.Sound
 import exercises.core.Storage
 import exercises.core.StorageException
+import exercises.core.UserFiles
 import exercises.core.WakeLock
 
 /**
@@ -140,6 +142,59 @@ class RecordingEffects : Sound, Haptics, WakeLock {
 
     /** What was recorded since the last call. */
     fun take(): List<String> = log.toList().also { log.clear() }
+}
+
+/** The user's files: what went out is kept, and the list to choose from stays open until a test chooses. */
+class FakeFiles : UserFiles {
+    /** Every file that went out, each as its name and its text. */
+    val out = ArrayList<Pair<String, String>>()
+
+    /** The folder in which the device says it puts a file. Null for a browser, which does not say. */
+    var folder: String? = null
+
+    /** Why nothing goes out, or null: it does. */
+    var refuses: String? = null
+
+    private class Asked(val chosen: (String) -> Unit, val none: () -> Unit, val failed: (String) -> Unit)
+
+    private var asked: Asked? = null
+
+    /** The list of files is open. */
+    val open: Boolean get() = asked != null
+
+    override fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit) {
+        refuses?.let { return failed(it) }
+        out += name to text
+        saved(folder?.let { "$it/$name" })
+    }
+
+    override fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit) {
+        asked = Asked(chosen, none, failed)
+    }
+
+    private fun answered(): Asked = (asked ?: error("no list of files is open")).also { asked = null }
+
+    /** The user chooses a file that holds this. */
+    fun choose(text: String) = answered().chosen(text)
+
+    /** The user closes the list, and has chosen none. */
+    fun chooseNone() = answered().none()
+
+    /** The user chooses a file that cannot be read. */
+    fun chooseUnreadable(why: String) = answered().failed(why)
+}
+
+class FakeClipboard : Clipboard {
+    /** What lies on it. */
+    var holds: String? = null
+
+    /** Whether it takes what it is given. */
+    var takes = true
+
+    override fun copy(text: String, done: (copied: Boolean) -> Unit) {
+        if (takes) holds = text
+        done(takes)
+    }
 }
 
 /**

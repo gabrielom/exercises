@@ -10,14 +10,14 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5,L1   only the cases A00012, A00040, G00003, P00008, V00002, R00005 and L00001 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5,L1,D4   only the cases A00012, A00040, G00003, P00008, V00002, R00005, L00001 and D00004 of seed 7
 //
 // With 60 cases that is the whole Corpo routine, 60 cases on the whole app
 // (family A), 30 on the Exercises screen (family G), 30 on the player
 // (family P), 30 on the image viewer (family V), 30 on the Routine screen
-// (family R) and 30 on the History screen (family L), and two cases more of
-// the Routine screen in which a série ends while a finger is on its way to
-// the bar.
+// (family R), 30 on the History screen (family L) and 30 in Settings
+// (family D), and two cases more of the Routine screen in which a série ends
+// while a finger is on its way to the bar.
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
@@ -135,6 +135,26 @@
 // nothing lies over the sheet, and nothing beside the card reaches the page
 // below. The Escape key that closes it is the browser's own.
 //
+// Settings are a page of the History screen and are read to the last word as
+// well (settingsOnThePage, and readSettings in tools/diff/cases.mjs). What
+// stands under "About" is looked at and not compared: it speaks of the build
+// that runs. A step taps their buttons with the browser's own mouse wherever
+// one is in sight (settingsTap), and most of what comes of it is real:
+//   - "Export" ends in a download. The file is read back from the disk, and
+//     its name and every character in it have to be Node's
+//   - "Import" makes the browser ask for a file. This script answers in the
+//     user's place, with a file that it has put on the disk or by closing the
+//     list again. The classic app reads the file as it reads any, and says
+//     what the browser found wrong with it in the browser's own words
+//   - a question before something is deleted is the browser's (confirm). It
+//     has to be the one that Node was asked, and is answered as the step says
+//   - a setup code that the clipboard refuses, the classic app selects in a
+//     field and has the browser copy. What is selected then is read at the
+//     browser's own copy event
+// The clipboard itself is not real. The machine has one, the cases that run
+// at the same time would share it, and whether it takes a text is for the step
+// to say. So what the page writes on it is kept for the step instead.
+//
 // The numbers of the viewer are compared as numbers. What the classic app
 // keeps of the scale and of the fingers is the same to the last digit. Where
 // the figure stands is not: the classic app measures the figure on the page,
@@ -151,15 +171,16 @@
 //     updates itself nor hands over to v2
 //   - the classic app's own start-up measurement (exdiag.classic) is written
 //     after the first frame; Node draws no frames, so that key is not compared
-//   - in the cases on the Exercises, the Routine and the History screen the
-//     page is made long enough for every position a step scrolls to. In Node a
-//     page is as long as a step needs it. A real grid of seven tiles is not,
-//     and there the browser stops at the end of the page
+//   - in the cases on the Exercises, the Routine and the History screen and
+//     in Settings the page is made long enough for every position a step
+//     scrolls to. In Node a page is as long as a step needs it. A real grid of
+//     seven tiles is not, and there the browser stops at the end of the page
 //   - and those cases scroll to whole pixels only. A phone's page stands at
 //     parts of a pixel, and so do the cases that the Kotlin core is held to,
 //     but this browser on a desktop keeps none
 // Sound, vibration and the wake lock are not compared here.
 const { chromium } = require('playwright');
+const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -178,6 +199,8 @@ const tool = name => import(pathToFileURL(path.resolve(__dirname, '..', 'tools',
 // How far the browser's figure may stand from Node's, in pixels, and how far its scale may be off as the page writes it.
 const PLACE = 0.02;
 const SCALE = 1e-4;
+// The buttons of Settings that a step taps with something ready for what they ask (settingsTap).
+const IN_SETTINGS = new Set(['export', 'import', 'reset-weights', 'reset', 'theme-set', 'sync-code', 'sync-code-copy']);
 /** Two readings of the row that lies aside. The browser writes how far with six digits. */
 const sameRow = (a, b) => (a === null || b === null ? a === b : a[0] === b[0] && a[1] === b[1] && Math.abs(a[2] - b[2]) < 1e-3 && a[3] === b[3]);
 
@@ -258,6 +281,25 @@ function setUp(arg) {
   let answer = null;
   let asked = null;
   window.prompt = (question, start) => { asked = [String(question), String(start)]; return answer; };
+
+  // The clipboard is the device's, and cases that run at the same time would share it. So a text that the app
+  // writes on it is kept for the step instead, or refused, as the step says. What it copies the old way, out of
+  // a field that it selects, the browser copies for real, and what is selected then is read here.
+  let board = null;
+  let copied = null;
+  Clipboard.prototype.writeText = async words => {
+    if (board !== 'takes it') throw new DOMException('Write permission denied.', 'NotAllowedError');
+    copied = String(words);
+  };
+  const execCommand = Document.prototype.execCommand;
+  Document.prototype.execCommand = function (...what) { return board === 'by selection' && execCommand.apply(this, what); };
+  window.addEventListener('copy', () => {
+    const field = document.activeElement;
+    copied = field.value.slice(field.selectionStart, field.selectionEnd);
+  });
+  // How often a list of files was closed with none chosen.
+  let left = 0;
+  window.addEventListener('cancel', e => { if (e.isTrusted && e.target.id === 'importFile') left++; }, true);
 
   // Everything the app says in its toast, also a message that the next one takes the place of at
   // once. The app says something by writing it into that element as its text.
@@ -386,6 +428,10 @@ function setUp(arg) {
     rawSet: (k, v) => rawSet.call(window.localStorage, k, v),
     setAnswer(a) { answer = a; asked = null; },
     get asked() { return asked; },
+    /** What the clipboard does with the next text: "takes it", "by selection" or "refuses". */
+    setBoard(does) { board = does; copied = null; },
+    get copied() { return copied; },
+    get left() { return left; },
     asDevice(ua, touch, run) { real.ua = ua; real.touch = touch; try { return run(); } finally { real.ua = null; real.touch = null; } },
     undo: {},
     viewer: {
@@ -1115,7 +1161,7 @@ function historyOnThePage() {
   // A tick that is called as a function draws the grid, on whatever screen the app is.
   if (root && root.matches('div.topbar')) return { over: root.className };
   if (view.children.length !== 1) fail(view, 'more than one thing on the History screen');
-  if (root.matches('div.settings-wrap')) return { page: [['settings']] };
+  if (root.matches('div.settings-wrap')) return { settings: true };
   if (named(root) !== 'div.history-wrap' || own(root).trim() !== '') fail(root, 'something else where the History screen belongs');
 
   const page = [];
@@ -1282,6 +1328,131 @@ function historyOnThePage() {
   }
   if (parts.length) fail(parts[0], 'more on the screen than is read');
   return { page, measured };
+}
+
+// Runs in the page: everything that stands in Settings, which are a page of the History screen. The
+// same list that readSettings of tools/diff/cases.mjs makes from the HTML in Node, made here from the
+// elements. Words are read as a browser shows them, with one blank for any white space.
+function settingsOnThePage() {
+  const root = document.querySelector('#view > div.settings-wrap');
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  const named = el => [el.localName, ...el.classList].join('.');
+  const oneLine = text => text.replace(/\s+/g, ' ');
+  /** An element is this one, says exactly this about itself (a value of null is any), and holds these elements in this order. */
+  const is = (el, name, kids, attributes = {}, words = false) => {
+    if (!el || named(el) !== name) fail(el || root, `"${el ? named(el) : 'nothing'}" stands where "${name}" belongs`);
+    const has = [...el.children].map(named).join(' ');
+    if (has !== kids) fail(el, `"${has}" stands in it where "${kids}" belongs`);
+    if (!words && own(el).trim() !== '') fail(el, 'words that are not read');
+    for (const a of el.attributes) {
+      if (a.name === 'class') continue;
+      if (!(a.name in attributes) || (attributes[a.name] !== null && attributes[a.name] !== a.value)) fail(el, `an attribute that is not read, ${a.name}="${a.value}"`);
+    }
+    for (const a of Object.keys(attributes)) if (!el.hasAttribute(a)) fail(el, `no ${a}`);
+    return [...el.children];
+  };
+  const words = (el, name, attributes = {}) => { is(el, name, '', attributes, true); return el.textContent; };
+  const drawing = el => {
+    if (named(el) !== 'svg' || !el.children.length || [...el.children].some(k => !['path', 'rect'].includes(k.localName)) || el.textContent.trim() !== '') fail(el, 'more or less than a drawing');
+  };
+  const seen = el => { if (!el.checkVisibility({ visibilityProperty: true })) fail(el, 'a button that cannot be seen'); };
+
+  if (own(root).trim() !== '') fail(root, 'words beside the settings');
+  const parts = [...root.children];
+  const next = () => { if (!parts.length) fail(root, 'the settings end too early'); return parts.shift(); };
+  const [back, title] = is(next(), 'div.h-head.back', 'button.iconbtn h2.set-title');
+  drawing(is(back, 'button.iconbtn', 'svg', { 'data-act': 'h-back', 'aria-label': null })[0]);
+  const page = [['settings', back.getAttribute('aria-label'), words(title, 'h2.set-title')]];
+  const lab = () => page.push(['lab', words(next(), 'h3.set-lab')]);
+  const button = el => {
+    if (!['button.pill.accent', 'button.pill.ghost'].includes(named(el))) fail(el, 'a button that is not known');
+    const more = el.hasAttribute('aria-expanded');
+    if (el.children.length) drawing(is(el, named(el), 'svg', { 'data-act': null, ...(more ? { 'aria-expanded': null } : {}) }, true)[0]);
+    else is(el, named(el), '', { 'data-act': null, ...(more ? { 'aria-expanded': null } : {}) }, true);
+    seen(el);
+    page.push(['button', el.dataset.act, oneLine(el.textContent).trim(), ...(more ? [{ true: 1, false: 0 }[el.getAttribute('aria-expanded')]] : [])]);
+  };
+
+  lab();
+  const sync = next();
+  if (named(sync) !== 'div.set-card.sync' || own(sync).trim() !== '' || sync.attributes.length !== 1) fail(sync, 'something else where the card about the sync belongs');
+  const card = [...sync.children];
+  if (card.length && named(card[0]) === 'ol.sync-steps') {
+    is(sync, 'div.set-card.sync', 'ol.sync-steps div.sync-form p.sync-fine');
+    if (own(card[0]).trim() !== '' || !card[0].children.length) fail(card[0], 'no steps where they belong');
+    for (const li of card[0].children) {
+      const [n, text] = is(li, 'li', 'i span');
+      // Plain and bold in turn, from a plain piece to a plain piece.
+      const pieces = [];
+      for (const node of text.childNodes) {
+        const bold = node.nodeType !== Node.TEXT_NODE;
+        if (bold === (pieces.length % 2 === 0)) { if (bold) pieces.push(''); else fail(text, 'two plain pieces side by side'); }
+        pieces.push(oneLine(bold ? words(node, 'b') : node.nodeValue));
+      }
+      if (pieces.length % 2 === 0) pieces.push('');
+      page.push(['step', words(n, 'i'), ...pieces]);
+    }
+    const [field, connect] = is(card[1], 'div.sync-form', 'input button.pill.accent');
+    is(field, 'input', '', { id: 'syncToken', type: 'password', placeholder: null, autocomplete: 'off', spellcheck: 'false' });
+    if (field.value !== '') fail(field, 'a field that somebody has written in');
+    page.push(['field', field.placeholder]);
+    button(connect);
+    page.push(['fine', oneLine(words(card[2], 'p.sync-fine'))]);
+  } else {
+    const [stat, note, buttons, ...rest] = card;
+    const [dot, says, devices] = is(stat, 'div.sync-stat', stat.children.length === 3 ? 'i.dot b span.sync-devices' : 'i.dot b');
+    is(dot, 'i.dot', '', { 'aria-hidden': 'true' });
+    page.push(['synced', words(says, 'b')]);
+    if (devices) page.push(['devices', oneLine(words(devices, 'span.sync-devices', { title: null })).trimStart(), devices.title]);
+    const [gist] = is(note, 'p.sync-note', 'code', {}, true);
+    if (note.childNodes.length !== 3 || note.childNodes[1] !== gist) fail(note, 'a line about the gist that is not known');
+    page.push(['note', oneLine(note.firstChild.nodeValue), words(gist, 'code'), oneLine(note.lastChild.nodeValue)]);
+    if (named(buttons) !== 'div.sync-btns' || own(buttons).trim() !== '') fail(buttons, 'no buttons where they belong');
+    for (const b of buttons.children) button(b);
+    if (rest.length === 2) {
+      const [fine, code, copy] = is(rest.shift(), 'div.sync-code', 'p.sync-fine div.code-out div.sync-btns');
+      seen(code);
+      page.push(['code', oneLine(words(fine, 'p.sync-fine')), words(code, 'div.code-out', { id: 'setupCode' })]);
+      button(is(copy, 'div.sync-btns', 'button.pill.accent')[0]);
+    }
+    if (rest.length !== 1) fail(sync, 'more on the card about the sync than is read');
+    page.push(['fine', oneLine(words(rest[0], 'p.sync-fine'))]);
+  }
+
+  lab();
+  const data = next();
+  if (named(data) !== 'div.set-card' || own(data).trim() !== '') fail(data, 'something else where the rows about the data belong');
+  const row = el => {
+    const [ico, text, value] = is(el, 'button.set-row', el.children.length === 3 ? 'span.set-ico span.set-text span.set-val' : el.querySelector('.danger') ? 'span.set-ico.danger span.set-text' : 'span.set-ico span.set-text', { 'data-act': null });
+    const red = ico.classList.contains('danger');
+    drawing(is(ico, named(ico), 'svg')[0]);
+    const [name, help] = is(text, 'span.set-text', `b${red ? '.danger' : ''} small`);
+    seen(el);
+    return ['row', el.dataset.act, words(name, `b${red ? '.danger' : ''}`), words(help, 'small'), value ? words(value, 'span.set-val') : '', red ? 1 : 0];
+  };
+  for (const el of data.children) page.push(row(el));
+
+  lab();
+  const themes = next();
+  if (named(themes) !== 'div.setseg' || themes.getAttribute('role') !== 'group' || own(themes).trim() !== '') fail(themes, 'something else where the themes belong');
+  page.push(['themes', themes.getAttribute('aria-label'), ...[...themes.children].map(b => {
+    const on = b.classList.contains('on');
+    const name = words(b, `button${on ? '.on' : ''}`, { 'data-act': 'theme-set', 'data-theme': null, 'aria-pressed': String(on) });
+    seen(b);
+    return [b.dataset.theme, name, on ? 1 : 0];
+  })]);
+
+  // The build that runs: v2 says that in words of its own. It is looked at and not written down.
+  lab();
+  const [version, v2] = is(next(), 'div.set-card', 'div.set-row.static button.set-row');
+  is(version, 'div.set-row.static', 'span.set-text button.ghostpill', { id: 'verRow' });
+  if (row(v2)[1] !== 'open-v2') fail(v2, 'another row than the one to v2');
+  const report = next(), file = next();
+  if (report.id !== 'layoutDiag' || !report.hidden) fail(report, 'something else where the hidden report belongs');
+  is(file, 'input', '', { type: 'file', id: 'importFile', accept: 'application/json', hidden: '' });
+  if (parts.length) fail(parts[0], 'more in Settings than is read');
+  return { page };
 }
 
 // Runs in the page: everything that stands on the sheet of an exercise, or null while there is none.
@@ -1544,6 +1715,73 @@ async function mousePull(page, op) {
 }
 
 /**
+ * A tap on a button of Settings, and what the browser then asks for: the
+ * answer to a question, a file, or what becomes of a text for the clipboard.
+ * The browser's own mouse makes it wherever the button is in sight. `asks`
+ * holds the answer that the step has ready, gathers what is asked, and says
+ * where a file is put that the step chooses.
+ * Answers like doStep, and says whether it was the mouse.
+ */
+async function settingsTap(page, devtools, op, asks) {
+  const at = await page.evaluate(op => {
+    const buttons = [...document.querySelectorAll(`#view button[data-act="${op.act}"]`)].filter(b => op.to === undefined || b.dataset.theme === op.to);
+    if (buttons.length !== 1) return null;
+    window.__harness.setBoard(op.board ?? null);
+    const box = buttons[0].getBoundingClientRect();
+    const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
+    const hit = document.elementFromPoint(x, y);
+    return { x, y, sees: buttons[0].contains(hit), clicks: window.__harness.mouse.click, left: window.__harness.left };
+  }, op);
+  if (!at) return { missing: `the button "${op.act}" of Settings` };
+  asks.answer = op.yes ?? null;
+  const tap = async () => {
+    if (at.sees) {
+      await page.mouse.click(at.x, at.y);
+      await page.waitForFunction(n => window.__harness.mouse.click > n, at.clicks, { timeout: 5000 });
+    } else {
+      // Out of sight: the page has been scrolled. The click is handed to the page.
+      await page.evaluate(op => { [...document.querySelectorAll(`#view button[data-act="${op.act}"]`)].find(b => op.to === undefined || b.dataset.theme === op.to).click(); }, op);
+    }
+  };
+  const settle = () => page.evaluate(async () => { await window.__harness.settle(); return window.__harness.errors.splice(0); });
+  const out = { mouse: at.sees };
+  if (op.act === 'export') {
+    const [file] = await Promise.all([page.waitForEvent('download', { timeout: 5000 }), tap()]);
+    out.ret = JSON.stringify([file.suggestedFilename(), fs.readFileSync(await file.path(), 'utf8')]);
+  } else if (op.act === 'import') {
+    // The browser asks this script in place of opening its list of files, and closes the list again if it is told to.
+    await devtools.send('Page.setInterceptFileChooserDialog', { enabled: true, cancel: op.file === null });
+    const opened = new Promise((done, failed) => {
+      const late = setTimeout(() => failed(new Error('the browser opened no list of files within five seconds')), 5000);
+      devtools.once('Page.fileChooserOpened', list => { clearTimeout(late); done(list); });
+    });
+    const [list] = await Promise.all([opened, tap()]);
+    if (list.mode !== 'selectSingle') out.wrong = `the browser is asked for files the way it calls ${list.mode}`;
+    if (op.file === null) {
+      await page.waitForFunction(n => window.__harness.left > n, at.left, { timeout: 5000 });
+    } else {
+      // A file on this machine's disk, under a name that no step before had: a browser takes the same one twice for none.
+      const file = path.join(asks.files, `backup-${asks.chosen++}.json`);
+      fs.writeFileSync(file, op.file);
+      await devtools.send('DOM.setFileInputFiles', { files: [file], backendNodeId: list.backendNodeId });
+      // The app reads it in its own time and says what became of it.
+      await page.waitForFunction(() => window.__harness.said.length > 0, null, { timeout: 5000 });
+    }
+  } else {
+    await tap();
+  }
+  const late = await settle();
+  if (late.length) out.threw = late.join(' | ');
+  if (op.yes !== undefined) {
+    if (asks.asked.length !== 1 || asks.asked[0][0] !== 'confirm') out.wrong = `the page asks ${JSON.stringify(asks.asked)}, and the step has one answer ready`;
+    else out.ret = asks.asked[0][1];
+    asks.asked.length = 0;
+  }
+  if (op.board !== undefined) out.ret = await page.evaluate(() => window.__harness.copied ?? 'nothing');
+  return out;
+}
+
+/**
  * One step of a case on the image viewer that a finger, the wheel, a key or
  * the window makes, sent through the browser's own input and waited for by
  * what the page hears of it. `hands` keeps the fingers that are down: where
@@ -1745,11 +1983,12 @@ const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length
 
 async function replay(browser, c, INSIDE, read) {
   // The cases on the Exercises screen: see the top of this file for what is different in them. The
-  // cases on the Routine and the History screen scroll as well, and are given the same long page.
-  const grid = 'GRL'.includes(c.id[0]);
+  // cases on the Routine and the History screen and in Settings scroll as well, and are given the same long page.
+  const grid = 'GRLD'.includes(c.id[0]);
   // The cases on the image viewer: fingers are the browser's own, and the window is the one the case says.
   const viewer = c.id[0] === 'V';
-  const [width, height] = c.window || [390, 844];
+  // Settings are given one that shows them whole, so that the browser's own mouse finds their buttons.
+  const [width, height] = c.window || [390, c.id[0] === 'D' ? 1200 : 844];
   // The stand-in page writes days and numbers in English, and so the browser is an English one.
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height }, hasTouch: viewer, locale: 'en-US' });
   const page = await context.newPage();
@@ -1759,6 +1998,16 @@ async function replay(browser, c, INSIDE, read) {
   await devtools.send('Emulation.setTimezoneOverride', { timezoneId: c.zone });
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e)));
+  // The questions of the page that have two answers, and the answer that the step has ready. And where the files lie that a step chooses.
+  const asks = { answer: null, asked: [], files: null, chosen: 0 };
+  if (c.id[0] === 'D') {
+    asks.files = fs.mkdtempSync(path.join(os.tmpdir(), 'exercises-harness-'));
+    await devtools.send('Page.enable');
+  }
+  page.on('dialog', d => {
+    asks.asked.push([d.type(), d.message()]);
+    (asks.answer ? d.accept() : d.dismiss()).catch(() => {});
+  });
   await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid, viewer });
 
   await context.route('**/exercises/__start', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>start</title>' }));
@@ -1811,6 +2060,8 @@ async function replay(browser, c, INSIDE, read) {
   let historyBefore = null;
   const sheets = { read: 0, opened: 0, bars: 0 };
   let sheetBefore = null;
+  // What was read and done in Settings: see the line that says it at the end.
+  const settings = { synced: 0, code: 0, taps: 0, mouse: 0, out: 0, in: 0, odd: 0, closed: 0, yes: 0, no: 0, 'takes it': 0, 'by selection': 0, refuses: 0 };
   // Rows that were pulled, by the browser's own mouse or not, those that lay otherwise afterwards, and steps after which one lay aside.
   const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
   const most = { off: 0, numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
@@ -1855,6 +2106,14 @@ async function replay(browser, c, INSIDE, read) {
         if (late.length) out.threw = late.join(' | ');
       } else if (op.op === 'h' && op.act === 'swipe' && op.by === 'mouse' && !op.absent && (out = await mousePull(page, op))) {
         rows.mouse++;
+      } else if (op.op === 'h' && IN_SETTINGS.has(op.act) && !op.absent) {
+        out = await settingsTap(page, devtools, op, asks);
+        settings.taps++;
+        if (out.mouse) settings.mouse++;
+        if (op.act === 'export') settings.out++;
+        if (op.act === 'import') settings[op.file === null ? 'closed' : (op.say || []).includes('Backup imported') ? 'in' : 'odd']++;
+        if (op.yes !== undefined) settings[op.yes ? 'yes' : 'no']++;
+        if (op.board && out.ret === op.ret && (op.say || []).length) settings[op.board]++;
       } else {
         if (op.op === 'sync') { gist.content = op.remote; gist.fail = op.fail; gist.pushed = []; }
         if (op.rnd !== undefined) await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
@@ -1878,6 +2137,12 @@ async function replay(browser, c, INSIDE, read) {
       for (const [k, v] of Object.entries(op.k || {})) { if (v === null) expected.delete(k); else expected.set(k, v); }
       const seen = await page.evaluate(look);
       const where = `step ${index} (${op.op}${op.act ? ' ' + op.act : ''})`;
+      if (asks.asked.length) { problem = `${where}: the page asks ${JSON.stringify(asks.asked)}, and in Node it asks nothing`; break; }
+      // Of a file that is no JSON the app says what the browser found wrong with it, in the browser's own words. A case says only that it does.
+      if (op.act === 'import' && op.op === 'h' && typeof op.file === 'string') {
+        const wrong = await page.evaluate(text => { try { JSON.parse(text); return null; } catch (e) { return `Import failed: ${e.message}`; } }, op.file);
+        if (wrong !== null && seen.standing === wrong) { seen.standing = read.NO_JSON; seen.said = seen.said.map(words => (words === wrong ? read.NO_JSON : words)); }
+      }
       if (out.threw || pageErrors.length) { problem = `${where}: the page threw ${out.threw || pageErrors.join(' | ')}`; break; }
       if (out.wrong) { problem = `${where}: ${out.wrong}`; break; }
       if (out.missing) { problem = `${where}: ${out.missing} is not on the page, and Node pressed it`; break; }
@@ -1932,6 +2197,7 @@ async function replay(browser, c, INSIDE, read) {
       let historySeen;
       try {
         historySeen = await page.evaluate(historyOnThePage);
+        if (historySeen && historySeen.settings) historySeen = await page.evaluate(settingsOnThePage);
       } catch (e) {
         problem = `${where}: the History screen holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
         break;
@@ -1943,8 +2209,10 @@ async function replay(browser, c, INSIDE, read) {
       }
       if (historySeen && historySeen.over) histories.over++;
       if (historyHere !== null) {
-        const first = historySeen.page[1] ? historySeen.page[1][0] : 'settings';
+        const first = historySeen.page[0][0] === 'settings' ? 'settings' : historySeen.page[1][0];
         histories[first === 'tile' ? (historySeen.page[1][3] ? 'weights' : 'days') : first]++;
+        if (historySeen.page.some(x => x[0] === 'synced')) settings.synced++;
+        if (historySeen.page.some(x => x[0] === 'code')) settings.code++;
         if (historySeen.page.some(x => x[0] === 'day' && x[5])) histories.open++;
         if (historyHere !== historyBefore) {
           // Once for each page: what it measured when it was drawn.
@@ -2029,28 +2297,30 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, sheets, rows, most, problem };
+  if (asks.files) fs.rmSync(asks.files, { recursive: true });
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, sheets, settings, rows, most, problem };
 }
 
 (async () => {
   const { loadClassic, INSIDE } = await tool('classic.mjs');
-  const { makeCase, readChips, readCells } = await tool('cases.mjs');
+  const { makeCase, readChips, readCells, NO_JSON } = await tool('cases.mjs');
   const classic = loadClassic();
   const browser = await chromium.launch();
   let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
   const routines = { overview: 0, serie: 0, done: 0, over: 0 };
   const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
   const sheets = { read: 0, opened: 0, bars: 0 };
+  const settings = {};
   const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
   const widths = { numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer, on the Routine screen and on the History screen.
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer, on the Routine screen, on the History screen and in Settings.
   const half = Array.from({ length: Math.round(CASES / 2) }, (_, n) => n);
   const todo = ONLY
     ? ONLY
-    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n]), ...half.map(n => ['L', n])];
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n]), ...half.map(n => ['L', n]), ...half.map(n => ['D', n])];
   // A série that ends while a finger is on its way takes the routine's buttons out of the bar, and the case says of
   // that tap that its button was absent. Few cases hold one. So a run of the usual size takes in two cases more of
   // the Routine screen: the first after its own in which that happens.
@@ -2076,7 +2346,7 @@ async function replay(browser, c, INSIDE, read) {
         const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
         kinds.set(kind, (kinds.get(kind) || 0) + 1);
       }
-      const result = await replay(browser, c, INSIDE, { readChips, readCells });
+      const result = await replay(browser, c, INSIDE, { readChips, readCells, NO_JSON });
       steps += result.steps;
       looked += result.looked;
       spoken += result.spoken;
@@ -2088,6 +2358,7 @@ async function replay(browser, c, INSIDE, read) {
       for (const k of Object.keys(routines)) routines[k] += result.routines[k];
       for (const k of Object.keys(histories)) histories[k] += result.histories[k];
       for (const k of Object.keys(sheets)) sheets[k] += result.sheets[k];
+      for (const k of Object.keys(result.settings)) settings[k] = (settings[k] || 0) + result.settings[k];
       for (const k of Object.keys(rows)) rows[k] += result.rows[k];
       for (const k of Object.keys(widths)) widths[k] += result.most[k];
       if (result.problem) {
@@ -2116,6 +2387,12 @@ async function replay(browser, c, INSIDE, read) {
     + `the weight changes ${histories.weights}, with nothing logged ${histories.nothing}, Settings ${histories.settings}. ${histories.over} times the grid stood drawn over it, and ${histories.undone} times an Undo drew it again. `
     + `${histories.rows} rows of a day were drawn, ${histories.dropped} of them with more chips than fit.`);
   console.log(`${rows.pulls} times a row of the History screen was pulled, ${rows.mouse} of them by the browser's own mouse, and ${rows.moved} times it lay otherwise afterwards. After ${rows.aside} steps a row lay aside with its delete button to be seen.`);
+  if (settings.taps) {
+    console.log(`Settings were read from their elements ${histories.settings} times, ${settings.synced} of them on a device that syncs and ${settings.code} with its setup code shown. `
+      + `Their buttons were tapped ${settings.taps} times, ${settings.mouse} of them by the browser's own mouse. ${settings.out} files were handed out and read back, ${settings.in} came in, `
+      + `${settings.odd} were refused, and ${settings.closed} times the list of files was left without one. ${settings.yes} questions were answered yes and ${settings.no} no. `
+      + `The setup code was copied by the browser ${settings['takes it']} times and out of a field ${settings['by selection']} times, and ${settings.refuses} times it could not be.`);
+  }
   console.log(`the sheet of an exercise was read from its elements ${sheets.read} times. It opened ${sheets.opened} times, ${sheets.bars} of them with the bars of a year.`);
   // A run of the usual size that never met one of the three pages, no filling without a width or no button that had gone, has not looked.
   if (!ONLY && CASES >= 60) {
@@ -2127,6 +2404,11 @@ async function replay(browser, c, INSIDE, read) {
       ['a row that lies aside', rows.aside], ['a row pulled by the browser\'s own mouse', rows.mouse],
       ['the sheet of an exercise', sheets.opened], ['the bars of a sheet', sheets.bars], ['a sheet without bars', sheets.opened - sheets.bars]]) {
       if (!n) problems.push(`no case showed ${what} on the History screen`);
+    }
+    for (const [what, n] of [['a device that syncs', settings.synced], ['the setup code', settings.code], ['a file that was handed out', settings.out], ['a file that came in', settings.in],
+      ['a file that was refused', settings.odd], ['a list of files that was left', settings.closed], ['a question answered yes', settings.yes], ['a question answered no', settings.no],
+      ['a code that was copied by the browser', settings['takes it']], ['one that was copied out of a field', settings['by selection']], ['one that could not be copied', settings.refuses]]) {
+      if (!n) problems.push(`no case showed ${what} in Settings`);
     }
     if (!gone) problems.push(`no case showed a button of the routine that had gone, among the ${GONE_AMONG} cases of the Routine screen after this run's own: look further (GONE_AMONG), or at what the cases do when a série ends`);
     for (const p of problems.filter(x => x.startsWith('no case showed'))) console.log(`FAIL  ${p}`);

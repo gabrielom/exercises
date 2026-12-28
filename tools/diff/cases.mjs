@@ -873,6 +873,24 @@ function existing(rec, k) {
   return list(rec.stored(k)).filter(e => e && typeof e === 'object');
 }
 
+/** What a file holds that somebody picks for "Import": a backup of another device, whole or in part, this device's own, or something that is none. */
+function someFile(rec, r, env) {
+  const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
+  if (kind === 'own') return rec.store.exportData();
+  if (kind === 'syntax') return r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
+  if (kind === 'foreign') return r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
+  const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
+  const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
+  for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
+    let v = null;
+    try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
+    if (kind === 'partial' && r.chance(0.4)) continue;
+    data[k] = v;
+  }
+  if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
+  return r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+}
+
 const DATA_STEPS = [
   [18, async (rec, r, env) => {
     const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
@@ -965,23 +983,7 @@ const DATA_STEPS = [
     await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
   }],
   [3, async (rec, r, env) => {
-    const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
-    let text;
-    if (kind === 'own') text = rec.store.exportData();
-    else if (kind === 'syntax') text = r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
-    else if (kind === 'foreign') text = r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
-    else {
-      const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
-      const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
-      for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
-        let v = null;
-        try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
-        if (kind === 'partial' && r.chance(0.4)) continue;
-        data[k] = v;
-      }
-      if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
-      text = r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
-    }
+    const text = someFile(rec, r, env);
     await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
   }],
   [0.7, async rec => {
@@ -1825,8 +1827,8 @@ class Reading {
 /** A piece for Reading: its parts one after another, with any white space in front of each. */
 const piece = (...parts) => new RegExp(parts.map(p => `\\s*${p}`).join(''), 'y');
 
-// A drawing that is more than paths: the theme button's and the gear's.
-const SHAPES = '<svg [^>]*>(?:\\s*<(?:path|circle) [^>]*?(?:/>|></(?:path|circle)>))+\\s*</svg>';
+// A drawing that is more than paths: the theme button's, the gear's and those in Settings.
+const SHAPES = '<svg [^>]*>(?:\\s*<(?:path|circle|rect) [^>]*?(?:/>|></(?:path|circle|rect)>))+\\s*</svg>';
 
 // The pieces of the History screen, as renderHistory, swipeRow and weightRowsHTML of js/app.js write them.
 const H = {
@@ -1876,8 +1878,8 @@ function targetParts(text) {
 
 /**
  * Everything that stands on the History screen, in the order it stands
- * there. Settings are a page of this screen that is not read yet: they are
- * [["settings"]] and nothing more.
+ * there. Settings are a page of this screen, with a list of its own: see
+ * readSettings.
  *
  *   ["head", "History", "Toggle theme", "Settings"]
  *
@@ -1915,7 +1917,7 @@ function targetParts(text) {
  */
 export function readHistory(html, inPlace = []) {
   const what = 'the History screen';
-  if (/^\s*<div class="settings-wrap">/.test(html)) return [['settings']];
+  if (/^\s*<div class="settings-wrap">/.test(html)) return readSettings(html, inPlace);
   const read = new Reading(html, what);
   read.must(HISTORY_START);
   const head = read.must(H.head);
@@ -2004,6 +2006,144 @@ export function readHistory(html, inPlace = []) {
   // browser finds none there and measures nothing, and neither can be seen.
   const measured = inPlace.map(([part, key]) => `${part} ${key}`).join(', ');
   if (measured !== '.heat-scroll i.getBoundingClientRect (), .heat-scroll.style maxHeight, .heat-scroll scrollTop') throw new Error(`${what} was changed in place in a way this does not read: ${measured}`);
+  return page;
+}
+
+// The pieces of Settings, as renderGear, dataRow, syncCardHTML and deviceListHTML of js/app.js write them.
+const SET_BUTTON = `<button class="pill (?:accent|ghost)" data-act="(?<act>[\\w-]+)"(?: aria-expanded="(?<open>true|false)")?>(?:\\s*${SHAPES})?(?<text>[^<]*)</button>`;
+const SET_FINE = '<p class="sync-fine">(?<text>[^<]*)</p>';
+const N = {
+  head: piece('<div class="settings-wrap">', '<div class="h-head back">', `<button class="iconbtn" data-act="h-back" aria-label="(?<back>[^"]*)">${SHAPES}</button>`, '<h2 class="set-title">(?<title>[^<]*)</h2>', '</div>'),
+  lab: piece('<h3 class="set-lab">(?<text>[^<]*)</h3>'),
+  sync: piece('<div class="set-card sync">'),
+  // Not connected: how to, and a field for what it takes.
+  steps: piece('<ol class="sync-steps">'),
+  step: piece('<li><i>(?<n>\\d+)</i><span>(?<text>(?:[^<]|</?b>)*)</span></li>'),
+  stepsEnd: piece('</ol>'),
+  form: piece('<div class="sync-form">', '<input id="syncToken" type="password" placeholder="(?<asks>[^"]*)" autocomplete="off" spellcheck="false">', SET_BUTTON, '</div>', SET_FINE.replace('<text>', '<fine>')),
+  // Connected: when, with whom, and through what.
+  stat: piece('<div class="sync-stat">', '<i class="dot" aria-hidden="true"></i>', '<b>(?<text>[^<]*)</b>'),
+  devices: piece('<span class="sync-devices" title="(?<title>[^"]*)">', '(?<names>[^<]*)</span>'),
+  note: piece('<p class="sync-note">(?<before>[^<]*)<code>(?<gist>[^<]*)</code>(?<after>[^<]*)</p>'),
+  buttons: piece('<div class="sync-btns">'),
+  button: piece(SET_BUTTON),
+  code: piece('<div class="sync-code">', SET_FINE, '<div class="code-out" id="setupCode">(?<code>[^<]*)</div>'),
+  fine: piece(SET_FINE),
+  close: piece('</div>'),
+  card: piece('<div class="set-card">'),
+  row: piece(`<button class="set-row" data-act="(?<act>[\\w-]+)">`, `<span class="set-ico (?<ico>danger)?">${SHAPES}</span>`,
+    '<span class="set-text"><b class="(?<bold>danger)?">(?<title>[^<]*)</b><small>(?<help>[^<]*)</small></span>', '(?:<span class="set-val">(?<value>[^<]*)</span>)?', '</button>'),
+  themes: piece('<div class="setseg" role="group" aria-label="(?<of>[^"]*)">'),
+  theme: piece('<button class="(?<on>on)?" data-act="theme-set" data-theme="(?<theme>\\w+)"\\s+aria-pressed="(?<pressed>true|false)">(?<name>[^<]*)</button>'),
+  // The build that runs is another one in v2, and so is what is said of it. It is read, so that a change to it is not passed over.
+  version: piece('<div class="set-row static" id="verRow">', '<span class="set-text"><b>Version <span class="tnum" id="appVer">…</span></b><small id="verSub">Checking…</small></span>',
+    '<button class="ghostpill" data-act="update">Check</button>', '</div>'),
+  report: piece('<div class="verline diag" id="layoutDiag" hidden>[^<]*</div>', '<input type="file" id="importFile" accept="application/json" hidden>'),
+};
+const SET_THEMES = ['auto', 'light', 'dark'];
+
+/** A text as a browser shows it: any white space is one blank. */
+const oneLine = text => text.replace(/\s+/g, ' ');
+
+/**
+ * Everything that stands in Settings, in the order it stands there:
+ *
+ *   ["settings", "Back", "Settings"]          what the way back is called, and the title
+ *   ["lab", "Sync"]
+ *
+ * with no gist to sync with:
+ *
+ *   ["step", "1", "Already synced elsewhere? ", "Copy setup code", " there, …"]      plain and bold in turn
+ *   ["field", "Setup code or ghp_… token"]    ["button", "sync-connect", "Connect"]    ["fine", text]
+ *
+ * and with one:
+ *
+ *   ["synced", "Synced 3 min ago"]
+ *   ["devices", "iPhone · Mac", "iPhone · just now · this device\nMac · 3 h ago"]     only where there are some
+ *   ["note", "Secret gist ", "g1a2b3c", " — your history only, no servers, no account."]
+ *   ["button", "sync-now", "Sync now"]    ["button", "sync-code", "Setup code", 0]    ["button", "sync-off", "Disconnect"]
+ *   ["code", text, code]    ["button", "sync-code-copy", "Copy"]                      only while it is shown, and then the 0 is a 1
+ *   ["fine", text]
+ *
+ * and then:
+ *
+ *   ["lab", "Your data"]
+ *   ["row", "export", "Export", "JSON of every set, hold and weight change", "1,234 sets", 0]      1: it deletes, and is red
+ *   ["lab", "Appearance"]
+ *   ["themes", "Theme", ["auto", "Auto", 1], ["light", "Light", 0], ["dark", "Dark", 0]]           1: the chosen one
+ *   ["lab", "About"]
+ *
+ * What stands under "About" is read and left out: it speaks of the build
+ * that runs, which v2 does in words of its own.
+ */
+function readSettings(html, inPlace) {
+  const what = 'Settings';
+  if (inPlace.length) throw new Error(`${what} were changed in place: ${JSON.stringify(inPlace)}`);
+  const read = new Reading(html, what);
+  const head = read.must(N.head);
+  const page = [['settings', head.back, head.title]];
+  const button = g => page.push(['button', g.act, oneLine(g.text).trim(), ...(g.open ? [g.open === 'true' ? 1 : 0] : [])]);
+  const lab = () => page.push(['lab', read.must(N.lab).text]);
+  const row = g => {
+    if (!!g.ico !== !!g.bold) throw new Error(`a row of ${what} is red by half: ${g.act}`);
+    page.push(['row', g.act, g.title, g.help, g.value ?? '', g.ico ? 1 : 0]);
+  };
+
+  lab();
+  read.must(N.sync);
+  if (read.may(N.steps)) {
+    for (let g = read.must(N.step); g; g = read.may(N.step)) page.push(['step', g.n, ...oneLine(g.text).split(/<\/?b>/)]);
+    read.must(N.stepsEnd);
+    const form = read.must(N.form);
+    page.push(['field', form.asks]);
+    button(form);
+    page.push(['fine', oneLine(form.fine)]);
+  } else {
+    page.push(['synced', read.must(N.stat).text]);
+    const devices = read.may(N.devices);
+    if (devices) page.push(['devices', oneLine(devices.names), devices.title.replaceAll('&quot;', '"')]);
+    read.must(N.close);
+    const note = read.must(N.note);
+    page.push(['note', oneLine(note.before), note.gist, oneLine(note.after)]);
+    read.must(N.buttons);
+    for (let g = read.must(N.button); g; g = read.may(N.button)) button(g);
+    read.must(N.close);
+    const code = read.may(N.code);
+    if (code) {
+      page.push(['code', oneLine(code.text), code.code]);
+      read.must(N.buttons);
+      button(read.must(N.button));
+      read.must(N.close);
+      read.must(N.close);
+    }
+    page.push(['fine', oneLine(read.must(N.fine).text)]);
+  }
+  read.must(N.close);
+
+  lab();
+  read.must(N.card);
+  for (let g = read.must(N.row); g; g = read.may(N.row)) row(g);
+  read.must(N.close);
+
+  lab();
+  const themes = ['themes', read.must(N.themes).of];
+  for (const theme of SET_THEMES) {
+    const g = read.must(N.theme);
+    if (g.theme !== theme || !!g.on !== (g.pressed === 'true')) throw new Error(`the themes in ${what} are not the three that are known, or one is marked by half: ${JSON.stringify(g)}`);
+    themes.push([g.theme, g.name, g.on ? 1 : 0]);
+  }
+  page.push(themes);
+  read.must(N.close);
+
+  lab();
+  read.must(N.card);
+  read.must(N.version);
+  const other = read.must(N.row);
+  if (other.act !== 'open-v2') throw new Error(`under "About" stands a row that this does not know: ${other.act}`);
+  read.must(N.close);
+  read.must(N.report);
+  read.must(N.close);
+  read.end();
   return page;
 }
 const HISTORY_START = piece('<div class="history-wrap">');
@@ -3641,6 +3781,167 @@ async function historyCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+// ————— family D: Settings —————
+
+const MINUTE = 60000;
+
+/** How long ago something was, for a line that says so: around each length at which the classic app changes its words, and well inside of each. */
+const someAgo = r => r.weighted([
+  [3, r.int(40000)], [2, 30000 + r.pick([-1, 0, 1])], [4, r.between(1, 59) * MINUTE], [2, 59.5 * MINUTE + r.pick([-1, 0, 1])], [4, r.between(1, 23) * 3600000 + r.int(3600000)],
+  [2, DAY - 30000 + r.pick([-1, 0, 1])], [3, r.between(1, 80) * DAY], [1, 400 * DAY], [1, -r.int(DAY)],
+]);
+
+/** What Settings say of sync: with whom this device syncs and when each was seen last, or nothing of it. */
+function someConnection(r, env) {
+  const out = {};
+  const me = r.chance(0.85) ? { id: `me${r.int(1e6).toString(36)}`, name: r.pick(DEVICE_NAMES) } : null;
+  if (me) out.device = me;
+  if (r.chance(0.35)) return out;
+  out.sync = { token: r.pick(['ghp_notARealToken', 'ghp_neitherIsThis0123456789']), gistId: r.pick([`${r.int(2 ** 31).toString(16)}${r.int(2 ** 31).toString(16)}`, `g${r.int(1e9).toString(16)}`, 'g1']), auto: true };
+  if (r.chance(0.95)) out.sync.lastSync = r.chance(0.12) ? 0 : env.now - someAgo(r);
+  const devices = {};
+  const add = d => { devices[d.id] = d; };
+  if (me && r.chance(0.85)) add({ ...me, seen: env.now - someAgo(r) });
+  // Several of one name are told apart by a number. A name can hold the mark that ends a title in HTML.
+  for (let n = r.weighted([[2, 0], [3, 1], [3, 2], [2, r.between(3, 6)]]); n > 0; n--) {
+    const d = { id: `d${r.int(1e6).toString(36)}`, name: r.chance(0.5) ? 'iPhone' : r.pick([...DEVICE_NAMES, 'iPad "kitchen"']) };
+    if (r.chance(0.94)) d.seen = env.now - someAgo(r);
+    add(d);
+  }
+  if (Object.keys(devices).length || r.chance(0.5)) out.devices = devices;
+  return out;
+}
+
+/** In place of what the classic app says of a file that is no JSON. It says what the browser found wrong with the text, and each browser says that in its own words. */
+export const NO_JSON = "Import failed: (the browser's own words)";
+
+const SETTINGS_ACTS = ['export', 'import', 'reset-weights', 'reset', 'theme-set', 'sync-code', 'sync-code-copy'];
+
+/** What comes after a tap on a button of Settings, before anything else is done: the answer to its question, the file that is chosen, what the clipboard does. */
+function someOutcome(rec, r, env, act) {
+  if (act === 'theme-set') return { to: r.pick(SET_THEMES) };
+  // While this device syncs, a reset of the weight changes is a matter of the gist as well: it is only asked about here.
+  if (act === 'reset-weights') return { yes: !rec.sync.connected() && r.chance(0.8) };
+  if (act === 'reset') return { yes: r.chance(0.7) };
+  // The file is chosen, or the way to it is closed again.
+  if (act === 'import') return { file: r.chance(0.9) ? someFile(rec, r, env) : null };
+  // The clipboard takes the text. Or it refuses, and the browser copies what is selected on the page, or not even that.
+  if (act === 'sync-code' || act === 'sync-code-copy') return { board: r.weighted([[6, 'takes it'], [1, 'by selection'], [2, 'refuses']]) };
+  return {};
+}
+
+/** What the browser says is wrong with a text that is no JSON, or null: it is. */
+function notJson(text) {
+  try { JSON.parse(text); return null; } catch (err) { return err.message; }
+}
+
+/**
+ * A tap on a button of Settings, with what comes of it ({@link someOutcome}).
+ * The step gives back what left the app: the file that was handed out, with
+ * its name, the question that was asked, or what the clipboard holds.
+ */
+async function tapSettings(rec, act, outcome) {
+  const op = { op: 'h', act, ...outcome };
+  return rec.step(op, async () => {
+    const w = rec.w;
+    if (!historyButtons(rec).acts.includes(act)) { op.absent = true; return undefined; }
+    Object.assign(w, {
+      confirmAnswer: outcome.yes ?? null, confirmed: [], handedOut: null, copied: null,
+      clipboard: outcome.board === 'takes it' ? 'takes it' : 'refuses', copiesSelection: outcome.board === 'by selection',
+    });
+    // The page as a whole hears the tap after the screen has: that is where a theme is chosen.
+    const view = rec.viewEl();
+    const button = { dataset: { act, ...(outcome.to ? { theme: outcome.to } : {}) } };
+    const tap = click(view, { 'button[data-act]': button, [`[data-act="${act}"]`]: button });
+    w.page.fire(view, 'click', tap);
+    w.page.fire(w.page.document, 'click', tap, ['app']);
+    await rec.classic.flush();
+    if (w.page.choosing !== (act === 'import')) throw new Error(`a tap on "${act}" ${w.page.choosing ? 'asks for a file' : 'asks for no file'}`);
+    w.page.choosing = false;
+    if (act === 'import' && outcome.file !== null) {
+      w.page.fire(view, 'change', { type: 'change', target: { id: 'importFile', files: [{ text: async () => outcome.file }] } });
+      await rec.classic.flush();
+      const wrong = notJson(outcome.file);
+      if (wrong !== null) {
+        const said = w.page.said.pop();
+        if (said !== `Import failed: ${wrong}`) throw new Error(`of a file that is no JSON the classic app says "${said}"`);
+        w.page.said.push(NO_JSON);
+      }
+    }
+    w.confirmAnswer = null;
+    if (outcome.yes !== undefined && w.confirmed.length !== 1) throw new Error(`a tap on "${act}" asks ${w.confirmed.length} questions`);
+    if (outcome.yes !== undefined) return w.confirmed[0];
+    if (act === 'export') {
+      if (w.handedOut?.type !== 'application/json' || w.blobs.size) throw new Error(`the export hands out ${JSON.stringify(w.handedOut)?.slice(0, 200)} and leaves ${w.blobs.size} addresses behind`);
+      return rec.text(JSON.stringify([w.handedOut.name, w.handedOut.text]));
+    }
+    return outcome.board === undefined ? undefined : w.copied ?? 'nothing';
+  });
+}
+
+/** One step of a case in Settings, or on the way there. */
+async function settingsStep(rec, r, env) {
+  const i = rec.inside;
+  if (i.player.open) return press(rec, { act: 'close' });
+  const roll = r.float();
+  const what = r.pick(SETTINGS_ACTS);
+  if (i.state.tab !== 'history') {
+    if (roll < 0.08) return tapSettings(rec, what, someOutcome(rec, r, env, what));
+    if (roll < 0.9) return tab(rec, 'history');
+    return rec.gridShowing() ? gridStep(rec, r, env) : passTime(rec, r);
+  }
+  const { acts } = historyButtons(rec);
+  if (!acts.includes('h-back')) {
+    if (roll < 0.06) return tapSettings(rec, what, someOutcome(rec, r, env, what));
+    if (roll < 0.14 && acts.includes('weights')) return tapHistory(rec, 'weights');
+    if (roll < 0.2) return r.weighted(DATA_STEPS)(rec, r, env);
+    return acts.includes('gear') ? tapHistory(rec, 'gear') : tab(rec, 'history');
+  }
+
+  if (roll < 0.06) return r.weighted(DATA_STEPS)(rec, r, env);
+  if (roll < 0.14) {
+    // Time goes by: "just now" is "3 min ago" once Settings are drawn again.
+    const ms = r.weighted([[3, r.between(1, 90000)], [4, r.between(1, 90) * MINUTE], [3, r.between(1, 30) * 3600000], [1, r.between(1, 60) * DAY]]);
+    await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+    return r.chance(0.7) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.17) return scrollStep(rec, r);
+  if (roll < 0.2) return tab(rec, r.pick(['history', 'exercises', 'routine']));
+  if (roll < 0.25) return tapHistory(rec, 'back');
+  // A set is logged and a sync comes in while Settings stand there: they say so at the next drawing.
+  if (roll < 0.28) return rec.step({ op: 'quickLog', ex: env.favorites[0] }, () => { i.quickLog(env.byId[env.favorites[0]]); });
+  const act = r.weighted([[7, 'export'], [11, 'import'], [7, 'reset-weights'], [3, 'reset'], [11, 'theme-set'], [acts.includes('sync-code') ? 11 : 0.8, 'sync-code'], [acts.includes('sync-code-copy') ? 12 : 0.6, 'sync-code-copy']]);
+  return tapSettings(rec, act, someOutcome(rec, r, env, act));
+}
+
+async function settingsSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    if (r.chance(0.02)) await rec.load();
+    else await settingsStep(rec, r, env);
+  }
+}
+
+async function settingsCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  const put = (k, v) => { if (v === undefined) delete rec.initial[`exercises.${k}`]; else rec.initial[`exercises.${k}`] = JSON.stringify(v); };
+  const { device, sync, devices } = someConnection(r, env);
+  put('device', device);
+  put('sync', sync);
+  put('devices', devices);
+  // One set, which is written in the singular, and more than a thousand, whose number has a mark in it.
+  const many = r.weighted([[10, null], [1.5, 1], [0.5, r.between(1000, 1100)]]);
+  if (many) {
+    const [one] = someLog(r, env, 1);
+    if (one) put('log', Array.from({ length: many }, (_, n) => ({ ...one, t: one.t - n })));
+  }
+  if (r.chance(0.5)) put('settings', r.chance(0.8) ? { theme: r.pick(SET_THEMES) } : r.pick(ODD_SETTINGS));
+  rec.w.storage.map.clear();
+  for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  await rec.load();
+  await settingsSteps(rec, r, env, r.between(20, 60));
+  return rec.finish();
+}
+
 /**
  * Every hold and rest of all four séries with the clock ticking as it does in
  * the app, four times a second. With `reloads`, the page also goes away and
@@ -3704,7 +4005,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || !!options.history || env.index % 2 === 1;
+  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || !!options.history || !!options.settings || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose, viewer: !!options.viewer });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -3730,6 +4031,7 @@ async function backupCase(classic, r, env, id, options) {
     await rec.load();
     if (options.routine) await routineSteps(rec, r, env, r.between(25, 80));
     else if (options.history) await historySteps(rec, r, env, r.between(30, 85));
+    else if (options.settings) await settingsSteps(rec, r, env, r.between(20, 60));
     else if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
     else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
@@ -3758,7 +4060,7 @@ async function madeBackup(classic, r, env) {
 
 const FAMILY_SALT = {
   S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
-  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19, L: 0x428a2f99, K: 0x71374491,
+  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19, L: 0x428a2f99, K: 0x71374491, D: 0x59f111f1, F: 0x923f82a4,
 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
@@ -3775,9 +4077,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'V') return viewerCase(classic, r, env, id, options);
   if (family === 'R') return routineCase(classic, r, env, id, options);
   if (family === 'L') return historyCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W' || family === 'T' || family === 'K') {
+  if (family === 'D') return settingsCase(classic, r, env, id, options);
+  if ('EHQWTKF'.includes(family)) {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T', history: family === 'K' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T', history: family === 'K', settings: family === 'F' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

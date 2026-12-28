@@ -22,6 +22,9 @@ package exercises.core
  *   walked it ([WayBack.went]). Without one, Back is not the app's.
  * @param language the device's own words for the days and the numbers on the
  *   History screen, or English where the app cannot write them ([orEnglish]).
+ * @param files the way to the user's own files, for a backup that goes out
+ *   and one that comes in ([Settings]).
+ * @param clipboard where the setup code of sync is copied to.
  */
 class App(
     storage: Storage,
@@ -31,6 +34,8 @@ class App(
     routineEffects: Effects,
     history: PageHistory = NoPageHistory,
     language: Language = English,
+    files: UserFiles = NoUserFiles,
+    clipboard: Clipboard = NoClipboard,
 ) {
     val toast = Toast()
     val store = Store(storage, clock, device, Preview.DATA_PREFIX)
@@ -57,27 +62,32 @@ class App(
     /** The keypad for a weight that is typed in full, which a long press on the player's weight opens. */
     val keypad: Keypad = player.keypad
     val routine = RoutineEngine(store, clock, routineEffects, toast)
+    val theme = Theme(store, toast)
+
+    /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, Preview.ON_RESET)
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
-    val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast)
+    val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
 
     /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine and the History screen hear from it when theirs comes on. */
     val screens = Screens(routine, this.history)
     val grid = Grid(screens, store, rules, player)
-    val theme = Theme(store, toast)
 
     /**
      * Back takes away what lies on top: the keypad, the figure full screen,
-     * the player, the sheet of an exercise on the History screen. It hears by
-     * itself when one of them comes on or goes, and a page says only when the
-     * browser has walked ([WayBack.went]).
+     * the player, the sheet of an exercise on the History screen, a question
+     * that Settings ask. It hears by itself when one of them comes on or
+     * goes, and a page says only when the browser has walked
+     * ([WayBack.went]).
      */
-    val wayBack = WayBack(history, clock) { this.history.over() + player.over() }
+    val wayBack = WayBack(history, clock) { this.history.over() + player.over() + settings.questions.over() }
 
     init {
         player.comeOrGone = wayBack::settle
         player.closed = this.history::redraw
         this.history.comeOrGone = wayBack::settle
+        settings.questions.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
@@ -93,14 +103,15 @@ class App(
     /**
      * Nothing is going on that a new start would take away: no exercise is
      * open in the player or on the History screen's sheet, no figure is being
-     * looked at in the viewer, no série of the routine is in its player, and
-     * no message still offers an Undo. A number that is half typed is over an
-     * open player, and so is counted with it. This is the app's answer to the
-     * shell, which starts a waiting build only when it is true.
+     * looked at in the viewer, no série of the routine is in its player, no
+     * question waits for its answer and no file is being chosen in Settings,
+     * and no message still offers an Undo. A number that is half typed is
+     * over an open player, and so is counted with it. This is the app's
+     * answer to the shell, which starts a waiting build only when it is true.
      */
     fun quiet(): Boolean =
         player.state.value == null && viewer.state.value == null && routine.state.value == null && history.sheet.value == null &&
-            toast.state.value?.undo == null
+            !settings.busy && toast.state.value?.undo == null
 
     /**
      * A countdown is running, so [tick] is wanted about four times a second,
@@ -131,15 +142,16 @@ class App(
      * browser's question's in the classic app: the digits, the point and
      * the comma type, Backspace and Delete erase, and Enter is OK, each of
      * them only when it was pressed alone. Escape is Cancel. With no keypad
-     * Escape closes the figure that is shown full screen, or else the sheet
-     * of an exercise on the History screen, and no key does anything else:
-     * the player stays, as in the classic app. Escape is taken however it was
-     * pressed, which is how the classic app takes it.
+     * Escape is a no to the question that is open, or else closes the figure
+     * that is shown full screen, or else the sheet of an exercise on the
+     * History screen, and no key does anything else: the player stays, as in
+     * the classic app. Escape is taken however it was pressed, which is how
+     * the classic app takes it.
      */
     fun keyboard(key: String, alone: Boolean): Boolean {
         val asking = keypad.state.value != null
         return when {
-            key == "Escape" -> if (asking) keypad.cancel() else viewer.escape() || history.closeSheet()
+            key == "Escape" -> if (asking) keypad.cancel() else settings.questions.no() || viewer.escape() || history.closeSheet()
             !asking || !alone -> false
             key == "Enter" -> { keypad.enter(); true }
             // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.

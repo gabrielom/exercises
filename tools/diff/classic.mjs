@@ -388,6 +388,36 @@ function historyRows() {
   };
 }
 
+// ————— a file that is handed out, and a text for the clipboard —————
+
+/** The link that the app makes for a file, gives an address and a name, and clicks: the browser then keeps the file. */
+function link(world) {
+  const a = { href: null, download: null };
+  return strict('a link that is made on the spot', {
+    get href() { return a.href; },
+    set href(address) { a.href = String(address); },
+    set download(name) { a.download = String(name); },
+    click() {
+      const blob = world.blobs.get(a.href);
+      if (!blob || !a.download || world.handedOut) throw new Error(`the app clicks a link that leads to ${blob ? 'a file' : 'nothing'} called "${a.download}"${world.handedOut ? ', and has handed out another' : ''}`);
+      world.handedOut = { name: a.download, text: blob.text, type: blob.type };
+    },
+  });
+}
+
+/** The field that holds a text for as long as it takes to copy it. */
+function textarea(page) {
+  let text = '';
+  return strict('a field that is made on the spot', {
+    get value() { return text; },
+    set value(t) { text = String(t); },
+    setAttribute(name) { if (name !== 'readonly') throw new Error(`a field that is made on the spot is given the attribute "${name}"`); },
+    style: strict('the style of a field that is made on the spot', { set cssText(_) {} }),
+    select() { page.selected = text; },
+    remove() { page.selected = null; },
+  });
+}
+
 class Page {
   constructor(world, tabBarHtml, tabBarSays, emptyIds) {
     this.world = world;
@@ -404,6 +434,10 @@ class Page {
     // The bar at the foot: what a screen reader is told it is, and whether it is marked as holding the routine's buttons.
     this.bar = { says: tabBarSays, transport: false };
     this.visibility = 'visible';
+    // The text that is selected for the clipboard.
+    this.selected = null;
+    // Whether the app has asked for a file: the hidden field in Settings was clicked.
+    this.choosing = false;
     this.ids = new Map();
     this.rows = historyRows();
     this.viewer = viewerPart(this);
@@ -422,8 +456,14 @@ class Page {
       },
       querySelector: selector => (selector === '.tabbar' ? page.tabBar : element(page, selector)),
       querySelectorAll: selector => element(page, selector),
-      createElement: tag => element(page, `<${tag}>`),
+      createElement: tag => (tag === 'a' ? link(page.world) : tag === 'textarea' ? textarea(page) : element(page, `<${tag}>`)),
       dispatchEvent: event => page.fire(page.document, event.type, event),
+      // The old way to the clipboard: what is selected on the page is copied, if the browser lets it be.
+      execCommand(what) {
+        if (what !== 'copy' || page.selected === null) throw new Error(`the app asks the page to "${what}" with ${page.selected === null ? 'nothing' : 'a text'} selected`);
+        if (page.world.copiesSelection) page.world.copied = page.selected;
+        return page.world.copiesSelection;
+      },
     };
     // What index.html has as an empty element starts empty here too, and not as something nothing is known
     // about: the classic app draws the Exercises screen afresh when it finds no screen in the page.
@@ -451,6 +491,7 @@ class Page {
       this.viewInPlace = [];
       this.rows.clear();
     }
+    else if (label === '#view #importFile.click' && key === '()') this.choosing = true;
     else if (label.startsWith('#view ')) this.viewInPlace.push([label.slice('#view '.length), key, value]);
     // And the bar at the foot is told what it is whenever the routine's buttons take the tabs' place or give it back.
     else if (label === '.tabbar.setAttribute' && key === '()') {
@@ -636,7 +677,31 @@ export function loadClassic() {
   g.scrollY = 0;
   g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
-  g.confirm = () => true;
+  // A question that has two answers. The step says beforehand which one is given, and a question that no step
+  // reckons with is an error.
+  g.confirm = question => {
+    if (world.confirmAnswer === null) throw new Error(`the app asks "${question}", and the step has no answer to it`);
+    world.confirmed.push(String(question));
+    return world.confirmAnswer;
+  };
+  // A file that the app hands out: text, behind an address that is good until it is taken back.
+  g.Blob = class Blob {
+    constructor(parts, options) {
+      if (parts.length !== 1 || typeof parts[0] !== 'string') throw new Error('the app makes a file of something else than one text');
+      this.text = parts[0];
+      this.type = options?.type ?? '';
+    }
+  };
+  g.URL = {
+    createObjectURL(blob) {
+      const address = `blob:${++world.blobIds}`;
+      world.blobs.set(address, blob);
+      return address;
+    },
+    revokeObjectURL(address) {
+      if (!world.blobs.delete(address)) throw new Error(`the app takes back an address that leads nowhere: ${address}`);
+    },
+  };
   // What the app asks for, and what it offers to start from, are kept: [the question, the text]. The answer is a
   // text, null where the question is waved away, or OK with nothing typed, which a browser answers with the text
   // that the question started from.
@@ -700,6 +765,12 @@ export function loadClassic() {
             return Promise.resolve({ release: () => { this.effects.push('sleep'); return Promise.resolve(); } });
           },
         },
+        clipboard: {
+          writeText: async text => {
+            if (this.clipboard !== 'takes it') throw new DOMException('Write permission denied.', 'NotAllowedError');
+            this.copied = String(text);
+          },
+        },
       };
       this.gist = o.gist ?? null;       // the text of the shared file, or null if there is none
       this.pushFails = false;
@@ -707,6 +778,17 @@ export function loadClassic() {
       this.promptAnswer = null;
       this.prompted = false;
       this.asked = null;
+      // What Settings ask, and the answer that the step has ready: true, false, or null where it reckons with no question.
+      this.confirmAnswer = null;
+      this.confirmed = [];
+      // Files: those that lie ready under an address, and the one that was handed out, { name, text, type }.
+      this.blobIds = 0;
+      this.blobs = new Map();
+      this.handedOut = null;
+      // The clipboard: "takes it", or "refuses", and then whether the old way of copying a selection works.
+      this.clipboard = 'takes it';
+      this.copiesSelection = false;
+      this.copied = null;
       this.reloads = 0;
       this.timers = new Map();
       this.timerIds = 0;

@@ -14,6 +14,7 @@
 //                   the player what the app changed on its page without drawing it again
 //   the viewer      the one part that is laid out: the figure's size in the window and
 //                   where its box stands under the transform the app gave it
+//   History's rows  which of them lies aside, and how far, after what a finger did to it
 //   sound, haptics  recorded instead of played
 //   the gist        one text in memory instead of GitHub
 //   the language    English, whatever this machine speaks
@@ -55,6 +56,10 @@ export const INSIDE = {
     'vw',
     // The History screen: how it reads a stored day, how it writes one, and how the whole is drawn.
     'dateOf', 'monthIdx', 'monthName', 'agoDay', 'dayLabel', 'deltaChip', 'renderHistory',
+    // The sheet of an exercise: which one it is about.
+    'sheetFor',
+    // The rows that are swiped aside: whether the next click is taken for the one that ends a pull.
+    'swipeJustDragged',
   ],
 };
 
@@ -312,6 +317,77 @@ function viewerPart(page) {
   };
 }
 
+// ————— the rows of History —————
+
+/**
+ * The rows of the History screen, as far as a swipe asks of them: whether
+ * they wear the classes "open" and "dragging", and where the style that the
+ * app gives a row's body puts it. A row is known by the address that it says
+ * it is about and by how many rows with the same one stand above it.
+ *
+ * Like the viewer, a row knows what js/app.js asks of it and nothing more.
+ * How far aside a row rests that is open is the page's own style (css/style.css),
+ * which nothing here reads. tests/classic-harness.test.cjs measures it.
+ */
+const RESTS_ASIDE = 76;
+
+function historyRows() {
+  const TRANSFORM = /^translateX\((\S+)px\)$/;
+  let rows = new Map();
+
+  const make = (address, nth) => {
+    const classes = new Set();
+    const known = name => {
+      if (name !== 'open' && name !== 'dragging') throw new Error(`a row of History is given or asked for the class "${name}", which the stand-in page does not know`);
+      return name;
+    };
+    // Where the style puts the row's body. Null: it says nothing, and the body lies where its class has it.
+    let styled = null;
+    const row = strict('a row of History', {
+      wears: name => classes.has(known(name)),
+      stands: () => [address, nth, styled ?? (classes.has('open') ? RESTS_ASIDE : 0), classes.has('dragging')],
+      contains: target => target.row === row,
+      classList: strict('the classes of a row of History', {
+        add: name => { classes.add(known(name)); },
+        remove: (...names) => { for (const name of names) classes.delete(known(name)); },
+        toggle(name, on) {
+          if (typeof on !== 'boolean') throw new Error(`the class "${name}" of a row of History is switched in a way the stand-in page does not know`);
+          if (on) classes.add(known(name)); else classes.delete(known(name));
+        },
+      }),
+    });
+    const body = strict('the body of a row of History', {
+      parentElement: row,
+      style: strict('the style of a row of History', {
+        set transition(text) {
+          if (text !== '' && text !== 'none') throw new Error(`a row of History is to glide in a way the stand-in page does not know: ${text}`);
+        },
+        set transform(text) {
+          const by = text === '' ? null : Number(String(text).match(TRANSFORM)?.[1] ?? NaN);
+          if (Number.isNaN(by)) throw new Error(`a row of History is given a transform that the stand-in page does not read: ${text}`);
+          styled = by;
+        },
+      }),
+    });
+    return { row, body };
+  };
+
+  const wearing = (...names) => [...rows.values()].map(r => r.row).filter(row => names.some(name => row.wears(name)));
+  return {
+    /** The row that stands under this address, with its body. */
+    at(address, nth = 0) {
+      const key = `${nth} ${address}`;
+      if (!rows.has(key)) rows.set(key, make(address, nth));
+      return rows.get(key);
+    },
+    /** Every row that lies aside or is being pulled: [its address, which of that address, how far to the right it stands, whether it is being pulled]. */
+    aside: () => wearing('open', 'dragging').map(row => row.stands()),
+    wearing,
+    /** The screen is drawn again, and all of its rows are new ones. */
+    clear() { rows = new Map(); },
+  };
+}
+
 class Page {
   constructor(world, tabBarHtml, tabBarSays, emptyIds) {
     this.world = world;
@@ -329,6 +405,7 @@ class Page {
     this.bar = { says: tabBarSays, transport: false };
     this.visibility = 'visible';
     this.ids = new Map();
+    this.rows = historyRows();
     this.viewer = viewerPart(this);
     this.ids.set('viewer', this.viewer.el);
     this.tabBar = element(this, '.tabbar');
@@ -351,6 +428,11 @@ class Page {
     // What index.html has as an empty element starts empty here too, and not as something nothing is known
     // about: the classic app draws the Exercises screen afresh when it finds no screen in the page.
     for (const id of emptyIds) this.document.getElementById(id).innerHTML = '';
+    // The rows of History that lie aside are found by what they wear, which the HTML they came as does not say.
+    const view = this.document.getElementById('view');
+    const { querySelector, querySelectorAll } = view;
+    view.querySelector = selector => (selector === '.swipe.open' ? this.rows.wearing('open')[0] ?? null : querySelector(selector));
+    view.querySelectorAll = selector => (selector === '.swipe.open, .swipe.dragging' ? this.rows.wearing('open', 'dragging') : querySelectorAll(selector));
   }
 
   /**
@@ -365,7 +447,10 @@ class Page {
     else if (label.startsWith('#player ')) this.inPlace.push([label.slice('#player '.length), key, value]);
     // The routine does the same to its screen while a série runs: the clock, the ring around it,
     // the bar under the figure and what is left of the série (readRoutine in cases.mjs).
-    else if (label === '#view' && key === 'innerHTML') this.viewInPlace = [];
+    else if (label === '#view' && key === 'innerHTML') {
+      this.viewInPlace = [];
+      this.rows.clear();
+    }
     else if (label.startsWith('#view ')) this.viewInPlace.push([label.slice('#view '.length), key, value]);
     // And the bar at the foot is told what it is whenever the routine's buttons take the tabs' place or give it back.
     else if (label === '.tabbar.setAttribute' && key === '()') {
@@ -412,12 +497,13 @@ class Page {
  * finds for it. Without `hits` the click lands on the element itself, which
  * the classic app's player takes for a tap beside its card. Such a click is
  * for a listener that asks nothing else of it: a stand-in element answers
- * `closest` like any other question, with another stand-in.
+ * `closest` like any other question, with another stand-in. `row` is the row
+ * of the History screen that the click lands on, if it lands on one.
  */
-export function click(currentTarget, hits) {
+export function click(currentTarget, hits, row = null) {
   const event = {
     type: 'click',
-    target: hits ? { closest: selector => hits[selector] ?? null } : currentTarget,
+    target: hits ? { closest: selector => hits[selector] ?? null, row } : currentTarget,
     currentTarget,
     stopped: false,
     stopPropagation() { event.stopped = true; },

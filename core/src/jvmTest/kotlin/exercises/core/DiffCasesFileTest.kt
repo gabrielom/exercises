@@ -76,6 +76,7 @@ class DiffCasesFileTest {
         "a case with a day with no chip", "a case with an exercise that is not in the catalog", "a case with reps that do not add up",
         "a case with a weight total that is no number", "a case with a weight that went nowhere", "a case with a bar whose height the page did not take",
         "a case with no week at all", "a case with something on a day to come", "a case with a day that the heat map has twice or passes over",
+        "a case with a sheet with an exercise that is not in the catalog", "a case with a sheet with a pair of months with no weight after one with",
     )
 
     /**
@@ -269,34 +270,49 @@ class DiffCasesFileTest {
     private fun assertTheHistoryWasUsed(name: String, tally: Tally, ownLog: Boolean = true) {
         // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
         val taps = mapOf(
-            "h day" to 7.1, "h del" to 6.4, "h weights" to 4.6, "h gear" to 2.1, "h back" to 1.5, "undo" to 4.7, "del" to 1.1,
-            "tab" to 10.5, "sleep" to 2.7, "logSets" to 2.3, "scroll" to 2.3, "load" to 1.6, "open" to 0.69, "p close" to 0.68,
-            "h gear absent" to 0.69, "h back absent" to 0.47, "h day absent" to 0.50, "h weights absent" to 0.085,
-            "a tap on what is not there" to 1.7,
-            "a case with an Undo that brought something back on the History screen" to 0.97, "a case with an Undo that brought the open day back" to 0.15,
-            "a case with an Undo under another tab" to 0.083, "a case with a day opened while another was open" to 0.67,
-            "a case with the player closed over the History screen" to 0.45, "a case with the grid drawn over the History screen" to 0.41,
-            "a case with Settings" to 0.81, "a case with an open day" to 0.96, "a case with weight changes" to 0.94,
+            "h day" to 5.3, "h row" to 2.2, "h weights" to 2.95, "h gear" to 1.48, "h back" to 1.08, "h beside" to 0.79, "undo" to 2.8, "del" to 0.90,
+            "tab" to 10.9, "sleep" to 2.9, "logSets" to 2.6, "scroll" to 2.6, "load" to 1.7, "theme" to 0.70, "open" to 0.75, "p close" to 1.22,
+            // A row is pulled, and its button is tapped where it has come out.
+            "h swipe" to 10.6, "h lost" to 3.6, "h del" to 2.95, "a row that lies aside compared" to 8.7,
+            // The sheet: its two buttons, its cross, beside its card, the card itself, and Escape.
+            "h sopen" to 0.52, "h sdel" to 0.30, "h sclose" to 0.57, "h sbeside" to 0.28, "h scard" to 0.084, "key" to 0.17, "a sheet compared" to 2.45,
+            "h gear absent" to 0.76, "h back absent" to 0.29, "h day absent" to 0.28, "h row absent" to 0.19, "h del absent" to 0.185,
+            "h swipe absent" to 0.097, "h weights absent" to 0.077,
+            "a tap on what is not there" to 1.9,
+            "an entry for what came on" to 2.7, "a walk back over what went" to 2.5,
+            "a case with an Undo that brought something back on the History screen" to 0.92, "a case with an Undo that brought the open day back" to 0.081,
+            "a case with an Undo under another tab" to 0.058, "a case with a day opened while another was open" to 0.56,
+            "a case with the player closed over the History screen" to 0.68, "a case with the grid drawn over the History screen" to 0.455,
+            "a case with Settings" to 0.70, "a case with an open day" to 0.96, "a case with weight changes" to 0.83,
+            "a case with a row pulled and left aside" to 0.98, "a case with a row pulled and gone back" to 0.94,
+            "a case with a row that lay aside pulled and left aside" to 0.115, "a case with a row that lay aside pulled and gone back" to 0.165,
+            "a case with a pull that never got the row" to 0.70, "a case with a pull that never got the row that lay aside" to 0.077,
+            "a case with a pull that put another row back" to 0.25, "a case with the screen drawn again under a pull" to 0.22,
+            "a case with a tap that the classic app swallowed" to 0.945,
         )
         val logs = mapOf(
-            "a case with nothing logged at all" to 0.155, "a case with the screen emptied by a delete" to 0.13,
-            "a case with a weight changed and no set logged" to 0.155, "a case with no weight change" to 0.25,
-            "a case with Today" to 0.92, "a case with Yesterday" to 0.49, "a case with thirty days" to 0.11, "a case with the first day beyond the list" to 0.10,
-            "a case with several séries on a day" to 0.51, "a case with two chips and more on a closed day" to 0.85,
-            "a case with a day with a volume" to 0.89, "a case with a day with neither reps nor a volume" to 0.85,
-            "a case with an open day with a name above each group" to 0.79, "a case with an open day of one group with several exercises" to 0.55,
-            "a case with a range of reps" to 0.40, "a case with a range of times" to 0.42, "a case with reps and times of one exercise" to 0.25,
-            "a case with three bars and more of one exercise" to 0.22, "a case with a bar that is lower than another" to 0.235, "a case with a bar at the least height" to 0.90,
-            "a case with no streak" to 0.85, "a case with a streak up to yesterday" to 0.43, "a case with a streak of three days and more" to 0.18,
-            "a case with a weight total below zero" to 0.405, "a case with more than five weeks" to 0.70, "a case with more than a year of weeks" to 0.11,
-            "a case with the second colour for sets" to 0.695, "a case with the strongest colour for sets" to 0.31,
-            "a case with the second colour for weight changes" to 0.55, "a case with the strongest colour for weight changes" to 0.28,
-            "a case with a change that was edited" to 0.77, "a case with a change that is read off the sets" to 0.55, "a case with a weight that went down" to 0.70,
-            "a case with weight changes of several months" to 0.54,
-            "a case with a change: Today" to 0.22, "a case with a change: yesterday" to 0.17, "a case with a change: d ago" to 0.40,
-            "a case with a change: w ago" to 0.645, "a case with a change: mo ago" to 0.50,
+            "a case with nothing logged at all" to 0.12, "a case with the screen emptied by a delete" to 0.079,
+            "a case with a weight changed and no set logged" to 0.135, "a case with no weight change" to 0.16,
+            "a case with Today" to 0.935, "a case with Yesterday" to 0.495, "a case with thirty days" to 0.115, "a case with the first day beyond the list" to 0.105,
+            "a case with several séries on a day" to 0.57, "a case with two chips and more on a closed day" to 0.875,
+            "a case with a day with a volume" to 0.90, "a case with a day with neither reps nor a volume" to 0.835,
+            "a case with an open day with a name above each group" to 0.77, "a case with an open day of one group with several exercises" to 0.495,
+            "a case with a range of reps" to 0.375, "a case with a range of times" to 0.39, "a case with reps and times of one exercise" to 0.205,
+            "a case with three bars and more of one exercise" to 0.205, "a case with a bar that is lower than another" to 0.20, "a case with a bar at the least height" to 0.885,
+            "a case with no streak" to 0.83, "a case with a streak up to yesterday" to 0.44, "a case with a streak of three days and more" to 0.195,
+            "a case with a weight total below zero" to 0.385, "a case with more than five weeks" to 0.68, "a case with more than a year of weeks" to 0.10,
+            "a case with the second colour for sets" to 0.705, "a case with the strongest colour for sets" to 0.33,
+            "a case with the second colour for weight changes" to 0.495, "a case with the strongest colour for weight changes" to 0.25,
+            "a case with a change that was edited" to 0.705, "a case with a change that is read off the sets" to 0.50, "a case with a weight that went down" to 0.655,
+            "a case with weight changes of several months" to 0.48, "a case with two changes with one address" to 0.31,
+            "a case with a change: Today" to 0.235, "a case with a change: yesterday" to 0.138, "a case with a change: d ago" to 0.39,
+            "a case with a change: w ago" to 0.585, "a case with a change: mo ago" to 0.43,
+            "a case with a sheet with reps" to 0.52, "a case with a sheet with times" to 0.485, "a case with a sheet with several times" to 0.185,
+            "a case with a sheet with a volume" to 0.405, "a case with a sheet with a weight and no volume" to 0.063, "a case with a sheet with neither" to 0.555,
+            "a case with a sheet with a name in Portuguese" to 0.47, "a case with a sheet with no bars" to 0.55, "a case with a sheet with a climb" to 0.069,
+            "a case with a sheet with bars of one height" to 0.048, "a case with a sheet with sets that weighed differently" to 0.041,
             // A case counts here once for each of these that it comes to.
-            "what is rare" to 0.34,
+            "what is rare" to 0.35,
         )
         assertItsShare(
             name, tally, if (ownLog) taps + logs else taps,
@@ -304,11 +320,11 @@ class DiffCasesFileTest {
             look = "The cases may have stopped reaching the History screen: look at what a case does (node tools/diff-gen.mjs --explain L00000).",
             alsoTogether = "a tap on what is not there" to { kind -> kind.startsWith("h ") && kind.endsWith(" absent") },
         )
-        // A case usually has the History screen on, and compared, at 47 of its steps.
+        // A case usually has the History screen on, and compared, at 59 of its steps.
         val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
         assertTrue(
-            tally.historyPages >= 47 * share * tally.cases,
-            "$name: the History screen was compared at ${tally.historyPages} steps of ${tally.cases} cases. ${47 * tally.cases} is usual.",
+            tally.historyPages >= 59 * share * tally.cases,
+            "$name: the History screen was compared at ${tally.historyPages} steps of ${tally.cases} cases. ${59 * tally.cases} is usual.",
         )
     }
 

@@ -68,14 +68,17 @@ class App(
 
     /**
      * Back takes away what lies on top: the keypad, the figure full screen,
-     * the player. It hears by itself when one of them comes on or goes, and
-     * a page says only when the browser has walked ([WayBack.went]).
+     * the player, the sheet of an exercise on the History screen. It hears by
+     * itself when one of them comes on or goes, and a page says only when the
+     * browser has walked ([WayBack.went]).
      */
-    val wayBack = WayBack(history, clock) { player.over() }
+    val wayBack = WayBack(history, clock) { this.history.over() + player.over() }
 
     init {
         player.comeOrGone = wayBack::settle
         player.closed = this.history::redraw
+        this.history.comeOrGone = wayBack::settle
+        this.history.openPlayer = player::open
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
     }
@@ -89,14 +92,15 @@ class App(
 
     /**
      * Nothing is going on that a new start would take away: no exercise is
-     * open in the player, no figure is being looked at in the viewer, no
-     * série of the routine is in its player, and no message still offers an
-     * Undo. A number that is half typed is over an open player, and so is
-     * counted with it. This is the app's answer to the shell, which starts
-     * a waiting build only when it is true.
+     * open in the player or on the History screen's sheet, no figure is being
+     * looked at in the viewer, no série of the routine is in its player, and
+     * no message still offers an Undo. A number that is half typed is over an
+     * open player, and so is counted with it. This is the app's answer to the
+     * shell, which starts a waiting build only when it is true.
      */
     fun quiet(): Boolean =
-        player.state.value == null && viewer.state.value == null && routine.state.value == null && toast.state.value?.undo == null
+        player.state.value == null && viewer.state.value == null && routine.state.value == null && history.sheet.value == null &&
+            toast.state.value?.undo == null
 
     /**
      * A countdown is running, so [tick] is wanted about four times a second,
@@ -127,14 +131,15 @@ class App(
      * browser's question's in the classic app: the digits, the point and
      * the comma type, Backspace and Delete erase, and Enter is OK, each of
      * them only when it was pressed alone. Escape is Cancel. With no keypad
-     * Escape closes the figure that is shown full screen, and no key does
-     * anything else: the player stays, as in the classic app. Escape is taken
-     * however it was pressed, which is how the classic app takes it.
+     * Escape closes the figure that is shown full screen, or else the sheet
+     * of an exercise on the History screen, and no key does anything else:
+     * the player stays, as in the classic app. Escape is taken however it was
+     * pressed, which is how the classic app takes it.
      */
     fun keyboard(key: String, alone: Boolean): Boolean {
         val asking = keypad.state.value != null
         return when {
-            key == "Escape" -> if (asking) keypad.cancel() else viewer.escape()
+            key == "Escape" -> if (asking) keypad.cancel() else viewer.escape() || history.closeSheet()
             !asking || !alone -> false
             key == "Enter" -> { keypad.enter(); true }
             // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.

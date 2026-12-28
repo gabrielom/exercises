@@ -106,9 +106,34 @@
 // words of English that it brings along, and the calendar of the time zone is
 // its own. What the classic app measures on its page has no numbers in Node:
 // which chips fit, how high five weeks are, and that the newest one is in
-// sight. Of that this script says only that it was done. A row's delete button
-// lies under the row and is not seen until the row is swiped aside. A step
-// taps it where it lies, here as in Node.
+// sight. Of that this script says only that it was done.
+//
+// A row of the History screen that is pulled aside, and the delete button that
+// comes out from under it. Node knows where a row stands from what the classic
+// app does to its element: two classes and a transform. Here it is asked of
+// the page after every event of a pull and after every step (`rowAside`): the
+// row's box has to be where the transform says, and the button is to be seen
+// if and only if the row stands aside, as wide as the row rests. A step taps
+// the button where it can be seen and nowhere else. A mouse that pulls is the
+// browser's own (mousePull) wherever the row and its way are in sight, with
+// the click that a browser sends after it and that the classic app swallows.
+// A finger that pulls is made here, event by event: the browser's own finger
+// is told apart from a scroll by the browser, which keeps the first pixels to
+// itself, and so could not go as far as a case says.
+// `node tests/chromium-touch.cjs` shows what the browser does with a real one:
+// the row hears of it to the end, and no click follows. That is why a case has
+// a tap that is lost after a finger's pull (the step "lost"): the classic app
+// waits for a click that never came, and takes the next tap for it.
+//
+// The sheet that opens on an exercise of a day lies over all of that, and over
+// any other screen the app draws under it. It is read from its elements
+// (sheetOnThePage) after every step of every case, and Node has to have read
+// the same (readSheet in tools/diff/cases.mjs), or that there is none. A tap
+// on it is asked of the browser first: at the middle of its cross, of its two
+// buttons and of its name, and in the corner of the window beside its card,
+// the browser has to say that this is what a finger there lands on. So
+// nothing lies over the sheet, and nothing beside the card reaches the page
+// below. The Escape key that closes it is the browser's own.
 //
 // The numbers of the viewer are compared as numbers. What the classic app
 // keeps of the scale and of the fingers is the same to the last digit. Where
@@ -135,6 +160,7 @@
 //     but this browser on a desktop keeps none
 // Sound, vibration and the wake lock are not compared here.
 const { chromium } = require('playwright');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
@@ -144,12 +170,16 @@ const CASES = Number(process.argv[2] || 60);
 // How many cases of the Routine screen a run of the usual size looks through for a button that had gone (see below).
 const GONE_AMONG = 150;
 const SEED = Number(process.argv[3] || 7);
+// So many cases are replayed at a time, each in a window of its own. One processor is left to Node.
+const AT_ONCE = Number(process.env.AT_ONCE) || Math.max(1, Math.min(4, os.cpus().length - 1));
 // A case by its number is one of family A. "G3" is the fourth of family G.
 const ONLY = process.argv[4] ? process.argv[4].split(',').map(x => (/^[A-Z]/.test(x) ? [x[0], Number(x.slice(1))] : ['A', Number(x)])) : null;
 const tool = name => import(pathToFileURL(path.resolve(__dirname, '..', 'tools', 'diff', name)).href);
 // How far the browser's figure may stand from Node's, in pixels, and how far its scale may be off as the page writes it.
 const PLACE = 0.02;
 const SCALE = 1e-4;
+/** Two readings of the row that lies aside. The browser writes how far with six digits. */
+const sameRow = (a, b) => (a === null || b === null ? a === b : a[0] === b[0] && a[1] === b[1] && Math.abs(a[2] - b[2]) < 1e-3 && a[3] === b[3]);
 
 // Runs in the page before any of its scripts, on every load.
 function setUp(arg) {
@@ -289,8 +319,44 @@ function setUp(arg) {
     });
   }
 
+  // What the page heard of the browser's own mouse, for the script to wait for.
+  const mouse = { pointerdown: 0, pointermove: 0, pointerup: 0, click: 0 };
+  for (const type of Object.keys(mouse)) window.addEventListener(type, e => { if (e.isTrusted && e.pointerType === 'mouse') mouse[type]++; }, true);
+
   window.__harness = {
     errors,
+    mouse,
+    /** The row of History with this address, the one that has `nth` of the same above it. */
+    row: (address, nth) => [...document.querySelectorAll('#view .swipe')].filter(el => el.dataset.target === address)[nth],
+    /**
+     * The row of the History screen that lies aside or is being pulled, or null: [its address, how many rows with the same
+     * one stand above it, how far to the right it stands, whether it is being pulled]. Read from the elements: what they wear,
+     * where the browser has them, and whether their delete button can be seen. A row glides to its place within 180 ms, and
+     * a glide that is on its way is put to its end first.
+     */
+    rowAside() {
+      const all = [...document.querySelectorAll('#view .swipe')];
+      const aside = [];
+      for (const el of all) {
+        for (const glide of el.getAnimations({ subtree: true })) glide.finish();
+        const open = el.classList.contains('open');
+        const pulled = el.classList.contains('dragging');
+        const [bin, body] = el.children;
+        const by = new DOMMatrix(getComputedStyle(body).transform).e;
+        const stands = body.getBoundingClientRect().left - el.getBoundingClientRect().left;
+        const about = `the row ${el.dataset.target}, "${el.className}",`;
+        if (Math.abs(by - stands) > 0.02) throw new Error(`${about} is moved by ${by} and stands ${stands} aside`);
+        if (bin.checkVisibility({ visibilityProperty: true }) !== (open || pulled)) throw new Error(`${about} ${open || pulled ? 'hides' : 'shows'} its delete button`);
+        if (!open && !pulled) {
+          if (by !== 0) throw new Error(`${about} stands ${by} aside`);
+          continue;
+        }
+        if (bin.getBoundingClientRect().width !== 76) throw new Error(`${about} has a delete button ${bin.getBoundingClientRect().width} px wide`);
+        aside.push([el.dataset.target, all.filter(o => o.dataset.target === el.dataset.target).indexOf(el), by, pulled]);
+      }
+      if (aside.length > 1) throw new Error(`more than one row lies aside: ${JSON.stringify(aside)}`);
+      return aside[0] ?? null;
+    },
     random,
     said,
     get now() { return now; },
@@ -396,18 +462,80 @@ async function doStep({ op, index, restore, grid }) {
         const view = document.getElementById('view');
         // Found by what they say and not by a selector: a day can be any text.
         const by = (selector, key, value) => [...view.querySelectorAll(selector)].find(b => b.dataset[key] === value);
-        const el = op.act === 'day' ? by('button[data-day]', 'day', op.d)
-          : op.act === 'del' ? by('button.swipe-del', 'del', op.target)
-            : by('button[data-act]', 'act', op.act === 'back' ? 'h-back' : op.act);
-        if (op.absent) { if (el) out.present = `the button "${op.act}" of History${op.d ?? op.target ?? ''}`; break; }
-        // Only the delete button is out of sight, under its row.
-        if (!el || seen(el) !== (op.act !== 'del')) { missing(`the button "${op.act}" of History, ${op.d ?? op.target ?? ''}, ${el ? 'as it should be seen' : 'at all'}`); break; }
-        // A finger lands on what is inside: the name of a day, the words of a tile, a drawing.
-        const inside = op.act === 'day' ? el.querySelector('.d-main b') : op.act === 'weights' ? el.querySelector('span') : el.querySelector('svg');
-        if (!inside) { missing(`something to tap in the button "${op.act}" of History`); break; }
         const toast = document.getElementById('toast');
+        const onSheet = { sclose: '.sh-card [data-sh="close"] svg', sbeside: '', scard: '.sh-card .sh-name', sopen: '.sh-card [data-sh="open"] svg', sdel: '.sh-card [data-sh="del"] svg' }[op.act];
+        if (onSheet !== undefined) {
+          // — the sheet of an exercise —
+          const sheet = document.getElementById('sheet');
+          if (op.absent) { if (seen(sheet)) out.present = 'the sheet of an exercise'; break; }
+          if (!seen(sheet)) { missing('the sheet of an exercise'); break; }
+          const el = onSheet ? sheet.querySelector(onSheet) : sheet;
+          if (!el) { missing(`${onSheet} on the sheet`); break; }
+          // The card has come to rest: it slides in, and a browser that is asked meanwhile answers for where it is.
+          await Promise.all(sheet.getAnimations({ subtree: true }).map(a => { a.finish(); return a.finished; }));
+          const box = el.getBoundingClientRect();
+          const [x, y] = onSheet ? [box.x + box.width / 2, box.y + box.height / 2] : [4, 4];
+          const hit = document.elementFromPoint(x, y);
+          const lands = onSheet ? hit && (el === hit || el.contains(hit) || (op.act !== 'scard' && el.parentElement === hit)) : hit === sheet;
+          if (!lands) { missing(`${op.act}: a finger at ${x}, ${y} lands on ${hit ? hit.outerHTML.slice(0, 120) : 'nothing'}, and ${onSheet || 'the sheet beside its card'}`); break; }
+          const old = toast.querySelector('.toast-undo');
+          hit.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+          if (op.act === 'sopen') out.ret = `${JSON.stringify(I.app.player.list)}@${I.app.player.idx}`;
+          const b = toast.querySelector('.toast-undo');
+          if (op.act === 'sdel' && b && b !== old) H.undo[index] = b;
+          break;
+        }
+        const about = op.d ?? op.r ?? op.target ?? '';
+        const aside = 'target' in op ? H.row(op.target, op.nth) : null;
+        const tap = el => el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        if (op.act === 'swipe') {
+          // — a finger, or a mouse whose row the page does not show (mousePull) —
+          if (op.absent) { if (aside) out.present = `the row ${about}`; break; }
+          if (!aside) { missing(`the row ${about}`); break; }
+          // What the finger is on: a word of the row. A touch stays with what it came down on, wherever the finger goes.
+          const word = aside.querySelector('.swipe-body b');
+          const stood = [];
+          const send = (type, [clientX, clientY]) => {
+            word.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, isPrimary: true, pointerId: 7, pointerType: op.by === 'finger' ? 'touch' : 'mouse', clientX, clientY }));
+            stood.push(H.rowAside());
+          };
+          send('pointerdown', op.from);
+          let last = op.from;
+          for (const p of op.path) {
+            if (p === 'draw') { I.app.renderHistory(); stood.push(H.rowAside()); } else send('pointermove', last = p);
+          }
+          send(op.end === 'up' ? 'pointerup' : 'pointercancel', last);
+          if (op.by === 'mouse') tap(word);
+          out.stood = stood;
+          break;
+        }
+        if (op.act === 'lost') {
+          // The tap that the classic app swallows: on the delete button that has just come out, on the first tile, or on nothing.
+          const el = aside ? aside.querySelector('.swipe-del svg') : view.querySelector('button[data-act="weights"] span') ?? view;
+          if (!seen(el)) { missing('what a tap that is lost lands on'); break; }
+          tap(el);
+          if (I.app.swipeJustDragged) out.wrong = 'the page did not swallow the tap after a pull';
+          break;
+        }
+        if (op.act === 'beside') {
+          if (op.absent) throw new Error('a tap on nothing is never absent');
+          const el = op.target ? aside && aside.querySelector('.w-row b') : view.querySelector('.h-title') ?? view;
+          if (!el || !seen(el)) { missing(`the row ${about}`); break; }
+          tap(el);
+          break;
+        }
+        const el = op.act === 'day' ? by('button[data-day]', 'day', op.d)
+          : op.act === 'row' ? by('button[data-xrow]', 'xrow', op.r)
+            : op.act === 'del' ? aside && aside.querySelector('button.swipe-del')
+              : by('button[data-act]', 'act', op.act === 'back' ? 'h-back' : op.act);
+        // A delete button is there for a finger only while its row lies aside.
+        if (op.absent) { if (el && seen(el)) out.present = `the button "${op.act}" of History ${about}`; break; }
+        if (!el || !seen(el)) { missing(`the button "${op.act}" of History, ${about}, ${el ? 'to be seen' : 'at all'}`); break; }
+        // A finger lands on what is inside: the name of a day or of an exercise, the words of a tile, a drawing.
+        const inside = op.act === 'day' ? el.querySelector('.d-main b') : op.act === 'row' ? el.querySelector('.x-main b') : op.act === 'weights' ? el.querySelector('span') : el.querySelector('svg');
+        if (!inside) { missing(`something to tap in the button "${op.act}" of History`); break; }
         const old = toast.querySelector('.toast-undo');
-        inside.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        tap(inside);
         const b = toast.querySelector('.toast-undo');
         if (op.act === 'del' && b && b !== old) H.undo[index] = b;
         break;
@@ -568,7 +696,7 @@ function look() {
   // What the app said since the step before, and what stands in the toast now: its last message.
   const said = window.__harness.said.splice(0);
   const standing = document.getElementById('toast').firstChild?.nodeValue ?? '';
-  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing };
+  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing, aside: window.__harness.rowAside(), waits: I.app.swipeJustDragged };
 }
 
 // Runs in the page: everything that stands on the player's page, or null while the player is
@@ -1057,10 +1185,11 @@ function historyOnThePage() {
     fail(scroll, 'a heat map with no week that was measured');
   }
 
-  /** A row that can be swiped aside: what it is about, and what lies on it. */
+  /** A row that can be pulled aside: what it is about, and what lies on it. One that lies aside says so with a class (rowAside). */
   const swiped = el => {
-    const [bin, body] = is(el, 'div.swipe', 'button.swipe-del div.swipe-body');
-    says(el, { class: 'swipe', 'data-target': null });
+    const [open] = classOf(el, ['swipe'], ['open']);
+    const [bin, body] = is(el, `div.swipe${open ? '.open' : ''}`, 'button.swipe-del div.swipe-body');
+    says(el, { class: null, 'data-target': null });
     says(bin, { class: 'swipe-del', 'data-del': el.dataset.target, 'aria-label': 'Delete' });
     if (bin.children.length !== 1 || own(bin).trim() !== '') fail(bin, 'more in a delete button than its drawing');
     drawing(bin.firstElementChild);
@@ -1126,7 +1255,7 @@ function historyOnThePage() {
     const list = next();
     if (own(list).trim() !== '') fail(list, 'words between the days');
     for (const el of list.children) {
-      if (named(el) === 'div.swipe') {
+      if (el.matches('div.swipe')) {
         const [[kind, d], row] = swiped(el);
         if (kind !== 'day' || row.dataset.day !== d) fail(el, 'a closed day that does not hang together');
         day(row, false);
@@ -1153,6 +1282,96 @@ function historyOnThePage() {
   }
   if (parts.length) fail(parts[0], 'more on the screen than is read');
   return { page, measured };
+}
+
+// Runs in the page: everything that stands on the sheet of an exercise, or null while there is none.
+// The same list that readSheet of tools/diff/cases.mjs makes from the HTML in Node, made here from
+// the elements. The height of a bar is what the browser took, and null where it took none. Beside
+// the list it says how high each bar was laid out in its track, in hundredths of it (`stands`).
+function sheetOnThePage() {
+  const sheet = document.getElementById('sheet');
+  const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
+  if (!sheet.checkVisibility({ visibilityProperty: true })) {
+    if (sheet.childNodes.length || window.__inside.app.sheetFor) fail(sheet, 'a sheet that is out of sight and still holds something');
+    return null;
+  }
+  const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
+  const named = el => [el.localName, ...el.classList].join('.');
+  /** An element is this one, says exactly this about itself (a value of null is any), and holds these elements in this order. */
+  const is = (el, name, kids, attributes = {}, words = false) => {
+    if (!el || named(el) !== name) fail(el || sheet, `"${el ? named(el) : 'nothing'}" stands where "${name}" belongs`);
+    const has = [...el.children].map(named).join(' ');
+    if (has !== kids) fail(el, `"${has}" stands in it where "${kids}" belongs`);
+    if (!words && own(el).trim() !== '') fail(el, 'words that are not read');
+    for (const a of el.attributes) {
+      if (a.name === 'class') continue;
+      if (!(a.name in attributes) || (attributes[a.name] !== null && attributes[a.name] !== a.value)) fail(el, `an attribute that is not read, ${a.name}="${a.value}"`);
+    }
+    for (const a of Object.keys(attributes)) if (!el.hasAttribute(a)) fail(el, `no ${a}`);
+    return [...el.children];
+  };
+  const words = (el, name) => { is(el, name, '', {}, true); return el.textContent; };
+  const drawing = el => {
+    if (named(el) !== 'svg' || !el.children.length || [...el.children].some(k => k.localName !== 'path' && k.localName !== 'circle') || el.textContent.trim() !== '') fail(el, 'more or less than a drawing');
+  };
+
+  const [card] = is(sheet, 'div.sheet-wrap', 'div.sh-card', { id: 'sheet' });
+  const [fig, body] = is(card, 'div.sh-card', 'div.sh-fig div.sh-body', { role: 'dialog', 'aria-modal': 'true', 'aria-label': null });
+  const [chip, close, img] = is(fig, 'div.sh-fig', 'span.sh-chip button.sh-close img');
+  drawing(is(close, 'button.sh-close', 'svg', { 'data-sh': 'close', 'aria-label': null })[0]);
+  is(img, 'img', '', { src: null, alt: '' });
+  const parts = [...body.children];
+  if (named(body) !== 'div.sh-body' || own(body).trim() !== '' || body.attributes.length !== 1) fail(body, 'something else where the words of the sheet belong');
+  const next = () => parts.shift();
+  const [name, sub] = is(next(), 'div', 'div.sh-name div.sh-subname');
+  const called = words(name, 'div.sh-name');
+  if (card.getAttribute('aria-label') !== called) fail(card, 'a sheet that a screen reader is told another name of');
+  const page = [['card', called, words(chip, 'span.sh-chip'), img.getAttribute('src'), words(sub, 'div.sh-subname'), close.getAttribute('aria-label')]];
+
+  const totals = next();
+  if (!totals || named(totals) !== 'div.sh-stats' || own(totals).trim() !== '' || !totals.children.length) fail(totals || body, 'no numbers where they belong');
+  for (const s of totals.children) {
+    const [value, label] = is(s, 'span', 'b small');
+    page.push(['total', words(value, 'b'), words(label, 'small')]);
+  }
+
+  // "Logged <b>30 · 30</b> reps at <b>40 kg</b> — 9:12": the sets, and only where they had one the weight.
+  const line = next();
+  if (!line || named(line) !== 'p.sh-sets' || line.attributes.length !== 1) fail(line || body, 'no line with the sets');
+  const pieces = [...line.childNodes].map(n => {
+    if (n.nodeType !== Node.TEXT_NODE) words(n, 'b');
+    return [n.nodeType === Node.TEXT_NODE, n.textContent];
+  });
+  const shape = pieces.map(p => (p[0] ? 't' : 'b')).join('');
+  const last = /^( reps)?( at )?(?: — ([^]*))?$/.exec(pieces.length === 3 ? pieces[2][1] : (pieces[2]?.[1] ?? '') + (pieces[4]?.[1] ?? ''));
+  if (!/^tbtb?t?$/.test(shape) || (shape !== 'tbt' && shape !== 'tbtbt') || !last || last[3] === undefined || (last[2] === ' at ') !== (shape === 'tbtbt')) fail(line, 'a line of sets that is not known');
+  page.push(['sets', pieces[0][1], pieces[1][1], last[1] ?? '', shape === 'tbtbt' ? pieces[3][1] : '', last[3]]);
+
+  const stands = [];
+  if (parts[0] && named(parts[0]) === 'div.sh-bars') {
+    const bars = next();
+    if (own(bars).trim() !== '' || bars.attributes.length !== 1 || bars.children.length !== 6) fail(bars, 'not six bars');
+    for (const col of bars.children) {
+      const now = col.classList.contains('now');
+      const [value, track, month] = is(col, now ? 'div.sh-col.now' : 'div.sh-col', 'span.sh-val span.sh-track span.sh-mon', { title: null });
+      const bar = track.firstElementChild;
+      const none = !!bar && bar.className === 'none';
+      is(track, 'span.sh-track', none ? 'i.none' : 'i');
+      is(bar, none ? 'i.none' : 'i', '', none ? {} : { style: null });
+      const height = bar.style.height;
+      if (!none && (bar.style.length !== (height === '' ? 0 : 1) || (height !== '' && !/%$/.test(height)))) fail(bar, 'a bar with more than a height');
+      page.push(['bar', words(month, 'span.sh-mon'), words(value, 'span.sh-val'), none ? 'none' : height === '' ? null : parseFloat(height), now ? 1 : 0, col.title]);
+      if (!none) stands.push([height === '' ? 0 : parseFloat(height), 100 * bar.getBoundingClientRect().height / track.getBoundingClientRect().height]);
+    }
+  }
+  const [open, bin] = is(next(), 'div.sh-acts', 'button.sh-open button.sh-bin');
+  drawing(is(open, 'button.sh-open', 'svg', { 'data-sh': 'open' }, true)[0]);
+  drawing(is(bin, 'button.sh-bin', 'svg', { 'data-sh': 'del', 'aria-label': null })[0]);
+  // The space before the button's drawing is no word of it.
+  if (!open.textContent.endsWith(' ')) fail(open, 'a button whose words do not end before its drawing');
+  page.push(['acts', open.textContent.slice(0, -1), bin.getAttribute('aria-label')]);
+  if (parts.length) fail(parts[0], 'more on the sheet than is read');
+  return { page, stands };
 }
 
 // Runs in the page: the bar at the foot of the screen, as readBar of tools/diff/cases.mjs makes it
@@ -1274,6 +1493,54 @@ function viewerDiffers(seen, op, most) {
     return thing[0] === wanted[0] && list(thing.slice(1), wanted.slice(1), by[thing[0]]);
   });
   return same ? null : `the viewer shows${whole}`;
+}
+
+/**
+ * A row of the History screen pulled by the browser's own mouse, or null
+ * where the row or a part of the way is out of sight. The mouse goes as far
+ * as the case says, from a place on the row where it has the room. Answers
+ * with where the row stood after each of its events, as doStep does for a
+ * finger.
+ */
+async function mousePull(page, op) {
+  const lowest = Math.min(0, ...op.path.map(([x]) => x - op.from[0]));
+  // Where the mouse goes down so that all of its way stays on the screen, and whether what it goes over is the screen and nothing on top of it.
+  const at = await page.evaluate(({ op, lowest }) => {
+    const row = window.__harness.row(op.target, op.nth);
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    const from = [Math.ceil(box.left) + 94 - lowest, Math.round(box.top + box.height / 2)];
+    const way = [from, ...op.path.map(([x, y]) => [from[0] + x - op.from[0], from[1] + y - op.from[1]])];
+    const under = way.map(([x, y]) => document.elementFromPoint(x, y));
+    const body = row.querySelector('.swipe-body');
+    return { way, sees: body.contains(under[0]) && under.every(el => el && document.getElementById('view').contains(el)) };
+  }, { op, lowest });
+  if (!at || !at.sees) return null;
+  const heard = await page.evaluate(() => ({ ...window.__harness.mouse }));
+  const hears = async type => {
+    heard[type]++;
+    try {
+      await page.waitForFunction(([t, n]) => window.__harness.mouse[t] >= n, [type, heard[type]], { timeout: 5000 });
+    } catch (e) {
+      throw new Error(`the page did not hear the mouse (no ${type} within five seconds)`);
+    }
+    return page.evaluate(() => window.__harness.rowAside());
+  };
+  const [from, ...path] = at.way;
+  await page.mouse.move(...from);
+  await hears('pointermove');
+  const stood = [];
+  await page.mouse.down();
+  stood.push(await hears('pointerdown'));
+  for (const p of path) {
+    await page.mouse.move(...p);
+    stood.push(await hears('pointermove'));
+  }
+  await page.mouse.up();
+  stood.push(await hears('pointerup'));
+  // The click that the browser makes of the two, which the classic app swallows.
+  await hears('click');
+  return { stood };
 }
 
 /**
@@ -1542,6 +1809,10 @@ async function replay(browser, c, INSIDE, read) {
   const routines = { overview: 0, serie: 0, done: 0, over: 0 };
   const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
   let historyBefore = null;
+  const sheets = { read: 0, opened: 0, bars: 0 };
+  let sheetBefore = null;
+  // Rows that were pulled, by the browser's own mouse or not, those that lay otherwise afterwards, and steps after which one lay aside.
+  const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
   const most = { off: 0, numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const hands = new Map();
   // An hour ago, and a second more with every touch: a case holds a few hundred of them.
@@ -1577,6 +1848,13 @@ async function replay(browser, c, INSIDE, read) {
         out = await viewerInput(page, devtools, op, hands, stamps);
         const late = await page.evaluate(async () => { await window.__harness.settle(); return window.__harness.errors.splice(0); });
         if (late.length) out.threw = late.join(' | ');
+      } else if (op.op === 'key') {
+        // The browser's own key, which closes what lies on top: here the sheet of an exercise.
+        await page.keyboard.press(op.key);
+        const late = await page.evaluate(async () => { await window.__harness.settle(); return window.__harness.errors.splice(0); });
+        if (late.length) out.threw = late.join(' | ');
+      } else if (op.op === 'h' && op.act === 'swipe' && op.by === 'mouse' && !op.absent && (out = await mousePull(page, op))) {
+        rows.mouse++;
       } else {
         if (op.op === 'sync') { gist.content = op.remote; gist.fail = op.fail; gist.pushed = []; }
         if (op.rnd !== undefined) await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
@@ -1588,6 +1866,14 @@ async function replay(browser, c, INSIDE, read) {
         if (out.look) out.ret = JSON.stringify({ cats: out.look.cats, groups: read.readChips(out.look.groups, 'group'), cells: read.readCells(out.look.cells) });
       }
       now = op.at;
+      // A row was pulled: where it stood after every event of the pull.
+      if (out.stood) {
+        const inNode = JSON.parse(op.ret);
+        const off = out.stood.length === inNode.length ? out.stood.findIndex((a, i) => !sameRow(a, inNode[i])) : 0;
+        if (off >= 0) out.wrong = `after event ${off} of the pull the row stood\n      in Chromium: ${JSON.stringify(out.stood)}\n      in Node:     ${op.ret}`;
+        rows.pulls++;
+        if (JSON.stringify(out.stood[0]) !== JSON.stringify(out.stood[out.stood.length - 1])) rows.moved++;
+      }
 
       for (const [k, v] of Object.entries(op.k || {})) { if (v === null) expected.delete(k); else expected.set(k, v); }
       const seen = await page.evaluate(look);
@@ -1596,6 +1882,10 @@ async function replay(browser, c, INSIDE, read) {
       if (out.wrong) { problem = `${where}: ${out.wrong}`; break; }
       if (out.missing) { problem = `${where}: ${out.missing} is not on the page, and Node pressed it`; break; }
       if (out.present) { problem = `${where}: ${out.present} is on the page, and Node says it is not there`; break; }
+      const nodeAside = op.hr === undefined ? null : JSON.parse(op.hr);
+      if (!sameRow(seen.aside, nodeAside)) { problem = `${where}: aside lies the row ${JSON.stringify(seen.aside)}, and in Node ${JSON.stringify(nodeAside)}`; break; }
+      if (seen.aside) rows.aside++;
+      if (op.waits !== undefined && seen.waits !== !!op.waits) { problem = `${where}: the page ${seen.waits ? 'waits' : 'does not wait'} for a click after the pull, and in Node it is the other way round`; break; }
       if (seen.now !== op.at) { problem = `${where}: the clock stands at ${seen.now}, in Node at ${op.at}`; break; }
       for (const k of new Set([...expected.keys(), ...Object.keys(seen.stored)])) {
         if (NOT_COMPARED.has(k) || k.startsWith('__harness.')) continue;
@@ -1664,6 +1954,29 @@ async function replay(browser, c, INSIDE, read) {
         }
       }
       historyBefore = historyHere;
+      // The sheet of an exercise, read from its elements, against what Node read from the HTML.
+      let sheetSeen;
+      try {
+        sheetSeen = await page.evaluate(sheetOnThePage);
+      } catch (e) {
+        problem = `${where}: the sheet holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
+        break;
+      }
+      const sheetHere = sheetSeen && JSON.stringify(sheetSeen.page);
+      if (sheetHere !== (op.hs ?? null)) {
+        problem = `${where}: the sheet of an exercise shows\n      in Chromium: ${sheetHere ?? 'nothing, there is none'}\n      in Node:     ${op.hs ?? 'nothing, there is none'}`;
+        break;
+      }
+      if (sheetSeen) {
+        sheets.read++;
+        if (sheetHere !== sheetBefore) {
+          sheets.opened++;
+          if (sheetSeen.stands.length) sheets.bars++;
+          const wrong = sheetSeen.stands.find(([taken, stands]) => Math.abs(taken - stands) > 0.5);
+          if (wrong) { problem = `${where}: a bar of the sheet took ${wrong[0]}% and stands ${wrong[1]}% high in its track`; break; }
+        }
+      }
+      sheetBefore = sheetHere;
       let barSeen;
       try {
         barSeen = JSON.stringify(await page.evaluate(barOnThePage));
@@ -1716,7 +2029,7 @@ async function replay(browser, c, INSIDE, read) {
     problem = `the check itself failed: ${e.stack || e}`;
   }
   await context.close();
-  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, most, problem };
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, sheets, rows, most, problem };
 }
 
 (async () => {
@@ -1727,6 +2040,8 @@ async function replay(browser, c, INSIDE, read) {
   let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
   const routines = { overview: 0, serie: 0, done: 0, over: 0 };
   const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
+  const sheets = { read: 0, opened: 0, bars: 0 };
+  const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
   const widths = { numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const kinds = new Map();
   const problems = [];
@@ -1746,32 +2061,44 @@ async function replay(browser, c, INSIDE, read) {
       if (!c.cut && c.ops.some(op => op.op === 'r' && op.absent)) { todo.push(['R', n]); found += 1; }
     }
   }
-  for (const [family, n] of todo) {
-    const c = await makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true });
-    if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
-    for (const op of c.ops) {
-      const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
-      kinds.set(kind, (kinds.get(kind) || 0) + 1);
+  // The cases are made one after the other, because the time zone of the stand-in page is that of the whole process.
+  let turn = 0, making = Promise.resolve();
+  const make = (family, n) => {
+    const made = making.then(() => makeCase(classic, SEED, family, n, { verbose: true, wholePixels: true }));
+    making = made.catch(() => {});
+    return made;
+  };
+  const replaySome = async () => {
+    while (turn < todo.length) {
+      const c = await make(...todo[turn++]);
+      if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
+      for (const op of c.ops) {
+        const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
+        kinds.set(kind, (kinds.get(kind) || 0) + 1);
+      }
+      const result = await replay(browser, c, INSIDE, { readChips, readCells });
+      steps += result.steps;
+      looked += result.looked;
+      spoken += result.spoken;
+      pages += result.pages;
+      views += result.views;
+      through += result.through;
+      breaks += result.breaks;
+      off = Math.max(off, result.off);
+      for (const k of Object.keys(routines)) routines[k] += result.routines[k];
+      for (const k of Object.keys(histories)) histories[k] += result.histories[k];
+      for (const k of Object.keys(sheets)) sheets[k] += result.sheets[k];
+      for (const k of Object.keys(rows)) rows[k] += result.rows[k];
+      for (const k of Object.keys(widths)) widths[k] += result.most[k];
+      if (result.problem) {
+        problems.push(`${c.id}, ${result.problem}`);
+        console.log(`FAIL  ${c.id}  ${result.problem}`);
+      } else {
+        agree++;
+      }
     }
-    const result = await replay(browser, c, INSIDE, { readChips, readCells });
-    steps += result.steps;
-    looked += result.looked;
-    spoken += result.spoken;
-    pages += result.pages;
-    views += result.views;
-    through += result.through;
-    breaks += result.breaks;
-    off = Math.max(off, result.off);
-    for (const k of Object.keys(routines)) routines[k] += result.routines[k];
-    for (const k of Object.keys(histories)) histories[k] += result.histories[k];
-    for (const k of Object.keys(widths)) widths[k] += result.most[k];
-    if (result.problem) {
-      problems.push(`${c.id}, ${result.problem}`);
-      console.log(`FAIL  ${c.id}  ${result.problem}`);
-    } else {
-      agree++;
-    }
-  }
+  };
+  await Promise.all(Array.from({ length: AT_ONCE }, replaySome));
   await browser.close();
   const seconds = Math.round((Date.now() - started) / 1000);
   console.log(`\nsteps by kind: ${[...kinds].sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ')}`);
@@ -1788,13 +2115,17 @@ async function replay(browser, c, INSIDE, read) {
   console.log(`the History screen was read from its elements ${histories.days + histories.weights + histories.nothing + histories.settings} times: the days ${histories.days}, ${histories.open} of them with one open, `
     + `the weight changes ${histories.weights}, with nothing logged ${histories.nothing}, Settings ${histories.settings}. ${histories.over} times the grid stood drawn over it, and ${histories.undone} times an Undo drew it again. `
     + `${histories.rows} rows of a day were drawn, ${histories.dropped} of them with more chips than fit.`);
+  console.log(`${rows.pulls} times a row of the History screen was pulled, ${rows.mouse} of them by the browser's own mouse, and ${rows.moved} times it lay otherwise afterwards. After ${rows.aside} steps a row lay aside with its delete button to be seen.`);
+  console.log(`the sheet of an exercise was read from its elements ${sheets.read} times. It opened ${sheets.opened} times, ${sheets.bars} of them with the bars of a year.`);
   // A run of the usual size that never met one of the three pages, no filling without a width or no button that had gone, has not looked.
   if (!ONLY && CASES >= 60) {
     for (const [what, n] of [['the overview', routines.overview], ['a série', routines.serie], ['the page after a série', routines.done], ['a filling with no width', widths.full]]) {
       if (!n) problems.push(`no case showed ${what} on the Routine screen`);
     }
     for (const [what, n] of [['an open day', histories.open], ['the weight changes', histories.weights], ['a log with nothing in it', histories.nothing], ['Settings', histories.settings],
-      ['what an Undo brought back', histories.undone], ['a row with more chips than fit', histories.dropped]]) {
+      ['what an Undo brought back', histories.undone], ['a row with more chips than fit', histories.dropped],
+      ['a row that lies aside', rows.aside], ['a row pulled by the browser\'s own mouse', rows.mouse],
+      ['the sheet of an exercise', sheets.opened], ['the bars of a sheet', sheets.bars], ['a sheet without bars', sheets.opened - sheets.bars]]) {
       if (!n) problems.push(`no case showed ${what} on the History screen`);
     }
     if (!gone) problems.push(`no case showed a button of the routine that had gone, among the ${GONE_AMONG} cases of the Routine screen after this run's own: look further (GONE_AMONG), or at what the cases do when a série ends`);

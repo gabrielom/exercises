@@ -18,6 +18,8 @@ class BrowserClock : Clock {
 
     override fun localDay(ms: Long): String = jsLocalDay(ms.toDouble())
 
+    override fun localTime(ms: Long): String = jsLocalTime(ms.toDouble())
+
     override fun midnight(day: CalendarDay): Long = jsMidnight(day.year, day.month, day.day).toLong()
 }
 
@@ -27,6 +29,14 @@ private fun jsLocalDay(ms: Double): String = js(
     """(() => {
         const d = new Date(ms), two = n => String(n).padStart(2, '0');
         return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+    })()"""
+)
+
+/** The classic app's `clockOf`. */
+private fun jsLocalTime(ms: Double): String = js(
+    """(() => {
+        const d = new Date(ms);
+        return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
     })()"""
 )
 

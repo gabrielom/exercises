@@ -31,6 +31,9 @@ interface Clock {
     /** The local calendar day of a moment, as the classic app writes it: 2026-12-17. */
     fun localDay(ms: Long): String
 
+    /** What a clock on the wall reads at a moment, as the classic app writes it: 9:05, 21:30. */
+    fun localTime(ms: Long): String
+
     /**
      * The moment at which a local day begins, `new Date(year, month - 1, day)`
      * in JavaScript: when the clocks here read midnight. Where they were put

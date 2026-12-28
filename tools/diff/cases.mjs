@@ -49,10 +49,11 @@
 //      clocks are put forward and back, often within days of that, and some
 //      with days, weights, counts and ids that only an edited backup file
 //      could hold. Then mostly used: days opened and closed, the tile for
-//      the weight changes, Settings and the way back, deletes with the
-//      button that a swiped row shows, the Undo under any tab, time that
-//      passes midnight, sets logged under the screen, and the player opened
-//      over it and closed.
+//      the weight changes, Settings and the way back, rows pulled aside by a
+//      finger or a mouse (far enough and not, back again, up or down first)
+//      and deleted with the button that comes out from under them, or tapped
+//      back, the Undo under any tab, time that passes midnight, sets logged
+//      under the screen, and the player opened over it and closed.
 //   K  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
@@ -89,7 +90,9 @@
 // with the six bars of each, or the weight changes month by month. Where a
 // step has drawn the grid over it, it says that and no more (`ho`). Days and
 // numbers are written there in the words of the device. The stand-in page
-// writes them in English (classic.mjs).
+// writes them in English (classic.mjs). While a row of the screen lies aside,
+// a step says which one and how far (`hr`), and a pull says where the row
+// stood after the finger came down, after every move and after the lift.
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -125,8 +128,13 @@
 // weight change whose day is no text, over which the classic app breaks and
 // shows nothing, and a delete of a day or an exercise with a colon in its
 // name, which the classic app cannot find again by the address it gave the
-// row. And a swipe itself: a row's delete button is tapped where it lies, under
-// the row. What a finger does to bring it out is no part of these cases.
+// row. And two things of a swipe that v2 does otherwise on purpose
+// (docs/rewrite/M5.md): a row that lies aside already is not pulled a little
+// further to the right and let go, and a second finger never comes down
+// beside the one that pulls. A third is a step of its own. After a finger's
+// pull the classic app swallows the next tap on the screen, wherever it lands,
+// and v2 does not. The tap that is lost is written down ("lost"), so that the
+// check in a browser makes it, and the core is not told of it.
 
 import { rng } from './rng.mjs';
 import { click, AS_IT_STANDS } from './classic.mjs';
@@ -647,6 +655,12 @@ class Recording {
       const history = this.historyPage();
       if (history === 'over') x.ho = 1;
       else if (history) x.hp = this.text(history);
+      // While the sheet of an exercise lies over it, or over any other screen: everything on that.
+      const sheet = this.sheetPage();
+      if (sheet) x.hs = this.text(sheet);
+      // While a row of the History screen lies aside: which one, and how far.
+      const aside = this.rowAside();
+      if (aside) x.hr = JSON.stringify(aside);
       x.tb = this.text(JSON.stringify(this.barOnThePage()));
       if (this.viewerCases) {
         // What the viewer keeps, and while it is open what stands in it. Never a fingerprint: these are compared as numbers.
@@ -734,6 +748,27 @@ class Recording {
     const list = /^\s*<div class="topbar">/.test(html) ? 'over' : JSON.stringify(readHistory(html, inPlace));
     this.historyRead = { html, inPlace, list };
     return list;
+  }
+
+  /** The row of the History screen that lies aside or is being pulled, as the stand-in page has it (historyRows in classic.mjs), or null. */
+  rowAside() {
+    const rows = this.w.page.rows.aside();
+    if (rows.length > 1) throw new Error(`more than one row of History lies aside: ${JSON.stringify(rows)}`);
+    return rows[0] ?? null;
+  }
+
+  sheetEl() { return this.w.page.document.getElementById('sheet'); }
+
+  /** What stands on the sheet of an exercise, as the text of its list, or null while there is none. It is drawn once, as it opens. */
+  sheetPage() {
+    const el = this.sheetEl();
+    const html = String(el.innerHTML);
+    if (el.hidden !== false) {
+      if (html !== '' || this.inside.sheetFor) throw new Error(`the sheet is hidden and still holds ${html || JSON.stringify(this.inside.sheetFor)}`);
+      return null;
+    }
+    if (this.sheetRead?.html !== html) this.sheetRead = { html, list: JSON.stringify(readSheet(html)) };
+    return this.sheetRead.list;
   }
 
   /** What the bar at the foot of the screen holds. */
@@ -1973,6 +2008,54 @@ export function readHistory(html, inPlace = []) {
 }
 const HISTORY_START = piece('<div class="history-wrap">');
 
+// The pieces of an exercise's sheet, as renderSheet, sheetStats, setsLine and sheetBars of js/app.js write them.
+const SHEET = {
+  head: piece('<div class="sh-card" role="dialog" aria-modal="true" aria-label="(?<says>[^"]*)">',
+    '<div class="sh-fig">', '<span class="sh-chip">(?<chip>[^<]*)</span>', `<button class="sh-close" data-sh="close" aria-label="(?<close>[^"]*)">${DRAWING}</button>`, '<img src="(?<img>[^"]*)" alt="">', '</div>',
+    '<div class="sh-body">', '<div>', '<div class="sh-name">(?<name>[^<]*)</div>', '<div class="sh-subname">(?<sub>[^<]*)</div>', '</div>'),
+  stats: piece('<div class="sh-stats">(?<stats>(?:<span><b>[^<]*</b><small>[^<]*</small></span>)+)</div>'),
+  sets: piece('<p class="sh-sets">(?<logged>Logged )<b>(?<each>[^<]*)</b>(?<unit> reps)?(?: at <b>(?<weight>[^<]*)</b>)? — (?<times>[^<]*)</p>'),
+  bars: piece('<div class="sh-bars">'),
+  bar: piece('<div class="sh-col(?<now> now)?" title="(?<title>[^"]*)">', '<span class="sh-val">(?<value>[^<]*)</span>',
+    '<span class="sh-track"><i (?:class="(?<none>none)"|style="height:(?<height>[^%"]*)%")></i></span>', '<span class="sh-mon">(?<month>[^<]*)</span>', '</div>'),
+  acts: piece('<div class="sh-acts">', `<button class="sh-open" data-sh="open">(?<open>[^<]*) ${DRAWING}</button>`, `<button class="sh-bin" data-sh="del" aria-label="(?<bin>[^"]*)">${DRAWING}</button>`, '</div>'),
+};
+
+/**
+ * Everything that stands on the sheet of an exercise:
+ *
+ *   ["card", name, "Série G · 2d ago", "img/gen/barbell-curl.webp", "Rosca direta · Back & biceps", "Close"]
+ *   ["total", "3×", "sets"]  ["total", "90", "reps"]  ["total", "3,600", "kg total"]
+ *   ["sets", "Logged ", "30 · 30 · 30", " reps" or "", "40 kg" or "", "9:12, 9:19"]
+ *   ["bar", "Dec", "40" or "·", its height, null or "none", 1 for the newest, "Nov–Dec · 40 kg"]      six of them, or none at all
+ *   ["acts", "Open exercise", "Delete these sets"]
+ *
+ * The height of a bar is as on the History screen. tests/classic-harness.test.cjs
+ * reads the same from a real page, and the Kotlin tests make it from what the core says.
+ */
+export function readSheet(html) {
+  const read = new Reading(html, 'the sheet of an exercise');
+  const c = read.must(SHEET.head);
+  if (c.says !== c.name) throw new Error(`the sheet of "${c.name}" is called "${c.says}"`);
+  const page = [['card', c.name, c.chip, c.img, c.sub, c.close]];
+  for (const [, value, label] of read.must(SHEET.stats).stats.matchAll(/<b>([^<]*)<\/b><small>([^<]*)<\/small>/g)) page.push(['total', value, label]);
+  const s = read.must(SHEET.sets);
+  page.push(['sets', s.logged, s.each, s.unit ?? '', s.weight ?? '', s.times]);
+  if (read.may(SHEET.bars)) {
+    for (let i = 0; i < 6; i++) {
+      const b = read.must(SHEET.bar);
+      page.push(['bar', b.month, b.value, b.none ? 'none' : takenWidth(b.height), b.now ? 1 : 0, b.title]);
+    }
+    read.must(H.close);
+  }
+  const acts = read.must(SHEET.acts);
+  page.push(['acts', acts.open, acts.bin]);
+  read.must(H.close);
+  read.must(H.close);
+  read.end();
+  return page;
+}
+
 // The three tabs, as index.html has them.
 const BAR_TAB = /<button data-tab="(?<id>\w+)"(?: class="on")? aria-label="(?<says>[^"]*)">\s*<svg [^>]*>[\s\S]*?<\/svg>\s*<span>(?<label>[^<]*)<\/span>\s*<\/button>/g;
 
@@ -2131,7 +2214,9 @@ async function gridStep(rec, r, env) {
 
 /** A finger moves the page, on whichever screen is showing. */
 async function scrollStep(rec, r) {
-  const y = r.weighted([[2, 0], [10, r.between(1, 9000)], [1, r.between(1, 9000) + (rec.wholePixels ? 0 : 0.5)]]);
+  const wanted = r.weighted([[2, 0], [10, r.between(1, 9000)], [1, r.between(1, 9000) + (rec.wholePixels ? 0 : 0.5)]]);
+  // A browser says nothing of a scroll that leaves the page where it stands.
+  const y = wanted !== rec.w.scrollY ? wanted : wanted === 0 ? 300 : 0;
   await rec.step({ op: 'scroll', y }, async () => {
     // For 140 ms after it has put a view back where it was, the classic app takes no note of a scroll:
     // a guard for a page that is still being laid out. The cases wait that out.
@@ -2140,11 +2225,18 @@ async function scrollStep(rec, r) {
   });
 }
 
-/** The button in the first bar. What the toast says is what the theme is now. */
+/** The button in the first bar, and in the head of the History screen. What the toast says is what the theme is now. */
 async function themeButton(rec) {
+  await lostTap(rec);
   await rec.step({ op: 'theme' }, () => {
     const doc = rec.w.page.document;
-    const toast = said(rec, () => rec.w.page.fire(doc, 'click', click(doc, { '[data-act="theme"]': {} }), ['app']));
+    const view = rec.viewEl();
+    const toast = said(rec, () => {
+      // The screen hears of the tap before the page does: a row of History that lies aside goes back at it.
+      const tap = click(view, { '[data-act="theme"]': {}, 'button[data-act]': { dataset: { act: 'theme' } } });
+      rec.w.page.fire(view, 'click', tap);
+      if (!tap.stopped) rec.w.page.fire(doc, 'click', tap, ['app']);
+    });
     if (!toast.startsWith('Theme: ')) throw new Error(`the theme button said "${toast}"`);
     return toast.slice('Theme: '.length);
   });
@@ -3039,7 +3131,10 @@ function someSessions(r, env, back) {
     const d = someDay(r, env, t);
     const start = log.length;
     for (const group of r.shuffle(own).slice(0, r.weighted([[6, 1], [3, 2], [1, 3]]))) {
-      for (const info of r.shuffle(group).slice(0, r.between(1, 4))) {
+      const chosen = r.shuffle(group).slice(0, r.between(1, 4));
+      // Now and then one of them is come back to at the end.
+      if (r.chance(0.12)) chosen.push(chosen[0]);
+      for (const info of chosen) {
         const mode = r.chance(0.93) ? info.mode : r.pick(['reps', 'time']);
         const v = mode === 'reps' ? r.weighted([[3, info.mode === 'reps' ? info.target : 10], [2, r.between(3, 20)]]) : r.pick([30, 45, 60, 60, 90, 3600]);
         const e = { ex: info.id, mode, v };
@@ -3051,15 +3146,17 @@ function someSessions(r, env, back) {
           if (to) e.w = to;
         }
         const sets = r.weighted([[6, info.sets ?? 3], [2, 1], [2, r.between(1, 4)]]);
+        // One tap logs all the sets of an exercise at once. Some people log each as it is done.
+        const apart = r.chance(0.2) ? r.between(50000, 200000) : 1;
         for (let i = 0; i < sets; i++) {
-          const one = { t: t + i, d, ...e };
+          const one = { t: t + i * apart, d, ...e };
           // Now and then the sets of an exercise are not alike.
           if (r.chance(0.08)) one.v += r.pick([-2, -1, 1, 2]);
           if (one.w && r.chance(0.04)) one.w += r.pick([-2.5, 2.5]);
           if (r.chance(0.015)) Object.assign(one, one.mode === 'reps' ? { mode: 'time', v: r.pick([30, 45, 60]) } : { mode: 'reps', v: r.pick([8, 10, 12]) });
           log.push(one);
         }
-        t += r.between(60000, 600000);
+        t += (sets - 1) * apart + r.between(60000, 600000);
       }
     }
     // The heat map changes its shade after 11 sets and after 23.
@@ -3137,37 +3234,173 @@ const nameable = e => typeof e.d === 'string' && typeof e.ex === 'string' && !e.
 
 /** Everything that can be tapped on the History screen, read from the HTML the classic app drew. */
 function historyButtons(rec) {
-  if (rec.inside.state.tab !== 'history') return { days: [], deletes: [], acts: [] };
+  if (rec.inside.state.tab !== 'history') return { days: [], deletes: [], rows: [], acts: [] };
   const html = String(rec.viewEl().innerHTML);
   const every = pattern => [...html.matchAll(pattern)].map(m => m[1]);
-  return { days: every(/ data-day="([^"]*)"/g), deletes: every(/ data-del="([^"]*)"/g), acts: every(/<button\b[^>]* data-act="([\w-]+)"/g) };
+  return { days: every(/ data-day="([^"]*)"/g), deletes: every(/ data-del="([^"]*)"/g), rows: every(/ data-xrow="([^"]*)"/g), acts: every(/<button\b[^>]* data-act="([\w-]+)"/g) };
 }
+
+/** The rows of the History screen that can be pulled aside, from the top: [the address of what each is about, how many with the same one stand above it]. */
+const swipeable = deletes => deletes.map((address, i) => [address, deletes.slice(0, i).filter(a => a === address).length]);
+
+/** What the classic app finds under a tap on a row that can be pulled aside: its day, its exercise, or nothing in the list of weight changes. */
+function onRow(rec, address) {
+  const [kind, d, ex] = address.split(':');
+  if (kind === 'day') return { '[data-day]': { dataset: { day: d } } };
+  return historyButtons(rec).rows.includes(`${d}|${ex}`) ? { '[data-xrow]': { dataset: { xrow: `${d}|${ex}` } } } : {};
+}
+
+/**
+ * The tap that the classic app swallows. It takes the first click after a
+ * pull for the one that a browser sends when a mouse lets go of the row. A
+ * finger that has pulled sends none (tests/chromium-touch.cjs), so what is
+ * swallowed then is the next tap on the screen, wherever it lands: on the
+ * delete button that the pull has just uncovered, more often than not. v2
+ * swallows none, and is told of none.
+ */
+async function lostTap(rec) {
+  if (!rec.inside.swipeJustDragged) return;
+  const aside = rec.rowAside();
+  const op = { op: 'h', act: 'lost', ...(aside ? { target: aside[0], nth: aside[1] } : {}) };
+  await rec.step(op, () => {
+    const view = rec.viewEl();
+    // On the delete button, or where no row lies aside, on the first tile. Any other tap would do something as well, if it were taken.
+    rec.w.page.fire(view, 'click', aside
+      ? click(view, { '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: aside[0] } } }, rec.w.page.rows.at(aside[0], aside[1]).row)
+      : click(view, { 'button[data-act]': { dataset: { act: 'weights' } } }));
+    if (rec.inside.swipeJustDragged) throw new Error('a tap after a pull was not swallowed');
+  });
+}
+
+/**
+ * A finger or a mouse pulls at a row of the History screen. It comes down at
+ * `from`, goes along `path`, and lifts ("up"), or the browser takes it away
+ * ("cancel"), as it does with a finger that turns out to be scrolling. On the
+ * way the screen can be drawn again ("draw"), as when a sync brings
+ * something. The answer says which row lay aside, and how far, after each of
+ * these.
+ */
+async function pullRow(rec, [address, nth], { by, from, path, end }) {
+  const op = { op: 'h', act: 'swipe', target: address, nth, by, from, path, end };
+  return rec.step(op, () => {
+    if (historyButtons(rec).deletes.filter(a => a === address).length <= nth) { op.absent = true; return undefined; }
+    const view = rec.viewEl();
+    const { row, body } = rec.w.page.rows.at(address, nth);
+    const under = onRow(rec, address);
+    const stood = [];
+    const hears = (type, [x, y]) => {
+      rec.w.page.fire(view, type, { type, target: { closest: selector => (selector === '.swipe-body' ? body : null), row }, clientX: x, clientY: y });
+      stood.push(rec.rowAside());
+    };
+    hears('pointerdown', from);
+    let at = from;
+    for (const p of path) {
+      if (p === 'draw') {
+        rec.inside.renderHistory();
+        stood.push(rec.rowAside());
+      } else hears('pointermove', at = p);
+    }
+    hears(end === 'up' ? 'pointerup' : 'pointercancel', at);
+    // The mouse lets go, and the browser sends its click, which the classic app swallows.
+    if (by === 'mouse') rec.w.page.fire(view, 'click', click(view, under, row));
+    // The check in a browser asks whether the page still waits for a click.
+    if (rec.verbose) op.waits = rec.inside.swipeJustDragged ? 1 : 0;
+    return JSON.stringify(stood);
+  });
+}
+
+/**
+ * What a finger or a mouse does to a row: { by, from, path, end } for
+ * pullRow. Places are as a browser says them, in single precision for a
+ * finger and whole pixels for a mouse.
+ *
+ * @param aside the row lies aside already. It is not let go a little further to
+ *   the right then: the classic app takes it back there, and v2 leaves it.
+ */
+function somePull(r, aside) {
+  const kind = r.weighted(aside
+    ? [[6, 'left'], [3, 'far'], [2, 'back'], [1.5, 'scroll'], [1, 'still']]
+    : [[10, 'far'], [3, 'short'], [1, 'left'], [2, 'back'], [1.5, 'scroll'], [1.5, 'slanted'], [1, 'even'], [1, 'still']]);
+  // Up or down first, and hardly at all, are a finger's: a mouse that lets go there has tapped the row.
+  const by = kind === 'scroll' || kind === 'still' || r.chance(0.65) ? 'finger' : 'mouse';
+  const n = by === 'finger' ? Math.fround : Math.round;
+  const from = [n(r.between(440, 1200) / 4), n(r.between(1600, 2800) / 4)];
+  // How far from there the finger goes, point by point: [to the right, down].
+  const way = [];
+  const wobble = () => r.float() * 16 - 8;
+  const sign = () => r.pick([-1, 1]);
+  const go = (dx, dy = wobble()) => { way.push([dx, dy]); };
+  const towards = (dx, most = 3) => {
+    const [x] = way[way.length - 1] ?? [0];
+    for (let i = r.between(0, most), k = i; k > 0; k--) go(x + (dx - x) * (1 - k / (i + 1)));
+    go(dx);
+  };
+  if (r.chance(0.3)) go(r.float() * 7);
+  if (kind === 'far') towards(r.weighted([[aside ? 0 : 1, 34.25], [1, 35], [1, 76], [1, 90], [6, 36 + r.float() * 100]]));
+  if (kind === 'short') towards(r.weighted([[1, 8], [1, 34], [1, 33.75], [4, 8 + r.float() * 26]]));
+  if (kind === 'left') towards(-r.weighted([[1, 8], [5, 8 + r.float() * 80]]));
+  if (kind === 'back') {
+    towards(40 + r.float() * 90);
+    towards(aside ? r.pick([-1, -20, 36, 60]) : r.pick([34, 20, 0, -15, 40]));
+  }
+  if (kind === 'slanted' || kind === 'even') {
+    const dx = sign() * r.between(11, 30);
+    go(dx, sign() * (kind === 'even' ? Math.abs(dx) : r.between(10, Math.abs(dx) - 1) + (by === 'finger' ? r.float() : 0)));
+    towards(r.pick([-20, 20, 50, 80]));
+  }
+  if (kind === 'scroll') {
+    const dy = r.pick([10.25, 11, 14, 40]);
+    go(r.pick([0, 5, 7.75, 10, dy - 0.25]) * sign(), dy * sign());
+    towards(60);
+  }
+  if (kind === 'still') for (let i = r.between(0, 3); i > 0; i--) go(sign() * r.pick([0, 3, 7.75, r.float() * 7.9]), sign() * r.pick([0, 4, 10, r.float() * 10]));
+  const path = way.map(([dx, dy]) => [n(from[0] + dx), n(from[1] + dy)]);
+  if (by === 'finger' && r.chance(0.06)) path.splice(r.between(0, path.length), 0, 'draw');
+  const taken = kind === 'scroll' || kind === 'still' || (by === 'finger' && r.chance(0.12));
+  return { by, from, path, end: taken ? 'cancel' : 'up' };
+}
+
+/** The sheet of an exercise lies over the screen. */
+const sheetShowing = rec => rec.sheetEl().hidden === false;
 
 /**
  * A tap on the History screen: on a day ("day"), on the tile for the weight
  * changes ("weights"), on the gear ("gear"), on Settings' way back ("back"),
- * or on the button that a row shows once it is swiped aside ("del").
- * Whether it is there is asked at the moment of the tap. If it is not, the
- * step is marked absent and nothing is sent.
+ * on an exercise of the open day ("row"), on the button that a row shows
+ * while it lies aside ("del"), or where there is no button ("beside"), which
+ * can be on a row all the same, in the list of weight changes. Whether it is
+ * there is asked at the moment of the tap. If it is not, the step is marked
+ * absent and nothing is sent.
+ *
+ * @param address what is tapped: a day, an exercise of a day, or a row
+ * @param nth how many rows with that address stand above the one that is meant
  */
-async function tapHistory(rec, act, address) {
+async function tapHistory(rec, act, address, nth = 0) {
+  await lostTap(rec);
   const op = { op: 'h', act };
   if (act === 'day') op.d = address;
-  if (act === 'del') { op.target = address; rec.w.page.lastUndo = null; }
+  if (act === 'row') op.r = address;
+  if (act === 'del' || (act === 'beside' && address)) { op.target = address; op.nth = nth; }
+  if (act === 'del') rec.w.page.lastUndo = null;
   const done = await rec.step(op, async () => {
     // The gear and the way back put the page to its top. For 140 ms after a tab has put it where it was left, the
     // classic app would put it there again: the cases wait that out, as they do before a scroll.
     if ((act === 'gear' || act === 'back') && rec.inside.restoringScroll) await rec.w.advance(141);
-    const { days, deletes, acts } = historyButtons(rec);
+    const { days, deletes, rows, acts } = historyButtons(rec);
     const view = rec.viewEl();
-    const tap = hits => {
+    // The row that the tap is on, for one that can be pulled aside. The head of the open day cannot.
+    const row = target => (deletes.filter(a => a === target).length > nth ? rec.w.page.rows.at(target, nth).row : null);
+    const lies = rec.rowAside();
+    const tap = (hits, on = null) => {
       const stood = rec.w.scrollY;
-      rec.w.page.fire(view, 'click', click(view, hits));
+      rec.w.page.fire(view, 'click', click(view, hits, on));
       // A page that is put somewhere else hears of it, as it does when a finger has moved it.
       if (rec.w.scrollY !== stood) rec.w.scroll(rec.w.scrollY);
     };
-    if (act === 'day' && days.includes(address)) tap({ '[data-day]': { dataset: { day: address } } });
-    else if (act === 'del' && deletes.includes(address)) tap({ '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: address } } });
+    if (act === 'day' && days.includes(address)) tap({ '[data-day]': { dataset: { day: address } } }, row(`day:${address}`));
+    else if (act === 'row' && rows.includes(address)) tap({ '[data-xrow]': { dataset: { xrow: address } } }, row(`ex:${address.replace('|', ':')}`));
+    else if (act === 'del' && lies && lies[0] === address && lies[1] === nth) tap({ '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: address } } }, row(address));
+    else if (act === 'beside' && (!address || (row(address) && !Object.keys(onRow(rec, address)).length))) tap({}, address ? row(address) : null);
     else if (act === 'weights' && acts.includes('weights')) tap({ 'button[data-act]': { dataset: { act: 'weights' } } });
     else if (act === 'gear' && acts.includes('gear')) tap({ 'button[data-act]': { dataset: { act: 'gear' } } });
     else if (act === 'back' && acts.includes('h-back')) tap({ 'button[data-act]': { dataset: { act: 'h-back' } } });
@@ -3178,11 +3411,86 @@ async function tapHistory(rec, act, address) {
   return done;
 }
 
+/**
+ * A tap on the sheet of an exercise: on its cross ("sclose"), beside its
+ * card ("sbeside"), on the card where there is no button ("scard"), on "Open
+ * exercise" ("sopen") or on its bin ("sdel").
+ */
+async function tapSheet(rec, act) {
+  const op = { op: 'h', act };
+  if (act === 'sdel') rec.w.page.lastUndo = null;
+  const done = await rec.step(op, () => {
+    if (!sheetShowing(rec)) { op.absent = true; return undefined; }
+    const el = rec.sheetEl();
+    const card = { '.sh-card': {} };
+    const button = sh => ({ ...card, '[data-sh]': { dataset: { sh } } });
+    const hits = { sclose: button('close'), sbeside: {}, scard: card, sopen: button('open'), sdel: button('del') }[act];
+    rec.w.page.fire(el, 'click', click(el, hits));
+    // The list the player was given, and where in it the player stands.
+    return act === 'sopen' ? `${rec.text(JSON.stringify(rec.inside.player.list))}@${rec.inside.player.idx}` : undefined;
+  });
+  if (act === 'sdel' && done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+/** One step while the sheet of an exercise lies over everything: a tap on it, Escape, or something that happens by itself. */
+async function sheetStep(rec, r, env) {
+  const { d, exId } = rec.inside.sheetFor;
+  const roll = r.float();
+  if (roll < 0.1) {
+    // Its sets go, or some are added, as by another device: the sheet says what it said.
+    const pred = { d, ex: exId };
+    if (r.chance(0.5)) return rec.step({ op: 'deleteEntries', ...pred }, () => rec.text(JSON.stringify(rec.store.deleteEntries(x => x.d === d && x.ex === exId))));
+    const info = env.byId[exId] ?? r.pick(r.pick(groupsOf(env)));
+    const entry = { ex: info.id, mode: info.mode, v: info.target };
+    return rec.step({ op: 'logSets', entry, n: 1 }, () => { rec.store.logSets(rec.w.value(JSON.stringify(entry)), 1); });
+  }
+  if (roll < 0.17) return passTime(rec, r);
+  if (roll < 0.25) return rec.step({ op: 'key', key: 'Escape' }, () => { rec.w.key('Escape'); });
+  // The classic app's player breaks on an exercise that is not in the catalog, also when it only comes to one on the way.
+  // And it breaks where nothing is left of the day.
+  const list = existing(rec, 'log').filter(e => e.d === d).map(e => e.ex);
+  const opens = list.length > 0 && list.every(id => typeof id === 'string' && env.byId[id]) && env.byId[exId];
+  return tapSheet(rec, r.weighted([[4, 'sclose'], [2, 'sbeside'], [0.8, 'scard'], [opens ? 4 : 0, 'sopen'], [2.5, 'sdel']]));
+}
+
 /** The Undo in the message at the foot, for the last thing that was deleted. */
 async function undoDelete(rec) {
   const { from, run } = rec.undo;
   rec.undo = null;
   await rec.step({ op: 'undo', from }, () => { run(); });
+}
+
+/** One step while a row of the History screen lies aside, with its delete button uncovered. */
+async function rowStep(rec, r) {
+  const [address, nth] = rec.rowAside();
+  const { days, deletes, rows } = historyButtons(rec);
+  const others = swipeable(deletes).filter(([a, k]) => a !== address || k !== nth);
+  const kind = r.weighted([[26, 'del'], [3, 'itself'], [3, 'another'], [1, 'beside'], [3, 'pull'], [others.length ? 1.5 : 0, 'pull another'], [0.6, 'theme'], [1, 'scroll'], [0.4, 'gear']]);
+  if (kind === 'del') {
+    const done = await tapHistory(rec, 'del', address, nth);
+    if (rec.undo && r.chance(0.35)) return undoDelete(rec);
+    return done;
+  }
+  if (kind === 'itself') {
+    // The row goes back, and nothing opens.
+    const [what, d, ex] = address.split(':');
+    if (what === 'day') return tapHistory(rec, 'day', d);
+    if (rows.includes(`${d}|${ex}`)) return tapHistory(rec, 'row', `${d}|${ex}`);
+    return tapHistory(rec, 'beside', address, nth);
+  }
+  if (kind === 'another') {
+    // It goes back, and what was tapped does what it always does.
+    const plain = rows.filter(x => x.split('|').length === 2);
+    if (days.length) return plain.length && r.chance(0.5) ? tapHistory(rec, 'row', r.pick(plain)) : tapHistory(rec, 'day', r.pick(days));
+    return others.length && r.chance(0.6) ? tapHistory(rec, 'beside', ...r.pick(others)) : tapHistory(rec, 'weights');
+  }
+  if (kind === 'beside') return tapHistory(rec, 'beside');
+  if (kind === 'pull') return pullRow(rec, [address, nth], somePull(r, true));
+  if (kind === 'pull another') return pullRow(rec, r.pick(others), somePull(r, false));
+  if (kind === 'theme') return themeButton(rec);
+  if (kind === 'gear') return tapHistory(rec, 'gear');
+  return scrollStep(rec, r);
 }
 
 /** One step of a case on the History screen. */
@@ -3192,6 +3500,7 @@ async function historyStep(rec, r, env) {
     // Closed under the History tab the player draws History again, with the sets that were logged in it.
     return r.chance(0.45) ? press(rec, { act: 'close' }) : playerStep(rec, r, env);
   }
+  if (sheetShowing(rec)) return sheetStep(rec, r, env);
   const roll = r.float();
   if (rec.undo && r.chance(0.22)) return undoDelete(rec);
   if (i.state.tab !== 'history') {
@@ -3199,10 +3508,11 @@ async function historyStep(rec, r, env) {
     if (roll < 0.72) return tab(rec, 'history');
     if (roll < 0.8) return tab(rec, r.pick(['exercises', 'routine']));
     if (roll < 0.87) return scrollStep(rec, r);
-    if (roll < 0.91) return tapHistory(rec, r.pick(['weights', 'gear', 'back', 'day']), dayOf(env, rec.w.now));
+    if (roll < 0.91) return r.chance(0.2) ? tapSheet(rec, 'sclose') : tapHistory(rec, r.pick(['weights', 'gear', 'back', 'day']), dayOf(env, rec.w.now));
     return rec.gridShowing() ? gridStep(rec, r, env) : passTime(rec, r);
   }
 
+  if (rec.rowAside() && r.chance(0.8)) return rowStep(rec, r);
   if (roll < 0.05) return r.weighted(DATA_STEPS)(rec, r, env);
   if (roll < 0.1) {
     // Something is logged while the screen stands there, as by another device: it shows when the screen is drawn again.
@@ -3232,15 +3542,24 @@ async function historyStep(rec, r, env) {
     return rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
   }
 
-  const { days, deletes, acts } = historyButtons(rec);
+  const { days, deletes, acts, ...at } = historyButtons(rec);
+  // The classic app takes the address of an exercise apart at its bar, and cannot find one that has a bar in its name.
+  const rows = at.rows.filter(x => x.split('|').length === 2);
   if (roll < 0.365) {
     // What is not there now. Nothing may happen.
     const gone = existing(rec, 'log').filter(e => typeof e.d === 'string' && !days.includes(e.d)).map(e => e.d);
     const absent = [['day', gone.length && r.chance(0.6) ? r.pick(gone) : 'nope'], ...['weights', 'gear', 'back'].filter(a => !acts.includes(a === 'back' ? 'h-back' : a)).map(a => [a])];
-    return tapHistory(rec, ...r.pick(absent));
+    // An exercise of a day that is closed.
+    const closed = existing(rec, 'log').filter(nameable).map(e => `${e.d}|${e.ex}`).filter(x => !at.rows.includes(x));
+    if (closed.length) absent.push(['row', r.pick(closed)]);
+    // The delete button of a row that lies where it belongs, or a row that has gone.
+    const covered = swipeable(deletes).filter(([a, k]) => a !== rec.rowAside()?.[0] || k !== rec.rowAside()[1]);
+    if (covered.length) absent.push(['del', ...r.pick(covered)]);
+    const which = r.pick(absent);
+    return r.chance(0.1) ? pullRow(rec, ['day:nope', 0], somePull(r, false)) : tapHistory(rec, ...which);
   }
   if (roll < 0.385) {
-    // An exercise of a day is opened in the player, among the others of that day, as the day's own card will do.
+    // An exercise of a day is opened in the player, among the others of that day, as the sheet does.
     const e = existing(rec, 'log').filter(nameable).filter(x => env.byId[x.ex]);
     if (e.length) {
       const one = r.pick(e);
@@ -3251,16 +3570,25 @@ async function historyStep(rec, r, env) {
   }
   if (acts.includes('h-back')) return r.chance(0.75) ? tapHistory(rec, 'back') : tab(rec, r.pick(['history', 'exercises']));
 
-  const kind = r.weighted([[days.length ? 9 : 0, 'day'], [deletes.length ? 6 : 0, 'del'], [acts.includes('weights') ? (i.state.hView === 'weights' ? 5 : 3) : 0, 'weights'], [1.2, 'gear'], [0.5, 'other del']]);
+  const kind = r.weighted([[days.length ? 9 : 0, 'day'], [rows.length ? 9 : 0, 'row'], [deletes.length ? 14 : 0, 'pull'], [acts.includes('weights') ? (i.state.hView === 'weights' ? 5 : 3) : 0, 'weights'], [1.2, 'gear'], [0.3, 'beside'], [0.5, 'other del']]);
   // Mostly one of the days at the top of the list, and often the one that is open.
   if (kind === 'day') return tapHistory(rec, 'day', r.weighted([[5, r.pick(days.slice(0, 5))], [2, r.pick(days)], [days.includes(i.state.openDay) ? 3 : 0, i.state.openDay]]));
-  if (kind === 'del') {
-    // An exercise of the open day more often than a whole day.
-    const target = r.weighted(deletes.map(t => [t.startsWith('day:') ? 1 : 3, t]));
-    const done = await tapHistory(rec, 'del', target);
-    if (rec.undo && r.chance(0.35)) return undoDelete(rec);
-    return done;
+  if (kind === 'row') {
+    const row = r.pick(rows);
+    if (r.chance(0.06)) {
+      // Its sets have gone while the screen stood there, as by another device: the row is still there, and nothing opens.
+      const [d, ex] = row.split('|');
+      await rec.step({ op: 'deleteEntries', d, ex }, () => rec.text(JSON.stringify(rec.store.deleteEntries(x => x.d === d && x.ex === ex))));
+    }
+    return tapHistory(rec, 'row', row);
   }
+  if (kind === 'pull') {
+    // At an exercise of the open day more often than at a whole day.
+    const row = r.weighted(swipeable(deletes).map(row => [row[0].startsWith('day:') ? 1 : 3, row]));
+    const lies = rec.rowAside();
+    return pullRow(rec, row, somePull(r, lies !== null && lies[0] === row[0] && lies[1] === row[1]));
+  }
+  if (kind === 'beside') return tapHistory(rec, 'beside');
   if (kind === 'weights') return tapHistory(rec, 'weights');
   if (kind === 'gear') return tapHistory(rec, 'gear');
   // The function behind the delete button, called for something that no row on the screen is about.
@@ -3309,7 +3637,7 @@ async function historyCase(classic, r, env, id, options) {
     for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
   }
   await rec.load();
-  await historySteps(rec, r, env, r.between(25, 70));
+  await historySteps(rec, r, env, r.between(30, 85));
   return rec.finish();
 }
 
@@ -3401,7 +3729,7 @@ async function backupCase(classic, r, env, id, options) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
     if (options.routine) await routineSteps(rec, r, env, r.between(25, 80));
-    else if (options.history) await historySteps(rec, r, env, r.between(25, 70));
+    else if (options.history) await historySteps(rec, r, env, r.between(30, 85));
     else if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
     else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);

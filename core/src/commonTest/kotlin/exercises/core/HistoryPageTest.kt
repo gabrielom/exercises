@@ -1,14 +1,7 @@
 package exercises.core
 
-import exercises.core.fakes.FakeClock
-import exercises.core.fakes.FakeDevice
 import exercises.core.fakes.FakeZone
-import exercises.core.fakes.MemoryStorage
-import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Json
-import exercises.core.json.JsonArray
-import exercises.core.json.JsonObject
-import exercises.core.json.JsonValue
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -30,53 +23,6 @@ import kotlin.test.assertTrue
  * written out here.
  */
 class HistoryPageTest {
-    /** Friday, 15 January 2027, five in the morning, three hours west of Greenwich. */
-    private class Rig(zone: FakeZone? = null) {
-        val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180, zone = zone)
-        val fx = RecordingEffects()
-        val store = Store(MemoryStorage(), clock, FakeDevice("Mac", listOf("dev-1")))
-        val toast = Toast()
-        val history = HistoryEngine(store, clock, English, fx, toast)
-        val routine = RoutineEngine(store, clock, fx.effects, toast)
-        val screens = Screens(routine, history)
-
-        private val log = ArrayList<JsonValue>()
-        private val weights = ArrayList<JsonValue>()
-        private var n = 0L
-
-        /** A moment of a day: noon, and each time a millisecond later. */
-        private fun at(day: String): Long = clock.midnight(Calendar.day(day)!!) + 12 * 3_600_000 + n++
-
-        /** Sets of an exercise, one for each value. */
-        fun sets(day: String, ex: String, vararg values: Int, w: Double? = null, mode: String = "reps") = apply {
-            for (v in values) log += JsonObject.build {
-                put("t", at(day)); put("d", day); put("ex", ex); put("mode", mode); put("v", v)
-                if (w != null) put("w", w)
-            }
-            store.set("log", JsonArray(log))
-        }
-
-        /** A weight that was edited. */
-        fun weight(day: String, ex: String, from: Double, to: Double) = apply {
-            weights += JsonObject.build { put("t", at(day)); put("d", day); put("ex", ex); put("from", from); put("to", to) }
-            store.set("wlog", JsonArray(weights))
-        }
-
-        fun stored(key: String, text: String) = apply { store.set(key, Json.parse(text)) }
-
-        /** The History tab is tapped. */
-        fun shown() = apply { screens.show(Screens.HISTORY) }
-
-        val page: HistoryPage? get() = history.page.value
-        val sheet: LogPage get() = page as LogPage
-        val days: List<DayRow> get() = (sheet.list as RecentDays).days
-        fun day(day: String): DayRow = days.single { it.day == day }
-        val changes: List<ChangeRow> get() = (sheet.list as WeightChanges).months.flatMap { it.changes }
-
-        /** The heat map in short: a digit for each colour, and a point for a day to come. */
-        fun heat(): List<String> = sheet.weeks.map { week -> (week.label ?: "") + ":" + week.days.joinToString("") { if (it.future) "." else it.level.toString() } }
-    }
-
     private val lat = "lat-machine"
     private val legs = "leg-press-90"
     private val push = "push-up"
@@ -95,10 +41,10 @@ class HistoryPageTest {
     // ————— coming and going —————
 
     @Test fun theScreenIsDrawnAtItsTabAndComesOnAsItWasMade() {
-        val rig = Rig().sets("2027-01-14", push, 20).weight("2027-01-13", lat, 35.0, 37.5)
+        val rig = HistoryRig().sets("2027-01-14", push, 20).weight("2027-01-13", lat, 35.0, 37.5)
         assertNull(rig.page, "the app starts on Exercises, and History has no page")
         rig.shown()
-        assertFalse(rig.sheet.showsWeights)
+        assertFalse(rig.drawn.showsWeights)
         assertNull(rig.day("2027-01-14").open)
 
         // Its own tab draws it again, as it stands.
@@ -109,14 +55,14 @@ class HistoryPageTest {
         assertEquals(1, rig.day("2027-01-14").open?.size, "a tap on its own tab closed the day")
         rig.history.toggleWeights()
         rig.shown()
-        assertTrue(rig.sheet.showsWeights, "a tap on its own tab went back to the days")
+        assertTrue(rig.drawn.showsWeights, "a tap on its own tab went back to the days")
 
         // Another screen takes it away, and it comes back on its days, with none of them open.
         for (other in listOf(Screens.EXERCISES, Screens.ROUTINE)) {
             rig.screens.show(other)
             assertNull(rig.page, "History has a page under $other")
             rig.shown()
-            assertFalse(rig.sheet.showsWeights)
+            assertFalse(rig.drawn.showsWeights)
             assertNull(rig.day("2027-01-14").open)
             assertTrue(rig.history.openSettings())
         }
@@ -126,7 +72,7 @@ class HistoryPageTest {
     }
 
     @Test fun settingsAreAPageOfTheScreenAndTheWayBackLeadsToTheDays() {
-        val rig = Rig().sets("2027-01-14", push, 20).shown()
+        val rig = HistoryRig().sets("2027-01-14", push, 20).shown()
         rig.history.toggleWeights()
         assertFalse(rig.history.closeSettings(), "there was a way back from the list")
         assertTrue(rig.history.openSettings())
@@ -138,7 +84,7 @@ class HistoryPageTest {
         rig.shown()
         assertSame<Any?>(SettingsPage, rig.page, "a tap on its own tab left Settings")
         assertTrue(rig.history.closeSettings())
-        assertFalse(rig.sheet.showsWeights)
+        assertFalse(rig.drawn.showsWeights)
         // Under another tab neither button is there.
         rig.screens.show(Screens.EXERCISES)
         assertFalse(rig.history.openSettings())
@@ -147,7 +93,7 @@ class HistoryPageTest {
     }
 
     @Test fun betweenTwoDrawingsTheScreenStaysAsItIs() {
-        val rig = Rig().sets("2027-01-15", push, 20).shown()
+        val rig = HistoryRig().sets("2027-01-15", push, 20).shown()
         val before = rig.page
         rig.store.logSet(AppRig.set(lat))
         // Past midnight.
@@ -159,7 +105,7 @@ class HistoryPageTest {
     }
 
     @Test fun aTapOnWhatIsNotThereDoesNothing() {
-        val rig = Rig().sets("2027-01-14", push, 20).shown()
+        val rig = HistoryRig().sets("2027-01-14", push, 20).shown()
         val before = rig.page
         rig.history.toggleDay("2027-01-13")
         assertSame(before, rig.page)
@@ -177,7 +123,7 @@ class HistoryPageTest {
     // ————— the tiles —————
 
     @Test fun withNothingLoggedAndNoWeightChangedTheScreenSaysSo() {
-        val rig = Rig().shown()
+        val rig = HistoryRig().shown()
         assertSame<Any?>(EmptyHistory, rig.page)
         rig.history.toggleWeights()
         rig.history.toggleDay("2027-01-14")
@@ -188,27 +134,27 @@ class HistoryPageTest {
 
         // A weight change alone is history too. The list has no day then, and nothing was logged "since".
         rig.weight("2025-12-11", lat, 40.0, 41.0).shown()
-        assertEquals(listOf("+1", 0, 0, null), listOf(rig.sheet.added, rig.sheet.streak, rig.sheet.sessions, rig.sheet.since))
+        assertEquals(listOf("+1", 0, 0, null), listOf(rig.drawn.added, rig.drawn.streak, rig.drawn.sessions, rig.drawn.since))
         assertEquals(emptyList(), rig.days)
         // While no set is logged the heat map goes back to the first change, also while it counts sets.
-        assertEquals("2025-12-08 · 0 sets", rig.sheet.weeks.first().days.first().title)
+        assertEquals("2025-12-08 · 0 sets", rig.drawn.weeks.first().days.first().title)
     }
 
     @Test fun theTilesSumUpTheLog() {
-        val rig = Rig().sets("2026-11-20", lat, 12, 12, 12, w = 35.0).sets("2027-01-13", lat, 12, 12, 10, w = 37.5).sets("2027-01-14", push, 20).shown()
-        assertEquals("+2.5", rig.sheet.added, "a set with another weight is a change too")
-        assertEquals(2, rig.sheet.streak)
-        assertEquals(2, rig.sheet.sessions)
-        assertEquals("Nov 2026", rig.sheet.since)
+        val rig = HistoryRig().sets("2026-11-20", lat, 12, 12, 12, w = 35.0).sets("2027-01-13", lat, 12, 12, 10, w = 37.5).sets("2027-01-14", push, 20).shown()
+        assertEquals("+2.5", rig.drawn.added, "a set with another weight is a change too")
+        assertEquals(2, rig.drawn.streak)
+        assertEquals(2, rig.drawn.sessions)
+        assertEquals("Nov 2026", rig.drawn.since)
         rig.sets("2027-01-15", lat, 10, w = 30.0).shown()
-        assertEquals("-5", rig.sheet.added)
+        assertEquals("-5", rig.drawn.added)
         // A tenth and two tenths are no more than three tenths.
         rig.sets("2027-01-15", lat, 10, w = 35.1).sets("2027-01-15", lat, 10, w = 35.3).shown()
-        assertEquals("+0.3", rig.sheet.added)
+        assertEquals("+0.3", rig.drawn.added)
     }
 
     @Test fun theStreakIsTheDaysWithoutAGapUpToTodayOrYesterday() {
-        fun tiles(vararg days: String) = Rig().also { rig -> days.forEach { rig.sets(it, push, 10) } }.shown().sheet.let { it.streak to it.sessions }
+        fun tiles(vararg days: String) = HistoryRig().also { rig -> days.forEach { rig.sets(it, push, 10) } }.shown().drawn.let { it.streak to it.sessions }
         assertEquals(1 to 1, tiles("2027-01-15"))
         assertEquals(1 to 1, tiles("2027-01-14"), "nothing is logged today yet")
         assertEquals(0 to 1, tiles("2027-01-13"), "yesterday was a gap")
@@ -223,13 +169,13 @@ class HistoryPageTest {
     // ————— the heat map —————
 
     @Test fun theHeatMapGoesFromTheWeekOfTheFirstDayToThisSunday() {
-        val rig = Rig().sets("2027-01-13", push, 10).shown()
+        val rig = HistoryRig().sets("2027-01-13", push, 10).shown()
         assertEquals(listOf("Dec:0000000", ":0000000", ":0000000", "Jan:0000000", ":00100.."), rig.heat(), "five weeks at least")
-        assertEquals(listOf("2027-01-11 · 0 sets", "2027-01-17 · 0 sets"), rig.sheet.weeks.last().days.let { listOf(it.first().title, it.last().title) })
+        assertEquals(listOf("2027-01-11 · 0 sets", "2027-01-17 · 0 sets"), rig.drawn.weeks.last().days.let { listOf(it.first().title, it.last().title) })
 
         // The first day is a Monday, five weeks and a day ago, and then the Sunday before it.
         rig.sets("2026-12-07", push, 10).shown()
-        assertEquals(6, rig.sheet.weeks.size)
+        assertEquals(6, rig.drawn.weeks.size)
         assertEquals("Dec:1000000", rig.heat().first())
         rig.sets("2026-12-06", push, 10).shown()
         assertEquals(listOf("Nov:0000001", "Dec:1000000", ":0000000", ":0000000", ":0000000", "Jan:0000000", ":00100.."), rig.heat())
@@ -237,21 +183,21 @@ class HistoryPageTest {
         rig.weight("2027-01-12", lat, 40.0, 41.0).shown()
         rig.history.toggleWeights()
         assertEquals(listOf("Nov:0000000", "Dec:0000000", ":0000000", ":0000000", ":0000000", "Jan:0000000", ":01000.."), rig.heat())
-        assertEquals("2027-01-12 · 1 change", rig.sheet.weeks.last().days[1].title)
+        assertEquals("2027-01-12 · 1 change", rig.drawn.weeks.last().days[1].title)
     }
 
     @Test fun aSquareIsColouredByHowMuchWasDone() {
-        val rig = Rig()
+        val rig = HistoryRig()
         for ((day, n) in listOf("2027-01-04" to 11, "2027-01-05" to 12, "2027-01-06" to 23, "2027-01-07" to 24)) rig.sets(day, push, *IntArray(n) { 10 })
         // One change on the first day, two on the next, and so on, each of another exercise.
         val weighted = Catalog.exercises.filter { it.weight != null }.iterator()
         for ((day, n) in listOf("2027-01-04" to 1, "2027-01-05" to 2, "2027-01-06" to 3, "2027-01-07" to 4)) repeat(n) { rig.weight(day, weighted.next().id, 40.0, 41.0) }
         rig.shown()
         assertEquals("Jan:1223000", rig.heat()[3])
-        assertEquals("2027-01-07 · 24 sets", rig.sheet.weeks[3].days[3].title)
+        assertEquals("2027-01-07 · 24 sets", rig.drawn.weeks[3].days[3].title)
         rig.history.toggleWeights()
         assertEquals("Jan:1223000", rig.heat()[3])
-        assertEquals("2027-01-07 · 4 changes", rig.sheet.weeks[3].days[3].title)
+        assertEquals("2027-01-07 · 4 changes", rig.drawn.weeks[3].days[3].title)
     }
 
     /**
@@ -265,9 +211,9 @@ class HistoryPageTest {
         val hour = 3_600_000L
         val newYork = FakeZone(-5 * hour, listOf(1_805_007_600_000 to -4 * hour, 1_825_567_200_000 to -5 * hour))
         fun squares(now: Long, day: String): List<String> {
-            val rig = Rig(newYork)
+            val rig = HistoryRig(newYork)
             rig.clock.now = now
-            return rig.sets(day, push, 10).shown().sheet.weeks.flatMap { it.days }.map { it.day }
+            return rig.sets(day, push, 10).shown().drawn.weeks.flatMap { it.days }.map { it.day }
         }
         // Half past midnight on 20 March: the 14th is not there.
         val spring = squares(1_805_517_000_000, "2027-03-19")
@@ -288,10 +234,10 @@ class HistoryPageTest {
         val hour = 3_600_000L
         val newYork = FakeZone(-5 * hour, listOf(1_805_007_600_000 to -4 * hour, 1_825_567_200_000 to -5 * hour))
         fun shows(now: Long, vararg days: String): Pair<Int, List<String>> {
-            val rig = Rig(newYork)
+            val rig = HistoryRig(newYork)
             rig.clock.now = now
             days.forEach { rig.sets(it, push, 10) }
-            return rig.shown().let { it.sheet.streak to it.days.map { day -> day.label } }
+            return rig.shown().let { it.drawn.streak to it.days.map { day -> day.label } }
         }
         val spring = arrayOf("2027-03-12", "2027-03-13", "2027-03-14", "2027-03-15")
         assertEquals(3 to listOf("Today", "Sun, Mar 14", "Yesterday", "Fri, Mar 12"), shows(1_805_085_000_000, *spring), "half past midnight on 15 March")
@@ -302,7 +248,7 @@ class HistoryPageTest {
     }
 
     @Test fun aDayOfTheListSaysWhatWasDone() {
-        val rig = Rig()
+        val rig = HistoryRig()
             .sets("2026-11-20", lat, 12, 12, 12, w = 35.0)
             .sets("2027-01-13", lat, 12, 12, 10, w = 37.5).sets("2027-01-13", legs, 10, w = 90.0)
             .sets("2027-01-13", "leg-extension-iso", 60, 45, w = 70.0, mode = "time").sets("2027-01-13", "forward-fold", 60, mode = "time")
@@ -317,20 +263,20 @@ class HistoryPageTest {
             ),
             rig.days,
         )
-        assertEquals(HistoryTarget.Day("2027-01-13"), rig.day("2027-01-13").target)
+        assertEquals(HistoryTarget.Day("2027-01-13"), rig.day("2027-01-13").id.target)
     }
 
     @Test fun theChipsStandTheBusiestFirstWithTheSériesTogetherInFront() {
-        val rig = Rig().sets("2027-01-14", push, 10, 10, 10).sets("2027-01-14", "forward-fold", 60, 60, mode = "time").sets("2027-01-14", lat, 10, w = 35.0).sets("2027-01-14", "cat-cow", 60, 60, mode = "time").shown()
+        val rig = HistoryRig().sets("2027-01-14", push, 10, 10, 10).sets("2027-01-14", "forward-fold", 60, 60, mode = "time").sets("2027-01-14", lat, 10, w = 35.0).sets("2027-01-14", "cat-cow", 60, 60, mode = "time").shown()
         assertEquals(listOf("Série G", "Calisthenics", "Hamstrings", "Warm-up"), rig.days[0].chips)
         rig.sets("2027-01-14", "pec-deck", 10, w = 40.0).shown()
         assertEquals(listOf("Séries A · G", "Calisthenics", "Hamstrings", "Warm-up"), rig.days[0].chips)
         // An exercise that is no longer in the catalog belongs to nothing.
-        assertEquals(emptyList(), Rig().sets("2027-01-14", "old-move", 10).shown().days[0].chips)
+        assertEquals(emptyList(), HistoryRig().sets("2027-01-14", "old-move", 10).shown().days[0].chips)
     }
 
     @Test fun anOpenDayShowsItsExercisesUnderTheGroupsTheyBelongTo() {
-        val rig = Rig()
+        val rig = HistoryRig()
             .sets("2026-11-20", lat, 12, 12, 12, w = 35.0)
             .sets("2027-01-13", lat, 12, 12, 10, w = 37.5).sets("2027-01-13", legs, 10, w = 90.0)
             .sets("2027-01-13", "leg-extension-iso", 60, 45, w = 70.0, mode = "time").sets("2027-01-13", "forward-fold", 60, mode = "time")
@@ -348,7 +294,7 @@ class HistoryPageTest {
             ),
             rows.map { listOf(it.name, it.detail, it.weight) },
         )
-        assertEquals(HistoryTarget.OneExercise("2027-01-13", lat), rows[0].target)
+        assertEquals(HistoryTarget.OneExercise("2027-01-13", lat), rows[0].id.target)
         assertEquals(listOf(null, null, null, null, "Oct–Nov · 35 kg", "Dec–Jan · 40 kg"), rows[0].bars.map { if (it.weight == null) null else it.title })
         assertEquals("Feb–Mar · no sets", rows[0].bars[0].title)
         // A day that belongs to one group has nothing above its rows, and a tap on another day closes this one.
@@ -360,7 +306,7 @@ class HistoryPageTest {
     }
 
     @Test fun theBarsOfAnExerciseAreTheYearThatEndsWithItsDay() {
-        val rig = Rig()
+        val rig = HistoryRig()
             .sets("2025-12-20", lat, 10, w = 20.0).sets("2026-02-10", lat, 10, w = 30.0).sets("2026-05-02", lat, 10, w = 25.0).sets("2026-05-30", lat, 10, 10, w = 32.5)
             .sets("2026-08-01", lat, 10, w = 1.0).sets("2026-12-01", lat, 10, w = 50.0).sets("2027-01-14", lat, 10, w = 40.0)
             .shown()
@@ -380,13 +326,13 @@ class HistoryPageTest {
     }
 
     @Test fun noMoreThanThirtyDaysAreListed() {
-        val rig = Rig()
+        val rig = HistoryRig()
         val days = (0L until 32).map { Calendar.dayString(Calendar.dayOfDate(2027, 1, 15) - it) }
         days.reversed().forEach { rig.sets(it, push, 10) }
         rig.shown()
         assertEquals(days.take(30), rig.days.map { it.day })
-        assertEquals(32, rig.sheet.streak, "the tiles count every day")
-        assertEquals("2026-12-15 · 1 sets", rig.sheet.weeks.flatMap { it.days }.first { it.count > 0 }.title)
+        assertEquals(32, rig.drawn.streak, "the tiles count every day")
+        assertEquals("2026-12-15 · 1 sets", rig.drawn.weeks.flatMap { it.days }.first { it.count > 0 }.title)
         // A day beyond the list cannot be opened.
         val before = rig.page
         rig.history.toggleDay(days[30])
@@ -396,7 +342,7 @@ class HistoryPageTest {
     // ————— the weight changes —————
 
     @Test fun aWeightChangeIsAnEditOrASetWithAnotherWeight() {
-        val rig = Rig()
+        val rig = HistoryRig()
             .sets("2027-01-02", lat, 10, w = 35.0)
             // Edited, and then trained with it: one change and not two.
             .weight("2027-01-05", lat, 35.0, 40.0).sets("2027-01-05", lat, 10, w = 40.0)
@@ -404,26 +350,26 @@ class HistoryPageTest {
             .sets("2027-01-11", lat, 10, w = 37.5)
             .shown()
         rig.history.toggleWeights()
-        val list = rig.sheet.list as WeightChanges
+        val list = rig.drawn.list as WeightChanges
         assertEquals(listOf("January 2027"), list.months.map { it.title })
         assertEquals(
             listOf(
-                ChangeRow(HistoryTarget.OneExercise("2027-01-11", lat), "Lat Pulldown Machine", "4d ago · Série G", "40 → 37.5 kg", Way.DOWN, "-2.5"),
-                ChangeRow(HistoryTarget.WeightChange("2027-01-10", "pec-deck"), "Pec Deck Fly", "5d ago · Série A", "40 → 42.5 kg", Way.UP, "+2.5"),
-                ChangeRow(HistoryTarget.WeightChange("2027-01-05", lat), "Lat Pulldown Machine", "1w ago · Série G", "35 → 40 kg", Way.UP, "+5"),
+                ChangeRow(RowId(HistoryTarget.OneExercise("2027-01-11", lat)), "Lat Pulldown Machine", "4d ago · Série G", "40 → 37.5 kg", Way.DOWN, "-2.5"),
+                ChangeRow(RowId(HistoryTarget.WeightChange("2027-01-10", "pec-deck")), "Pec Deck Fly", "5d ago · Série A", "40 → 42.5 kg", Way.UP, "+2.5"),
+                ChangeRow(RowId(HistoryTarget.WeightChange("2027-01-05", lat)), "Lat Pulldown Machine", "1w ago · Série G", "35 → 40 kg", Way.UP, "+5"),
             ),
             rig.changes,
         )
-        assertEquals("+5", rig.sheet.added)
+        assertEquals("+5", rig.drawn.added)
         // With none there is a list all the same, and it is empty.
-        val none = Rig().sets("2027-01-02", push, 10).shown()
+        val none = HistoryRig().sets("2027-01-02", push, 10).shown()
         none.history.toggleWeights()
-        assertEquals(emptyList(), (none.sheet.list as WeightChanges).months)
-        assertEquals("+0", none.sheet.added)
+        assertEquals(emptyList(), (none.drawn.list as WeightChanges).months)
+        assertEquals("+0", none.drawn.added)
     }
 
     @Test fun aChangeSaysHowLongAgoItWasFromMidnightToMidnight() {
-        val rig = Rig()
+        val rig = HistoryRig()
         val ago = listOf(400, 45, 44, 30, 29, 11, 10, 7, 6, 2, 1, 0, -1)
         ago.forEachIndexed { i, n -> rig.weight(Calendar.dayString(Calendar.dayOfDate(2027, 1, 15) - n), lat, 40.0 + i, 41.0 + i) }
         rig.shown()
@@ -432,7 +378,7 @@ class HistoryPageTest {
             listOf("Today", "Today", "yesterday", "2d ago", "6d ago", "1w ago", "1w ago", "2w ago", "4w ago", "1mo ago", "1mo ago", "2mo ago", "13mo ago"),
             rig.changes.map { it.line.substringBefore(" · ") },
         )
-        assertEquals(listOf("January 2027", "December 2026", "December 2025"), (rig.sheet.list as WeightChanges).months.map { it.title })
+        assertEquals(listOf("January 2027", "December 2026", "December 2025"), (rig.drawn.list as WeightChanges).months.map { it.title })
         // Late in the evening today is still today.
         rig.clock.advance(18 * 3_600_000)
         rig.shown()
@@ -442,11 +388,11 @@ class HistoryPageTest {
     // ————— deleting —————
 
     @Test fun aDeleteSaysWhatWentAndCanBeTakenBack() {
-        val rig = Rig().sets("2027-01-14", lat, 10, 10, w = 35.0).sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).weight("2027-01-13", legs, 90.0, 95.0).shown()
+        val rig = HistoryRig().sets("2027-01-14", lat, 10, 10, w = 35.0).sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).weight("2027-01-13", legs, 90.0, 95.0).shown()
         val before = Json.stringify(rig.store.get("log")!!)
         fun message() = rig.toast.state.value!!
 
-        rig.history.delete(rig.day("2027-01-14").target)
+        rig.history.delete(rig.day("2027-01-14").id.target)
         assertEquals(listOf("vibrate 14"), rig.fx.take())
         assertEquals("Deleted · Yesterday", message().text)
         assertEquals(listOf("2027-01-15"), rig.days.map { it.day })
@@ -464,7 +410,7 @@ class HistoryPageTest {
 
         rig.history.toggleWeights()
         assertEquals(1, rig.changes.size)
-        rig.history.delete(rig.changes[0].target)
+        rig.history.delete(rig.changes[0].id.target)
         assertEquals("Deleted · Leg Press 90°", message().text)
         assertEquals(emptyList(), rig.changes)
         assertEquals(before, Json.stringify(rig.store.get("log")!!), "a weight change took sets along")
@@ -484,15 +430,15 @@ class HistoryPageTest {
     }
 
     @Test fun theLastThingDeletedLeavesTheEmptyScreen() {
-        val rig = Rig().sets("2027-01-14", push, 20).shown()
-        rig.history.delete(rig.days[0].target)
+        val rig = HistoryRig().sets("2027-01-14", push, 20).shown()
+        rig.history.delete(rig.days[0].id.target)
         assertSame<Any?>(EmptyHistory, rig.page)
         rig.toast.state.value!!.undo!!()
         assertEquals(listOf("2027-01-14"), rig.days.map { it.day })
     }
 
     @Test fun aDayThatWasDeletedComesBackClosedAndOneThatRanOutComesBackOpen() {
-        val rig = Rig().sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).shown()
+        val rig = HistoryRig().sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).shown()
         rig.history.toggleDay("2027-01-14")
         rig.history.delete(HistoryTarget.OneExercise("2027-01-14", push))
         assertEquals(listOf("2027-01-15"), rig.days.map { it.day })
@@ -508,7 +454,7 @@ class HistoryPageTest {
     }
 
     @Test fun anUndoUnderAnotherTabPutsBackWhatWentAndDrawsNothing() {
-        val rig = Rig().sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).shown()
+        val rig = HistoryRig().sets("2027-01-14", push, 20).sets("2027-01-15", push, 20).shown()
         rig.history.delete(HistoryTarget.Day("2027-01-14"))
         rig.screens.show(Screens.EXERCISES)
         rig.toast.state.value!!.undo!!()
@@ -524,21 +470,21 @@ class HistoryPageTest {
     // ————— what only a file that was edited by hand holds —————
 
     @Test fun anEntryThatIsNoSetIsPassedOver() {
-        val rig = Rig().stored("log", """[null, 7, "a set", [], {"t":1799938800000,"d":"2027-01-14","ex":"push-up","mode":"reps","v":20}]""")
+        val rig = HistoryRig().stored("log", """[null, 7, "a set", [], {"t":1799938800000,"d":"2027-01-14","ex":"push-up","mode":"reps","v":20}]""")
             .stored("wlog", """[null, "x", {"t":1799938800001,"d":"2027-01-14","ex":"lat-machine","from":35,"to":40}]""").shown()
         assertEquals(listOf("2027-01-14" to "1 set · 20 reps"), rig.days.map { it.day to it.meta })
-        assertEquals("+5", rig.sheet.added)
-        assertSame<Any?>(EmptyHistory, Rig().stored("log", "[null, 7]").shown().page)
+        assertEquals("+5", rig.drawn.added)
+        assertSame<Any?>(EmptyHistory, HistoryRig().stored("log", "[null, 7]").shown().page)
     }
 
     @Test fun aDayThatIsNoTextIsReadAsJavaScriptWritesIt() {
-        val rig = Rig().stored("log", """[{"t":1,"ex":"push-up","mode":"reps","v":20},{"t":2,"d":7,"ex":"push-up","mode":"reps","v":20},{"t":3,"d":null,"ex":"push-up","mode":"reps","v":20},{"t":4,"d":"2027-01-14","ex":"push-up","mode":"reps","v":20}]""").shown()
+        val rig = HistoryRig().stored("log", """[{"t":1,"ex":"push-up","mode":"reps","v":20},{"t":2,"d":7,"ex":"push-up","mode":"reps","v":20},{"t":3,"d":null,"ex":"push-up","mode":"reps","v":20},{"t":4,"d":"2027-01-14","ex":"push-up","mode":"reps","v":20}]""").shown()
         assertEquals(listOf("undefined" to "Invalid Date", "null" to "Invalid Date", "7" to "Invalid Date", "2027-01-14" to "Yesterday"), rig.days.map { it.day to it.label })
         rig.history.toggleDay("undefined")
         assertEquals("push-up", rig.day("undefined").open!!.single().exercises.single().exercise)
         // The first day in the order of texts is "2027-01-14", so there is a heat map.
-        assertEquals(5, rig.sheet.weeks.size)
-        assertEquals(0, Rig().stored("log", """[{"t":1,"d":"","ex":"push-up","mode":"reps","v":20}]""").shown().sheet.weeks.size, "a first day that is no day leaves no heat map")
+        assertEquals(5, rig.drawn.weeks.size)
+        assertEquals(0, HistoryRig().stored("log", """[{"t":1,"d":"","ex":"push-up","mode":"reps","v":20}]""").shown().drawn.weeks.size, "a first day that is no day leaves no heat map")
     }
 
     @Test fun theCalendarEndsWhereJavaScriptsDoes() {
@@ -557,27 +503,27 @@ class HistoryPageTest {
         // An object that brings its own "toString" stops the classic app. Its neighbours are shown here.
         val odd = """{"t":5,"d":"2027-01-13","ex":"lat-machine","mode":"reps","v":{"toString":1,"valueOf":1},"w":35}"""
         val good = """{"t":6,"d":"2027-01-14","ex":"push-up","mode":"reps","v":20}"""
-        val rig = Rig().stored("log", "[$odd,$good]").stored("wlog", """[{"t":7,"d":"2027-01-14","ex":{"toString":1},"from":1,"to":2},{"t":8,"d":"2027-01-14","ex":"lat-machine","from":35,"to":40}]""").shown()
+        val rig = HistoryRig().stored("log", "[$odd,$good]").stored("wlog", """[{"t":7,"d":"2027-01-14","ex":{"toString":1},"from":1,"to":2},{"t":8,"d":"2027-01-14","ex":"lat-machine","from":35,"to":40}]""").shown()
         assertEquals(listOf("2027-01-14"), rig.days.map { it.day })
         rig.history.toggleWeights()
         assertEquals(listOf("35 → 40 kg"), rig.changes.map { it.change })
         // Such an entry alone leaves the screen empty, and it can be opened all the same.
-        assertSame<Any?>(EmptyHistory, Rig().stored("log", "[$odd]").shown().page)
+        assertSame<Any?>(EmptyHistory, HistoryRig().stored("log", "[$odd]").shown().page)
     }
 
     @Test fun numbersThatAreTextsAreCountedAsJavaScriptCountsThem() {
-        val rig = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"35.5"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":"12","w":40}]""").shown()
+        val rig = HistoryRig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"35.5"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":"12","w":40}]""").shown()
         // Reps are joined on where one of them is a text. Kilograms are multiplied, which makes numbers of both.
         assertEquals("2 sets · 1012 reps · 835 kg", rig.days[0].meta)
         rig.history.toggleDay("2027-01-14")
         assertEquals(listOf("2 sets · 10–12 reps", "40 kg"), rig.days[0].open!!.single().exercises.single().let { listOf(it.detail, it.weight) })
         // Where one is no number at all there are no kilograms to tell of.
-        val word = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":"ten","w":35},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35}]""").shown()
+        val word = HistoryRig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":"ten","w":35},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35}]""").shown()
         assertEquals("2 sets · 0ten10 reps", word.days[0].meta)
         word.history.toggleDay("2027-01-14")
         assertEquals(listOf("2 sets · NaN–NaN reps", "35 kg"), word.days[0].open!!.single().exercises.single().let { listOf(it.detail, it.weight) })
         // Such a weight has a bar without a height, which a page shows as nothing, and the other bars keep theirs.
-        val heavy = Rig().stored("log", """[{"t":1,"d":"2026-11-17","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
+        val heavy = HistoryRig().stored("log", """[{"t":1,"d":"2026-11-17","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
         heavy.history.toggleDay("2027-01-14")
         assertEquals(
             listOf("Aug–Sep · no sets" to null, "Oct–Nov · NaN kg" to null, "Dec–Jan · 40 kg" to 100.0),
@@ -586,21 +532,21 @@ class HistoryPageTest {
         heavy.history.toggleDay("2026-11-17")
         assertNull(heavy.days[1].open!!.single().exercises.single().weight)
         // And beside a set that has a weight it takes that weight's place.
-        val both = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
+        val both = HistoryRig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
         both.history.toggleDay("2027-01-14")
         assertEquals(
             listOf(null, "Dec–Jan · NaN kg", null),
             both.days[0].open!!.single().exercises.single().let { row -> listOf(row.weight, row.bars.last().title, row.bars.last().height) },
         )
         // A weight of "35.5" and one of 35.5 are not the same to JavaScript, and nothing lies between them.
-        val flat = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"35.5"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35.5}]""").shown()
+        val flat = HistoryRig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"35.5"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35.5}]""").shown()
         flat.history.toggleWeights()
         assertEquals(listOf("35.5 → 35.5 kg" to "±0"), flat.changes.map { it.change to it.delta })
         assertEquals(Way.FLAT, flat.changes[0].way)
     }
 
     @Test fun aNumberAndItsTextAreTwoExercises() {
-        val rig = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10},{"t":2,"d":"2027-01-14","ex":"7","mode":"reps","v":12,"w":20},{"t":3,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10}]""").shown()
+        val rig = HistoryRig().stored("log", """[{"t":1,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10},{"t":2,"d":"2027-01-14","ex":"7","mode":"reps","v":12,"w":20},{"t":3,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10}]""").shown()
         rig.history.toggleDay("2027-01-14")
         assertEquals(
             listOf(listOf("7", "2 sets · 10 reps", "10 kg"), listOf("7", "1 set · 12 reps", "20 kg")),
@@ -609,10 +555,10 @@ class HistoryPageTest {
     }
 
     @Test fun afterAWeightThatWasClearedAChangeStartsFromWhatTheNextEditSays() {
-        val rig = Rig().stored("wlog", """[{"t":5,"d":"2027-01-14","ex":"lat-machine","from":35,"to":null},{"t":6,"d":"2027-01-14","ex":"lat-machine","from":40,"to":45}]""").shown()
+        val rig = HistoryRig().stored("wlog", """[{"t":5,"d":"2027-01-14","ex":"lat-machine","from":35,"to":null},{"t":6,"d":"2027-01-14","ex":"lat-machine","from":40,"to":45}]""").shown()
         rig.history.toggleWeights()
         assertEquals(listOf("40 → 45 kg" to "+5", "35 → null kg" to "-35"), rig.changes.map { it.change to it.delta })
-        assertEquals("-30", rig.sheet.added)
+        assertEquals("-30", rig.drawn.added)
     }
 
     // ————— the chips of a day —————

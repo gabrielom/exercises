@@ -656,7 +656,7 @@ Nineteen more, learned in milestone 4:
   looked into before a step is written for it: it can be what the app does
   already.
 
-Eight more, learned in milestone 5:
+Fourteen more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -696,6 +696,35 @@ Eight more, learned in milestone 5:
 - Like the engines, `App` takes what a screen needs of the device as a
   parameter with a default (`language`, `history`), so that a build that does
   not draw with it yet compiles and runs as it did.
+- The sheet of an exercise (`HistoryEngine.sheet`) lies over whatever screen
+  shows and is worked out once, as it opens. It is one more layer over the
+  screens (`HistoryEngine.over`), which `WayBack` asks before the player's.
+  It is read from the classic app twice as well, after every step of every
+  family (`readSheet`, `sheetOnThePage`), and made by the core in
+  `sheetPage`. A change to one of the three is a change to all three.
+- When a finger has a row, how far the row follows it and what puts it back
+  is the core's to say (`Swipe`), and a screen decides nothing of it. It says
+  where a finger goes that came down on a row, takes that finger for itself
+  once `move` says so, and tells of every scroll and of every tap that the
+  core does not hear of by itself (`tap`).
+- A row is known by what its button deletes and by which of the rows with
+  that button it is (`RowId`). Two weight changes that are read off one day's
+  sets have the same button, so what is kept or drawn for a row goes by its
+  `RowId`.
+- A pull in a case is the whole of what a browser sends, and the row's place
+  is compared after every event of it. A mouse that lets go of a row sends a
+  click and a finger none (`node tests/chromium-touch.cjs`). The classic app
+  swallows the next click in either case, which after a finger is the next
+  tap on the screen. Such a tap is a step of its own (`lost`), of which the
+  replay tells the core nothing: v2 swallows none.
+- The rows of the stand-in page (`tools/diff/classic.mjs`) know what
+  `js/app.js` asks of a row and stop at anything else, like the viewer's
+  elements.
+- On the History screen the replay taps what a case calls absent as well
+  (all but a delete button), and the core has to refuse it. It leaves such a
+  tap out while the classic app shows the grid under the History tab and the
+  core still its page (`covered` in `DiffReplay.kt`). A new kind of tap needs
+  that condition too.
 
 ## Building v2
 

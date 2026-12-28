@@ -283,6 +283,24 @@ class HistoryPageTest {
 
     // ————— the days —————
 
+    @Test fun whereTheClocksTurnedYesterdayAndTheStreakFollowTheClassicApp() {
+        // The same clocks. Both go back by 24 hours at a time, so late or early on such a day they miss a day or meet one twice.
+        val hour = 3_600_000L
+        val newYork = FakeZone(-5 * hour, listOf(1_805_007_600_000 to -4 * hour, 1_825_567_200_000 to -5 * hour))
+        fun shows(now: Long, vararg days: String): Pair<Int, List<String>> {
+            val rig = Rig(newYork)
+            rig.clock.now = now
+            days.forEach { rig.sets(it, push, 10) }
+            return rig.shown().let { it.sheet.streak to it.days.map { day -> day.label } }
+        }
+        val spring = arrayOf("2027-03-12", "2027-03-13", "2027-03-14", "2027-03-15")
+        assertEquals(3 to listOf("Today", "Sun, Mar 14", "Yesterday", "Fri, Mar 12"), shows(1_805_085_000_000, *spring), "half past midnight on 15 March")
+        assertEquals(4 to listOf("Today", "Yesterday", "Sat, Mar 13", "Fri, Mar 12"), shows(1_805_085_000_000 + hour, *spring), "an hour later")
+        val autumn = arrayOf("2027-11-05", "2027-11-06", "2027-11-07")
+        assertEquals(4 to listOf("Today", "Sat, Nov 6", "Fri, Nov 5"), shows(1_825_648_200_000, *autumn), "half past eleven in the evening of 7 November")
+        assertEquals(3 to listOf("Today", "Yesterday", "Fri, Nov 5"), shows(1_825_648_200_000 - 2 * hour, *autumn), "two hours earlier")
+    }
+
     @Test fun aDayOfTheListSaysWhatWasDone() {
         val rig = Rig()
             .sets("2026-11-20", lat, 12, 12, 12, w = 35.0)
@@ -541,11 +559,48 @@ class HistoryPageTest {
         assertEquals("2 sets · 1012 reps · 835 kg", rig.days[0].meta)
         rig.history.toggleDay("2027-01-14")
         assertEquals(listOf("2 sets · 10–12 reps", "40 kg"), rig.days[0].open!!.single().exercises.single().let { listOf(it.detail, it.weight) })
+        // Where one is no number at all there are no kilograms to tell of.
+        val word = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":"ten","w":35},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35}]""").shown()
+        assertEquals("2 sets · 0ten10 reps", word.days[0].meta)
+        word.history.toggleDay("2027-01-14")
+        assertEquals(listOf("2 sets · NaN–NaN reps", "35 kg"), word.days[0].open!!.single().exercises.single().let { listOf(it.detail, it.weight) })
+        // Such a weight has a bar without a height, which a page shows as nothing, and the other bars keep theirs.
+        val heavy = Rig().stored("log", """[{"t":1,"d":"2026-11-17","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
+        heavy.history.toggleDay("2027-01-14")
+        assertEquals(
+            listOf("Aug–Sep · no sets" to null, "Oct–Nov · NaN kg" to null, "Dec–Jan · 40 kg" to 100.0),
+            heavy.days[0].open!!.single().exercises.single().bars.drop(3).map { it.title to it.height },
+        )
+        heavy.history.toggleDay("2026-11-17")
+        assertNull(heavy.days[1].open!!.single().exercises.single().weight)
+        // And beside a set that has a weight it takes that weight's place.
+        val both = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"heavy"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":40}]""").shown()
+        both.history.toggleDay("2027-01-14")
+        assertEquals(
+            listOf(null, "Dec–Jan · NaN kg", null),
+            both.days[0].open!!.single().exercises.single().let { row -> listOf(row.weight, row.bars.last().title, row.bars.last().height) },
+        )
         // A weight of "35.5" and one of 35.5 are not the same to JavaScript, and nothing lies between them.
         val flat = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":"35.5"},{"t":2,"d":"2027-01-14","ex":"lat-machine","mode":"reps","v":10,"w":35.5}]""").shown()
         flat.history.toggleWeights()
         assertEquals(listOf("35.5 → 35.5 kg" to "±0"), flat.changes.map { it.change to it.delta })
         assertEquals(Way.FLAT, flat.changes[0].way)
+    }
+
+    @Test fun aNumberAndItsTextAreTwoExercises() {
+        val rig = Rig().stored("log", """[{"t":1,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10},{"t":2,"d":"2027-01-14","ex":"7","mode":"reps","v":12,"w":20},{"t":3,"d":"2027-01-14","ex":7,"mode":"reps","v":10,"w":10}]""").shown()
+        rig.history.toggleDay("2027-01-14")
+        assertEquals(
+            listOf(listOf("7", "2 sets · 10 reps", "10 kg"), listOf("7", "1 set · 12 reps", "20 kg")),
+            rig.days[0].open!!.single().exercises.map { listOf(it.name, it.detail, it.weight) },
+        )
+    }
+
+    @Test fun afterAWeightThatWasClearedAChangeStartsFromWhatTheNextEditSays() {
+        val rig = Rig().stored("wlog", """[{"t":5,"d":"2027-01-14","ex":"lat-machine","from":35,"to":null},{"t":6,"d":"2027-01-14","ex":"lat-machine","from":40,"to":45}]""").shown()
+        rig.history.toggleWeights()
+        assertEquals(listOf("40 → 45 kg" to "+5", "35 → null kg" to "-35"), rig.changes.map { it.change to it.delta })
+        assertEquals("-30", rig.sheet.added)
     }
 
     // ————— the chips of a day —————
@@ -588,6 +643,18 @@ class HistoryPageTest {
             val english = other.orEnglish { it in latin }
             assertEquals(listOf("1,234.5", "Fri, Dec 25", "Dec", "Dec 2026", "December 2026"), with(english) { listOf(number(1234.5), weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day)) })
         }
+        // It is found wherever it stands: in one month alone, on one day of the week, in a sign that only some numbers have.
+        class One(val odd: (String) -> Boolean) : Language {
+            private fun word(asked: String) = if (odd(asked)) "Δ" else "a"
+            override fun weekdayAndDay(day: CalendarDay) = word("day ${Calendar.weekday(Calendar.dayOfDate(day.year.toLong(), day.month, day.day.toLong()))}") + word("month of day ${day.month}")
+            override fun month(day: CalendarDay) = word("month ${day.month}")
+            override fun monthAndYear(day: CalendarDay) = word("month and year ${day.month}")
+            override fun wholeMonthAndYear(day: CalendarDay) = word("whole month ${day.month}")
+            override fun number(n: Double) = word(if (n < 0) "below nothing" else if (n % 1 != 0.0) "a fraction" else "whole")
+        }
+        val places = (1..12).flatMap { listOf("month of day $it", "month $it", "month and year $it", "whole month $it") } + (0..6).map { "day $it" } + "below nothing" + "a fraction"
+        assertEquals(emptyList(), places.filter { place -> One { it == place }.orEnglish { it in latin }.month(day) != "Dec" })
+        assertEquals("a", One { false }.orEnglish { it in latin }.month(day))
         // The year is looked at once.
         val counted = Words("dez")
         val once = counted.orEnglish { it in latin }

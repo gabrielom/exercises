@@ -16,6 +16,7 @@ import androidx.compose.ui.text.PlaceholderVerticalAlign
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
 
 // The app draws its text with the font it brings along (shell/fonts/), and
@@ -77,19 +78,25 @@ private fun pieces(text: String): List<String> {
  *
  * @param strongFrom from this place in [text] to its end, the text is
  *   written in [strong]: the name in "Next · Chest Press Machine"
+ * @param behind stands in the line behind the last word, as a word of its
+ *   own would: the side of a hold behind its name. Whoever gives one says
+ *   what a screen reader is told
+ * @param overflow what becomes of a text that is too long for its [maxLines]
  */
 @Composable
 internal fun Words(
     text: String, style: TextStyle, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE,
-    strongFrom: Int = text.length, strong: SpanStyle? = null,
+    strongFrom: Int = text.length, strong: SpanStyle? = null, behind: InlineTextContent? = null,
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val plain = text.none { it in firsts }
     val stressed = strong != null && strongFrom < text.length
-    if (plain && !stressed) {
-        BasicText(text, modifier, style = style, maxLines = maxLines)
+    if (plain && !stressed && behind == null) {
+        BasicText(text, modifier, style = style, maxLines = maxLines, overflow = overflow)
         return
     }
-    val marked = remember(text, strongFrom, strong) {
+    val follows = behind != null
+    val marked = remember(text, strongFrom, strong, follows) {
         buildAnnotatedString {
             var at = 0
             for (piece in pieces(text)) {
@@ -98,10 +105,11 @@ internal fun Words(
                 at += piece.length
             }
             if (strong != null && stressed) addStyle(strong, strongFrom, text.length)
+            if (follows) appendInlineContent(BEHIND)
         }
     }
     if (plain) {
-        BasicText(marked, modifier, style = style, maxLines = maxLines)
+        BasicText(marked, modifier, style = style, maxLines = maxLines, overflow = overflow, inlineContent = if (behind == null) emptyMap() else mapOf(BEHIND to behind))
         return
     }
     val strongColor = strong?.color?.takeIf { it.isSpecified } ?: style.color
@@ -113,8 +121,11 @@ internal fun Words(
         }
         all
     }
-    BasicText(marked, modifier, style = style, maxLines = maxLines, inlineContent = drawings)
+    BasicText(marked, modifier, style = style, maxLines = maxLines, overflow = overflow, inlineContent = if (behind == null) drawings else drawings + (BEHIND to behind))
 }
+
+/** The name of what stands behind the last word. No character is called that. */
+private const val BEHIND = "behind"
 
 /** Behind the name of a drawing that stands in the strong part of a text, which has a colour of its own. */
 private const val STRONG = "*"

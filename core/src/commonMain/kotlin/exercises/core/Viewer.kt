@@ -151,6 +151,9 @@ class Viewer(private val clock: Clock) {
     /** Null while the viewer is closed. */
     val state: StateFlow<ViewerState?> get() = published
 
+    /** Called when the viewer has come on or gone, for whoever keeps count of what lies on top ([WayBack]). */
+    internal var comeOrGone: () -> Unit = {}
+
     /**
      * How large the window is, in the same units as every place that is
      * given here. Say it at the start and whenever it changes. The figure is
@@ -188,13 +191,15 @@ class Viewer(private val clock: Clock) {
         naturalW = 0.0
         naturalH = 0.0
         apply()
+        comeOrGone()
     }
 
-    /** A tap on the cross. Also what a single tap and Escape come to. Nothing that is kept changes, only the viewer goes. */
+    /** A tap on the cross. Also what a single tap, Escape and Back come to. Nothing that is kept changes, only the viewer goes. */
     fun close() {
         if (shown == null) return
         shown = null
         published.value = null
+        comeOrGone()
     }
 
     /** The Escape key. True if the viewer was open and is now closed, false if the key is for something else. */

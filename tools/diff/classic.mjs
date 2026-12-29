@@ -44,7 +44,7 @@ export const INSIDE = {
   data: [],
   store: ['guessDeviceName'],
   sync: ['mergeLogs', 'mergeWeights', 'mergePrefs', 'mergeDevices'],
-  routine: ['st', 'active', 'progress', 'doneMap', 'endAt', 'wakeLock', 'container', 'SERIES'],
+  routine: ['st', 'active', 'progress', 'doneMap', 'endAt', 'wakeLock', 'container', 'SERIES', 'fmtLong', 'fmtLeft', 'agoShort'],
   app: [
     'player', 'state', 'modeFor', 'doneToday', 'setsFor', 'hasWeight', 'weightFor', 'setWeight',
     'timeFor', 'setTime', 'quickLog', 'openPlayer', 'closePlayer', 'deleteTarget',
@@ -310,7 +310,7 @@ function viewerPart(page) {
 }
 
 class Page {
-  constructor(world, tabBarHtml, emptyIds) {
+  constructor(world, tabBarHtml, tabBarSays, emptyIds) {
     this.world = world;
     this.labels = new WeakMap();
     this.listeners = [];
@@ -320,6 +320,10 @@ class Page {
     // What the app has written into parts of the player's page since it last drew that page:
     // [which part, what of it, the value], in the order it was written. See `wrote`.
     this.inPlace = [];
+    // The same for the screen under the tabs, where the routine's clock ticks.
+    this.viewInPlace = [];
+    // The bar at the foot: what a screen reader is told it is, and whether it is marked as holding the routine's buttons.
+    this.bar = { says: tabBarSays, transport: false };
     this.visibility = 'visible';
     this.ids = new Map();
     this.viewer = viewerPart(this);
@@ -356,6 +360,18 @@ class Page {
   wrote(label, key, value) {
     if (label === '#player' && key === 'innerHTML') this.inPlace = [];
     else if (label.startsWith('#player ')) this.inPlace.push([label.slice('#player '.length), key, value]);
+    // The routine does the same to its screen while a série runs: the clock, the ring around it,
+    // the bar under the figure and what is left of the série (readRoutine in cases.mjs).
+    else if (label === '#view' && key === 'innerHTML') this.viewInPlace = [];
+    else if (label.startsWith('#view ')) this.viewInPlace.push([label.slice('#view '.length), key, value]);
+    // And the bar at the foot is told what it is whenever the routine's buttons take the tabs' place or give it back.
+    else if (label === '.tabbar.setAttribute' && key === '()') {
+      if (value.length !== 2 || value[0] !== 'aria-label') throw new Error(`the tab bar is given an attribute the stand-in page does not know: ${JSON.stringify(value)}`);
+      this.bar.says = String(value[1]);
+    } else if (label === '.tabbar.classList.toggle' && key === '()') {
+      if (value.length !== 2 || value[0] !== 'transport' || typeof value[1] !== 'boolean') throw new Error(`the tab bar's class is switched in a way the stand-in page does not know: ${JSON.stringify(value)}`);
+      this.bar.transport = value[1];
+    }
   }
 
   listen(target, type, fn, options, file = this.loading) {
@@ -454,8 +470,8 @@ export function loadClassic() {
   const sources = {};
   for (const name of FILE_ORDER) sources[name] = readFileSync(new URL(`js/${name}.js`, ROOT), 'utf8');
   const html = readFileSync(new URL('index.html', ROOT), 'utf8');
-  const tabBarHtml = html.match(/<nav class="tabbar"[^>]*>([\s\S]*?)<\/nav>/)?.[1];
-  if (!tabBarHtml) throw new Error('index.html has no tab bar');
+  const [, tabBarSays, tabBarHtml] = html.match(/<nav class="tabbar" aria-label="([^"]*)">([\s\S]*?)<\/nav>/) ?? [];
+  if (!tabBarHtml) throw new Error('index.html has no tab bar that says what it is');
   const emptyIds = [...html.matchAll(/<(\w+) id="([\w-]+)"[^>]*><\/\1>/g)].map(m => m[2]);
   if (!emptyIds.includes('view')) throw new Error('index.html has no empty element called "view"');
 
@@ -713,7 +729,7 @@ export function loadClassic() {
       this.scrollY = 0;      // a page that is opened again starts at its top
       this.enter();
       this.timers.clear();
-      this.page = new Page(this, tabBarHtml, emptyIds);
+      this.page = new Page(this, tabBarHtml, tabBarSays, emptyIds);
       const files = { data };
       const run = name => {
         this.page.loading = name;

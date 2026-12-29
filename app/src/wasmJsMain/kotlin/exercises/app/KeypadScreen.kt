@@ -200,11 +200,11 @@ private fun Keys(state: KeypadState, keypad: Keypad, look: Look, key: Dp, modifi
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(GAP)) {
-            Key(KeypadWords.SAY_POINT, state.takesPoint, look, key, Modifier.weight(1f), onKey = { keypad.key('.') }) {
+            Key(KeypadWords.SAY_POINT, state.takesPoint, keypad, look, key, Modifier.weight(1f), onKey = { keypad.key('.') }) {
                 BasicText(KeypadWords.POINT, style = if (state.takesPoint) look.type.keypadKey else look.type.keypadKeyDim, maxLines = 1)
             }
             Digit('0', state.takesDigits, keypad, look, key, Modifier.weight(1f))
-            Key(KeypadWords.SAY_ERASE, state.erases, look, key, Modifier.weight(1f), onKey = { keypad.erase() }) {
+            Key(KeypadWords.SAY_ERASE, state.erases, keypad, look, key, Modifier.weight(1f), onKey = { keypad.erase() }) {
                 val ink = if (state.erases) look.c.ink else look.c.keyDim
                 Spacer(Modifier.size(26.dp).drawBehind { draw(Icons.erase, ink) })
             }
@@ -214,7 +214,7 @@ private fun Keys(state: KeypadState, keypad: Keypad, look: Look, key: Dp, modifi
 
 @Composable
 private fun Digit(digit: Char, taken: Boolean, keypad: Keypad, look: Look, height: Dp, modifier: Modifier) {
-    Key(digit.toString(), taken, look, height, modifier, onKey = { keypad.key(digit) }) {
+    Key(digit.toString(), taken, keypad, look, height, modifier, onKey = { keypad.key(digit) }) {
         BasicText(digit.toString(), style = if (taken) look.type.keypadKey else look.type.keypadKeyDim, maxLines = 1)
     }
 }
@@ -226,6 +226,10 @@ private fun Digit(digit: Char, taken: Boolean, keypad: Keypad, look: Look, heigh
  * Whether the key does anything is the core's to say, and the core ticks
  * when it does.
  *
+ * To a browser a finger has touched the page only when it lifts, so the
+ * keypad is told of that too, wherever the finger has slid to by then
+ * ([Keypad.touched]): that is when it gets its place in the browser's trail.
+ *
  * A key that was taken is lit for as long as its finger stays down, also
  * when it was the last that could be taken and is dimmed from then on.
  *
@@ -234,7 +238,7 @@ private fun Digit(digit: Char, taken: Boolean, keypad: Keypad, look: Look, heigh
  * @param onKey the key was pressed. True if it was taken.
  */
 @Composable
-private fun Key(say: String, taken: Boolean, look: Look, height: Dp, modifier: Modifier, onKey: () -> Boolean, content: @Composable () -> Unit) {
+private fun Key(say: String, taken: Boolean, keypad: Keypad, look: Look, height: Dp, modifier: Modifier, onKey: () -> Boolean, content: @Composable () -> Unit) {
     val c = look.c
     val press by rememberUpdatedState(onKey)
     // The pointers whose press was taken and that are still down.
@@ -242,7 +246,9 @@ private fun Key(say: String, taken: Boolean, look: Look, height: Dp, modifier: M
     Box(
         modifier
             .height(height)
-            .pointerInput(Unit) {
+            .pointerInput(keypad) {
+                // The pointers that came down on this key and are still down, whether or not it was taken.
+                val down = HashSet<Long>()
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -250,9 +256,13 @@ private fun Key(say: String, taken: Boolean, look: Look, height: Dp, modifier: M
                             val id = change.id.value
                             if (change.changedToDown()) {
                                 change.consume()
+                                down += id
                                 if (press()) lit = lit + id
-                            } else if (!change.pressed && id in lit) {
+                            } else if (!change.pressed && down.remove(id)) {
                                 lit = lit - id
+                                // A press that the device took away arrives as a lift that is used
+                                // up already. The page was not touched by it, as a browser sees it.
+                                if (!change.isConsumed) keypad.touched()
                             }
                         }
                     }
@@ -262,7 +272,7 @@ private fun Key(say: String, taken: Boolean, look: Look, height: Dp, modifier: M
                 role = Role.Button
                 contentDescription = say
                 if (!taken) disabled()
-                onClick { press() }
+                onClick { press().also { keypad.touched() } }
             }
             .drawBehind {
                 // A line around it, drawn as two fields, one in the other (Kept.kt, `lined`).

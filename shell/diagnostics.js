@@ -49,6 +49,7 @@ export function attach(theShell, theTools) {
   shell.listeners.add(() => {
     watchFrames();
     keepMeasured();
+    keepCountdowns();
     keepSilent();
     keepLostFingers();
     backFromAside();
@@ -453,7 +454,8 @@ async function whatIsKept() {
 // measured is kept per build ("exv2.diag.gate"), beside the longest visit:
 // what the app reported of its scroll test and of its player (the figures it
 // decoded at their full size, its chimes, and what came of the wish that the
-// screen stay on during a countdown), and what this screen found out itself
+// screen stay on during a countdown), of how late its countdowns were noticed
+// to be over (below), and what this screen found out itself
 // (the logic-only module, the host's answers, which a visit with no network
 // cannot ask for).
 const MEASURED = ["scroll", "playerFigures", "effects"];
@@ -477,6 +479,24 @@ function keepMeasured() {
   if (!shell.release) return;
   const now = MEASURED.filter(settled);
   if (now.length) keep(Object.fromEntries(now.map(key => [key, shell.values[key]])));
+}
+// The countdowns that came to their end, the player's and the routine's, and
+// how late the app was to notice (Countdowns in app/). The app counts them for
+// its visit. A routine and the report about it are seldom one visit, so here
+// they are counted over all visits of the build.
+let countedBefore;                                  // what earlier visits of this build had counted
+function keepCountdowns() {
+  const now = shell.values.countdowns;
+  if (!now || !shell.release) return;
+  if (countedBefore === undefined) {
+    const gate = ls.get("exv2.diag.gate", {});
+    countedBefore = (gate.measured && gate.measured.release === shell.release.id && gate.measured.countdowns) || null;
+  }
+  const was = countedBefore || { ended: 0, within50: 0, latestMs: 0, away: 0 };
+  keep({ countdowns: {
+    ended: was.ended + now.ended, within50: was.within50 + now.within50,
+    latestMs: Math.max(was.latestMs, now.latestMs), away: was.away + now.away,
+  } });
 }
 // A cache that stopped answering is deleted and filled again at the next
 // start with a connection, or answers again once the browser has been closed
@@ -506,9 +526,11 @@ function keepLostFingers() {
   keep({ lostFingers: { at: new Date().toISOString(), times: ((was && was.times) || 0) + more } });
 }
 // What an earlier visit of this build measured, and this one on top of it.
+// The countdowns are those of all its visits together.
 function measured() {
   const record = ls.get("exv2.diag.gate", {}), r = shell.release;
-  return { ...(record.measured && r && record.measured.release === r.id ? record.measured : {}), ...(shell.values || {}) };
+  const kept = record.measured && r && record.measured.release === r.id ? record.measured : {};
+  return { ...kept, ...(shell.values || {}), ...(kept.countdowns ? { countdowns: kept.countdowns } : {}) };
 }
 
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -708,6 +730,14 @@ function effectsRows(e) {
     + row("Screen kept on in a countdown", answers.length ? answers.join(", then ") : "no countdown yet", trouble ? "bad" : answers.includes("held") ? "good" : "");
 }
 
+// How late the countdowns were noticed that ended while the app was on the
+// screen: the chime is asked for then, and the roadmap allows it 50 ms. The
+// ones that ended while it was not had nobody to chime for.
+function countdownsRow(c) {
+  const seen = c.ended ? `${c.ended} · ${c.within50} within 50 ms · the latest after ${c.latestMs} ms` : "none on the screen yet";
+  return row("Countdowns that ended", seen + (c.away ? ` · ${c.away} more while the app was not in view` : ""), !c.ended ? "" : c.within50 === c.ended ? "good" : "bad");
+}
+
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const row = (label, value, cls = "") => `<div class="row ${cls}"><b>${esc(label)}</b><span>${esc(value)}</span></div>`;
 const yes = (label, ok, extra = "") => row(label, (ok ? "yes" : "no") + (extra ? " · " + extra : ""), ok ? "good" : "bad");
@@ -851,6 +881,7 @@ function render() {
       ${v.playerFigures ? row("Figures in the player", `${v.playerFigures.decoded} decoded in ${v.playerFigures.decodeMs} ms · the slowest ${v.playerFigures.slowestMs} ms`
         + (v.playerFigures.failed ? ` · ${v.playerFigures.failed} could not be had` : ""), v.playerFigures.failed ? "bad" : "") : ""}
       ${v.effects ? effectsRows(v.effects) : ""}
+      ${v.countdowns ? countdownsRow(v.countdowns) : ""}
       ${v.lostFingers ? row("Fingers the browser took away without a word", `${count(v.lostFingers.times, "time")}, last ${day(v.lostFingers.at)} · the app was told each time`) : ""}
     </div>
     ${offerButtons(false) ? `<div class="actions">${offerButtons(false)}</div>` : ""}

@@ -75,6 +75,51 @@ interface WakeLock {
 class Effects(val sound: Sound, val haptics: Haptics, val wakeLock: WakeLock)
 
 /**
+ * The trail of entries that a browser keeps for a page, and that its Back
+ * button walks. Each entry can be told how deep the app was when the entry
+ * was made: how many things lay over its screens. An entry that was told
+ * nothing, such as the one a page is opened on, is as deep as nothing: 0.
+ *
+ * Only [go] takes time. A browser walks its trail a moment after it was
+ * asked to, and says that it has by [WayBack.went], as it does when its own
+ * buttons were pressed.
+ */
+interface PageHistory {
+    /** What the entry that the page stands on says. Never less than 0. */
+    fun depth(): Int
+
+    /**
+     * A new entry after the one the page stands on, which takes the place
+     * of any that came after it. True if the page now stands on it. A
+     * browser may refuse: one that is asked too often does.
+     *
+     * To be asked for at a tap of the user's, or within moments of one. An
+     * entry that a page makes by itself is one that Safari and Chrome do
+     * not trust, and their Back then jumps over the entry it was made from.
+     */
+    fun push(depth: Int): Boolean
+
+    /** Tells the entry that the page stands on how deep it is. True if it now says so. */
+    fun mark(depth: Int): Boolean
+
+    /**
+     * Asks the browser to walk back: -1 is one entry. True if it was asked.
+     * False if it was not, because that walk would end outside the page, as
+     * far as the browser can tell, or because [by] is not less than 0: no
+     * walk follows then.
+     */
+    fun go(by: Int): Boolean
+}
+
+/** No trail at all, as for an app that no browser holds: nothing is kept, and Back is not the app's. */
+object NoPageHistory : PageHistory {
+    override fun depth(): Int = 0
+    override fun push(depth: Int): Boolean = false
+    override fun mark(depth: Int): Boolean = false
+    override fun go(by: Int): Boolean = false
+}
+
+/**
  * The shared file that devices sync through: one text, read and replaced as a
  * whole. Today that is a file in a private gist.
  */

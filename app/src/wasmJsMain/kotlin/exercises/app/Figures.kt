@@ -19,7 +19,8 @@ import kotlin.math.roundToInt
  * A figure is 768 pixels square and 2.4 MB once it is decoded, so the app
  * holds the one the player shows, the one that comes after it and the one
  * before it, and no more. The grid has the small pictures ([Thumbs]): the
- * player shows one of those until the figure itself is there.
+ * player shows one of those until the figure itself is there. Where a figure
+ * cannot be had, the file of its small picture takes its place.
  *
  * Decoding is done on the one thread there is and takes a frame or more. So
  * the figure that shows is decoded at once, and the ones around it a moment
@@ -29,6 +30,8 @@ import kotlin.math.roundToInt
 internal class Figures {
     private val base = Shell.figureBase()
     private val listed = Shell.figures()
+    private val smallBase = Shell.thumbBase()
+    private val small = Shell.thumbs()
 
     /** Decoded figures by exercise. The player reads its own entry and is drawn again when that changes. */
     private val pictures = mutableStateMapOf<String, ImageBitmap>()
@@ -36,7 +39,10 @@ internal class Figures {
     /** The exercises whose figures are wanted, the one that shows first. */
     private var wanted: List<String> = emptyList()
 
-    /** Could not be had or is no picture: not asked for again while the page lives. */
+    /** The figure could not be had: not asked for again while the page lives. */
+    private val missing = HashSet<String>()
+
+    /** Neither the figure nor its small picture could be had, or what came is no picture. */
     private val failed = HashSet<String>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -70,8 +76,7 @@ internal class Figures {
             // The one that shows is wanted now. The others wait until it has come to
             // rest, and if another exercise comes on meanwhile, that one is looked at first.
             if (next != wanted.firstOrNull() && withTimeoutOrNull(AFTER_MS) { wake.receive() } != null) continue
-            val name = Catalog.imageFor(next).substringAfterLast('/')
-            val bytes = if (name in listed) Files.bytes(base + name) else null
+            val bytes = file(next)
             if (bytes == null) {
                 failed += next
                 continue
@@ -81,6 +86,16 @@ internal class Figures {
             withFrameNanos { }
             decode(next, bytes)
         }
+    }
+
+    /** The file of a figure, or that of its small picture where the figure cannot be had. */
+    private suspend fun file(exercise: String): ByteArray? {
+        val name = Catalog.imageFor(exercise).substringAfterLast('/')
+        if (exercise !in missing) {
+            if (name in listed) Files.bytes(base + name)?.let { return it }
+            missing += exercise
+        }
+        return if (name in small) Files.bytes(smallBase + name) else null
     }
 
     private fun decode(exercise: String, bytes: ByteArray) {
@@ -100,8 +115,9 @@ internal class Figures {
 
     /** For the Diagnostics screen: how many figures were decoded at their full size, and what that took. */
     private fun report() {
-        if (decoded == 0 && failed.isEmpty()) return
-        val now = "{\"decoded\":$decoded,\"held\":${pictures.size},\"failed\":${failed.size}," +
+        val gone = (missing + failed).size
+        if (decoded == 0 && gone == 0) return
+        val now = "{\"decoded\":$decoded,\"held\":${pictures.size},\"failed\":$gone," +
             "\"decodeMs\":${decodeMs.roundToInt()},\"slowestMs\":${slowestMs.roundToInt()}}"
         if (now == reported) return
         reported = now

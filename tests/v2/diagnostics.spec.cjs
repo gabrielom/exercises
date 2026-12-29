@@ -210,10 +210,15 @@ test('what one visit measured is in the report of a later one, also with no netw
   // visits after the countdown that it is about.
   const playerFigures = { decoded: 7, held: 0, failed: 0, decodeMs: 180, slowestMs: 41 };
   const effects = { sound: 'running', chimes: 3, dropped: 1, stuck: 0, screen: 'released', screenWhileCounting: ['held', 'refused (NotAllowedError)'] };
-  await page.evaluate(([figures, sound]) => {
+  // And how late it noticed that a countdown was over: the app says so at each
+  // one's end, for its whole visit.
+  const countdowns = { ended: 3, within50: 2, latestMs: 63, away: 1 };
+  await page.evaluate(([figures, sound, ends]) => {
     globalThis.__exv2.report('playerFigures', JSON.stringify(figures));
     globalThis.__exv2.report('effects', JSON.stringify(sound));
-  }, [playerFigures, effects]);
+    globalThis.__exv2.report('countdowns', JSON.stringify({ ended: 1, within50: 1, latestMs: 12, away: 0 }));
+    globalThis.__exv2.report('countdowns', JSON.stringify(ends));
+  }, [playerFigures, effects, countdowns]);
   await until(page, () => { const kept = JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}; return !!kept.scroll && !!kept.playerFigures && !!kept.effects; });
 
   await openPanel(page);
@@ -227,6 +232,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   const first = await kept();
   expect.soft(first.scroll, 'the result of the scroll test is kept').toEqual(scroll);
   expect.soft([first.playerFigures, first.effects], 'and what the player reported').toEqual([playerFigures, effects]);
+  expect.soft(first.countdowns, 'and the countdowns that ended, each counted once').toEqual(countdowns);
   expect.soft(first.figures, 'and the pictures of the moment are not').toBeUndefined();
   expect.soft(first.serverHeaders.answers['release.json'], 'and what the host answered').toMatchObject({ status: 200 });
   if (withLogic) expect.soft(first.logicOnly.startMs > 0, 'and the start of the logic-only module').toBe(true);
@@ -246,6 +252,7 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(text, 'and the figures that the player decoded').toMatch(/Figures in the player\s*7 decoded in 180 ms · the slowest 41 ms/);
   expect.soft(text, 'and its chimes, with the one that could not sound').toMatch(/Chimes\s*3 chimes · 1 could not sound in time · sound is running/);
   expect.soft(text, 'and every answer to the wish that the screen stay on').toMatch(/Screen kept on in a countdown\s*held, then refused \(NotAllowedError\)/);
+  expect.soft(text, 'and how late the ends of its countdowns were noticed').toMatch(/Countdowns that ended\s*3 · 2 within 50 ms · the latest after 63 ms · 1 more while the app was not in view/);
   expect.soft(text, 'and says of the pictures only what this visit knows').toMatch(/Pictures\s*none decoded yet/);
   expect.soft(text, 'and what the host answered, and when it was asked').toMatch(/No network now\s*asked [^\n]+\n[\s\S]*release\.json/);
   if (withLogic) expect.soft(text, 'and the logic-only module\'s start').toMatch(/Logic-only start\s*\d+ ms/);
@@ -254,8 +261,17 @@ test('what one visit measured is in the report of a later one, also with no netw
   expect.soft(report.compileRuns.length, 'which the report carries too').toBe(1);
   expect.soft(report.serverHeaders, 'this visit could not ask the host').toEqual({ offline: true });
   expect.soft(report.gate.measured, 'the report carries what the earlier visit measured').toMatchObject({
-    release: A.release.id, scroll, playerFigures, effects, serverHeaders: { answers: { 'release.json': { status: 200 } } },
+    release: A.release.id, scroll, playerFigures, effects, countdowns, serverHeaders: { answers: { 'release.json': { status: 200 } } },
   });
+  // The countdowns are counted over the visits of a build: a routine is done
+  // in one visit and the report is copied in another.
+  await page.evaluate(() => globalThis.__exv2.report('countdowns', JSON.stringify({ ended: 1, within50: 1, latestMs: 4, away: 0 })));
+  await page.evaluate(() => globalThis.__exv2.report('countdowns', JSON.stringify({ ended: 2, within50: 2, latestMs: 9, away: 1 })));
+  expect.soft(await panelText(page), 'what this visit counts is added to what the visits before it counted').toMatch(/Countdowns that ended\s*5 · 4 within 50 ms · the latest after 63 ms · 2 more while the app was not in view/);
+  const both = await copiedReport(page);
+  expect.soft(both.gate.measured.countdowns, 'in the report as well').toEqual({ ended: 5, within50: 4, latestMs: 63, away: 2 });
+  expect.soft(both.app.countdowns, 'which also says what this visit counted').toEqual({ ended: 2, within50: 2, latestMs: 9, away: 1 });
+  await expect.soft(page.locator('#panel .row.bad').filter({ hasText: 'Countdowns that ended' }), 'one that was noticed too late marks the row').toHaveCount(1);
   if (withLogic) expect.soft(report.gate.measured.logicOnly.startMs > 0, 'the logic-only module included').toBe(true);
 
   // A network that leads nowhere: the browser says it is online, and no
@@ -296,15 +312,21 @@ test('what one visit measured is in the report of a later one, also with no netw
   await until(page, () => /Offline|No network now/.test(document.getElementById('panel').textContent));
   text = await panelText(page);
   expect.soft(text, 'and starts with nothing measured').toMatch(/Scrolling\s*tap Scroll test/);
+  expect.soft(text, 'and with no countdown').not.toMatch(/Countdowns that ended/);
   expect.soft(text, 'and with nothing the host told the older build').toMatch(/THE HOST\s+Offline\s*not asked/);
   if (withLogic) expect.soft(text, 'and with the logic-only module not run').toMatch(/Logic-only module \(option B\)\s*not run/);
   expect.soft(text, 'and with no compile timed').toMatch(/Compile both modules again\s*not run/);
   expect.soft((await copiedReport(page)).gate.checks.map(c => c.state), 'its gate is open').toEqual(['open', 'open', 'open']);
+  // The first thing that it has of its own is a countdown.
+  const ownEnds = { ended: 1, within50: 1, latestMs: 5, away: 0 };
+  await page.evaluate(ends => globalThis.__exv2.report('countdowns', JSON.stringify(ends)), ownEnds);
+  expect.soft(await kept(), 'and it is not counted with the older build\'s').toEqual({ release: B.release.id, at: expect.any(String), countdowns: ownEnds });
+  await expect.soft(page.locator('#panel .row.good').filter({ hasText: 'Countdowns that ended' }), 'one that was noticed in time is good').toHaveCount(1);
   await closePanel(page);
   await page.evaluate(() => localStorage.setItem('test.offline', '0'));
   await openPanel(page);
-  await until(page, () => (JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).release === globalThis.__exv2.release.id);
-  expect.soft(await kept(), 'what is kept from now on is its own, without the older build\'s scroll test').toEqual({ release: B.release.id, at: expect.any(String), serverHeaders: expect.any(Object) });
+  await until(page, () => !!(JSON.parse(localStorage.getItem('exv2.diag.gate') || '{}').measured || {}).serverHeaders);
+  expect.soft(await kept(), 'what is kept from now on is its own, without the older build\'s scroll test').toEqual({ release: B.release.id, at: expect.any(String), countdowns: ownEnds, serverHeaders: expect.any(Object) });
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

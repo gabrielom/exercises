@@ -423,6 +423,375 @@ test('the page: a key pressed on a link, a button or a field is theirs, and they
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— the browser's trail —————
+//
+// What the core's way back asks of the browser (BrowserHistory in platform/).
+// The classic app asks its browser nothing of the kind, so no code of its own
+// runs beside this.
+//
+// An entry is made here as the app makes it, at a tap: a real press of the
+// mouse on the page's button. What a browser does with an entry that no touch
+// made is another matter, and the last test of this part looks at it.
+
+// One call into the probe, made by the page itself at a real tap on its button.
+async function atATap(page, what, a = '') {
+  await page.evaluate(([what, a]) => {
+    const button = document.getElementById('tap');
+    if (!button.asks) button.addEventListener('click', () => { button.answer = globalThis.__probe.run(...button.asks); });
+    button.asks = [what, a];
+    button.answer = undefined;
+  }, [what, String(a)]);
+  await page.click('#tap');
+  return page.evaluate(() => document.getElementById('tap').answer);
+}
+
+// How deep the browser stood each time it said it had walked, since the last
+// asking, once it has said so at least so many times.
+async function walked(page, atLeast = 1) {
+  const heard = [];
+  await expect.poll(async () => {
+    const more = await run(page, 'history.walks');
+    if (more) heard.push(...more.split(' '));
+    return heard.length;
+  }, { message: 'the browser says that it has walked' }).toBeGreaterThanOrEqual(atLeast);
+  return heard.join(' ');
+}
+
+const trail = page => page.evaluate(() => ({ says: history.state, length: history.length, address: location.href }));
+
+test('the trail: an entry says how deep it is under the address the page has, and the page hears of every walk and of nothing else', async ({ page, server, seen }) => {
+  await open(page, server);
+  const first = await trail(page);
+  expect(first.says, 'the entry a page is opened on says nothing').toBeNull();
+  expect(await run(page, 'history.depth'), 'which is as deep as nothing').toBe('0');
+
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  expect(await run(page, 'history.depth')).toBe('2');
+  expect(await trail(page), 'two entries more, and the address as it was').toEqual({ says: { exv2: { depth: 2 } }, length: first.length + 2, address: first.address });
+  expect(await run(page, 'history.walks'), 'an entry that is made is no walk').toBe('');
+
+  await page.goBack();
+  expect(await walked(page), 'the browser\'s Back').toBe('1');
+  expect(await run(page, 'history.depth')).toBe('1');
+  await page.goBack();
+  expect(await walked(page)).toBe('0');
+  expect((await trail(page)).says, 'the first entry still says nothing').toBeNull();
+  await page.goForward();
+  expect(await walked(page), 'and its Forward').toBe('1');
+
+  // A new entry takes the place of what came after the one the page stands on.
+  expect(await atATap(page, 'history.push', 7)).toBe('true');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 7 } }, length: first.length + 2, address: first.address });
+  expect(await run(page, 'history.walks')).toBe('');
+
+  // No entry is as deep as nothing or deeper than anything of the app could lie, and none is made that says so.
+  for (const depth of [0, -1, 100]) expect(await atATap(page, 'history.push', depth), `an entry ${depth} deep`).toBe('false');
+  for (const depth of [-1, 100]) expect(await run(page, 'history.mark', depth), `an entry written over as ${depth} deep`).toBe('false');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 7 } }, length: first.length + 2, address: first.address });
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a walk that the app asks for happens a moment later, only ever back, and never loads the page again', async ({ page, server, seen }) => {
+  await open(page, server);
+  for (const depth of [1, 2, 3]) expect(await atATap(page, 'history.push', depth)).toBe('true');
+  await page.evaluate(() => { globalThis.__samePage = true; });
+
+  // Asked for, and not there yet: a browser walks once the script that asked has ended. So the core waits to hear of it.
+  expect(await page.evaluate(() => [globalThis.__probe.run('history.go', '-2'), globalThis.__probe.run('history.depth')])).toEqual(['true', '3']);
+  expect(await walked(page)).toBe('1');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // 0 would load the page again, and forward is nobody's wish: neither reaches the browser.
+  for (const by of [0, 1, 2]) expect(await run(page, 'history.go', by), `a walk by ${by}`).toBe('false');
+  // Where the browser lists the page's entries, it is not asked for a walk that would end before the first of them.
+  // Without that list a browser is asked, and WebKit then walks as far as it can, off this page: that is not tried.
+  const lists = await page.evaluate(() => !!globalThis.navigation && !!globalThis.navigation.currentEntry && typeof globalThis.navigation.entries === 'function');
+  if (lists) {
+    for (const by of [-2, -3, -50]) expect(await run(page, 'history.go', by), `a walk by ${by} from the second entry`).toBe('false');
+    expect(await page.evaluate(() => globalThis.navigation.entries().slice(-4).map(entry => entry.sameDocument)), 'the page\'s own four entries, by the browser\'s word').toEqual([true, true, true, true]);
+  }
+  expect(await run(page, 'history.go', -1)).toBe('true');
+  expect(await walked(page), 'one walk was heard, the one that was asked for').toBe('0');
+  expect(await page.evaluate(() => globalThis.__samePage), 'and the page is the page it was').toBe(true);
+  expect(page.url()).toBe(address(server));
+  if (lists) expect(await run(page, 'history.go', -1), 'before the first entry of the page lies another page, or nothing').toBe('false');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a walk that would end on another page of the site is not asked for, where the browser can tell', async ({ page, server, seen, browserName }) => {
+  // Another page of the same site lies before the app's in the trail, as the classic app's does for whoever came from it by a link.
+  await page.goto(address(server) + '?before');
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  await page.evaluate(() => { globalThis.__samePage = true; });
+  const lists = await page.evaluate(() => !!globalThis.navigation && !!globalThis.navigation.currentEntry && typeof globalThis.navigation.entries === 'function');
+  console.log(`[${browserName}] this browser ${lists ? 'lists the entries of its trail, and says which are the page\'s' : 'keeps no list of the entries of its trail for a page to read'}`);
+  if (lists) {
+    expect(await page.evaluate(() => globalThis.navigation.entries().slice(-4).map(entry => entry.sameDocument)), 'the page before, and the page\'s own three').toEqual([false, true, true, true]);
+    for (const by of [-3, -4]) expect(await run(page, 'history.go', by), `a walk by ${by} from the page's third entry`).toBe('false');
+    expect(await run(page, 'history.go', -2), 'as far as the page\'s first entry').toBe('true');
+    expect(await walked(page)).toBe('0');
+    expect(await run(page, 'history.go', -1), 'the entry before is another page\'s').toBe('false');
+    expect(await run(page, 'history.walks'), 'and no walk follows a no').toBe('');
+    expect(await page.evaluate(() => globalThis.__samePage), 'the page is the page it was').toBe(true);
+    expect(page.url()).toBe(address(server));
+  } else {
+    // A browser that keeps no such list is asked, and walks: the page before stands there again. The core asks for
+    // no such walk while its count of the entries is right, and this browser has no second word on it.
+    expect(await run(page, 'history.go', -3)).toBe('true');
+    await page.waitForURL(url => url.search === '?before');
+    await until(page, () => document.getElementById('state').textContent === 'ready');
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: an entry that says nothing, or something else, is as deep as nothing, and what else an entry says is kept', async ({ page, server, seen }) => {
+  await open(page, server);
+  const depthOf = says => page.evaluate(says => { history.replaceState(says, ''); return globalThis.__probe.run('history.depth'); }, says);
+  const nothing = [null, 'text', 7, true, [1], {}, { exv2: 3 }, { exv2: null }, { exv2: 'deep' }, { exv2: [2] }, { exv2: {} }, { exv2: { depth: '2' } },
+    { exv2: { depth: 1.5 } }, { exv2: { depth: -1 } }, { exv2: { depth: 0 } }, { exv2: { depth: 100 } }, { exv2: { depth: 1e9 } }, { exv2: { depth: null } },
+    { depth: 2 }, { other: { depth: 2 } }];
+  for (const says of nothing) expect(await depthOf(says), JSON.stringify(says)).toBe('0');
+  for (const depth of [1, 2, 99]) expect(await depthOf({ exv2: { depth } }), `${depth} deep`).toBe(String(depth));
+  expect(await depthOf({ exv2: { depth: 4, more: 'x' }, theirs: 1 }), 'with more beside it').toBe('4');
+
+  // Written over: the depth, and nothing else that the entry says.
+  await page.evaluate(() => history.replaceState({ theirs: 'kept', exv2: { depth: 5, more: 'x' } }, ''));
+  expect(await run(page, 'history.mark', 0)).toBe('true');
+  expect((await trail(page)).says).toEqual({ theirs: 'kept', exv2: { depth: 0, more: 'x' } });
+  expect(await run(page, 'history.depth')).toBe('0');
+  expect(await run(page, 'history.mark', 3)).toBe('true');
+  expect((await trail(page)).says).toEqual({ theirs: 'kept', exv2: { depth: 3, more: 'x' } });
+  // An entry that says something of another shape says only the depth afterwards.
+  for (const says of [null, 'text', [1, 2], { exv2: 'deep' }]) {
+    await page.evaluate(says => history.replaceState(says, ''), says);
+    expect(await run(page, 'history.mark', 1), JSON.stringify(says)).toBe('true');
+    expect((await trail(page)).says, JSON.stringify(says)).toEqual({ exv2: { depth: 1 } });
+  }
+  expect(await run(page, 'history.walks'), 'writing on an entry is no walk').toBe('');
+  expect((await trail(page)).address).toBe(address(server));
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: what an entry says outlives the page, and a page that is loaded again finds its trail as it was', async ({ page, server, seen }) => {
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  expect(await atATap(page, 'history.push', 2)).toBe('true');
+  const before = await trail(page);
+  await page.reload();
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  expect(await run(page, 'history.depth'), 'the page that was loaded again stands on the entry it stood on').toBe('2');
+  expect(await trail(page)).toEqual(before);
+  expect(await run(page, 'history.walks'), 'and a load is no walk').toBe('');
+
+  // Back from there: the entry below, which the page before made. Whether the browser walks there within the page
+  // or loads the page again for it is the browser's choice. Either way the page then stands on an entry that says 1.
+  await page.evaluate(() => { globalThis.__samePage = true; });
+  await page.goBack();
+  await until(page, () => !!globalThis.__probe && globalThis.__probe.run('history.depth') === '1');
+  const same = await page.evaluate(() => globalThis.__samePage === true);
+  console.log(`[${test.info().project.name}] Back onto an entry that the page made before it was loaded again: ${same ? 'a walk within the page' : 'the page is loaded again'}`);
+  if (same) expect(await walked(page), 'a walk within the page is heard').toBe('1');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: an address changed by hand is an entry that says nothing, and the page hears of it', async ({ page, server, seen }) => {
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  const before = await trail(page);
+  await page.evaluate(() => { location.hash = 'elsewhere'; });
+  expect(await walked(page)).toBe('0');
+  expect(await trail(page)).toEqual({ says: null, length: before.length + 1, address: before.address + '#elsewhere' });
+  await page.goBack();
+  expect(await walked(page)).toBe('1');
+  expect((await trail(page)).address).toBe(before.address);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the trail: a browser that refuses says so through the module, and nothing is thrown', async ({ page, server, seen, browserName }) => {
+  await open(page, server);
+  // An entry to walk back over, made while the browser still makes one: a walk from the page's first entry would
+  // not reach the browser at all, where it lists its entries.
+  expect(await atATap(page, 'history.push', 1)).toBe('true');
+  // Replaced on the prototype, where WebKit keeps what a test puts in the browser's place.
+  await page.evaluate(() => {
+    const real = { push: History.prototype.pushState, replace: History.prototype.replaceState, go: History.prototype.go };
+    globalThis.__history = { real, calls: [] };
+    const refuse = name => function () { globalThis.__history.calls.push(name); throw new DOMException('Attempt to use history.' + name + '() more than 100 times per 30 seconds', 'SecurityError'); };
+    History.prototype.pushState = refuse('pushState');
+    History.prototype.replaceState = refuse('replaceState');
+    History.prototype.go = refuse('go');
+  });
+  expect(await run(page, 'history.push', 2), 'an entry that the browser throws at').toBe('false');
+  expect(await run(page, 'history.mark', 0)).toBe('false');
+  expect(await run(page, 'history.go', -1), 'a walk that the browser throws at').toBe('false');
+  expect(await page.evaluate(() => globalThis.__history.calls), 'each was asked of the browser, once').toEqual(['pushState', 'replaceState', 'go']);
+  expect(await trail(page), 'and the page stands where it stood').toMatchObject({ says: { exv2: { depth: 1 } } });
+  expect(await run(page, 'history.walks'), 'with no walk heard of').toBe('');
+
+  // A browser that does nothing and says nothing, as Chromium did with a page that asked too often.
+  await page.evaluate(() => { History.prototype.pushState = function () {}; History.prototype.replaceState = function () {}; });
+  expect(await run(page, 'history.push', 2), 'an entry that was not made').toBe('false');
+  expect(await run(page, 'history.mark', 3)).toBe('false');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // One that will not say what an entry says.
+  await page.evaluate(() => {
+    History.prototype.pushState = globalThis.__history.real.push;
+    Object.defineProperty(History.prototype, 'state', { configurable: true, get() { throw new DOMException('no', 'SecurityError'); } });
+  });
+  expect(await run(page, 'history.depth'), 'an entry that cannot be asked is as deep as nothing').toBe('0');
+  expect(await run(page, 'history.push', 1), 'and one that cannot be asked afterwards counts as not made').toBe('false');
+
+  // The real browser, asked more often than any app asks: every answer is true to where the page stands.
+  await page.goto(address(server) + '?again');
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  const asked = await page.evaluate(() => {
+    const answers = [];
+    for (let i = 0; i < 120; i++) {
+      const depth = i % 99 + 1;
+      const made = globalThis.__probe.run('history.push', String(depth));
+      const says = history.state && history.state.exv2 ? history.state.exv2.depth : 0;
+      answers.push([made, depth, says]);
+    }
+    return answers;
+  });
+  const made = asked.filter(([answer]) => answer === 'true');
+  const refused = asked.filter(([answer]) => answer === 'false');
+  expect(made.length + refused.length, 'a plain yes or no each time').toBe(120);
+  for (const [, depth, says] of made) expect(says, 'an entry that was made says its depth').toBe(depth);
+  let last = 0;
+  for (const [answer, depth, says] of asked) {
+    if (answer === 'true') last = depth;
+    else expect(says, 'after a refusal the page stands where it stood').toBe(last);
+  }
+  console.log(`[${browserName}] 120 entries asked for in a row: ${made.length} made, ${refused.length} refused`);
+  if (browserName === 'webkit') expect(refused.length, 'WebKit refuses a page that asks more than a hundred times in half a minute').toBeGreaterThan(0);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the way back on a real browser: Back closes what is on top, and what the app closes by itself is walked back over', async ({ page, server, seen }) => {
+  await open(page, server);
+  await run(page, 'way.start');
+  const first = await trail(page);
+  expect(first.says, 'a start on a fresh entry writes nothing on it').toBeNull();
+
+  await atATap(page, 'way.on', 'player');
+  await atATap(page, 'way.on', 'figure');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 2 } }, length: first.length + 2, address: first.address });
+
+  // The browser's Back: the figure goes, the player stays, and the browser is asked for nothing more.
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed')).toBe('figure');
+  expect(await run(page, 'history.depth')).toBe('1');
+
+  // The app closes something by itself: the browser walks back over its entry, and that walk closes nothing.
+  await atATap(page, 'way.on', 'keypad');
+  expect(await run(page, 'history.depth')).toBe('2');
+  await run(page, 'history.walks');
+  await run(page, 'way.off', 'keypad');
+  expect(await walked(page)).toBe('1');
+  expect(await run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed'), 'the app\'s own walk is not taken for the user\'s').toBe('');
+
+  // Something goes and something else comes on before the browser has walked: its entry is made after the walk.
+  await atATap(page, 'way.on', 'figure');
+  await run(page, 'history.walks');
+  expect(await page.evaluate(() => {
+    globalThis.__probe.run('way.off', 'figure');
+    globalThis.__probe.run('way.on', 'keypad');
+    return [globalThis.__probe.run('way.top'), globalThis.__probe.run('history.depth')];
+  }), 'not walked yet: the browser still stands on the figure\'s entry').toEqual(['player keypad', '2']);
+  expect(await walked(page)).toBe('1');
+  await expect.poll(() => run(page, 'history.depth'), { message: 'the keypad has its entry' }).toBe('2');
+  expect(await run(page, 'way.closed')).toBe('');
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('player');
+  expect(await run(page, 'way.closed')).toBe('keypad');
+
+  // Back again closes the player, and Forward onto the entry of something that is gone is walked back at once.
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('player');
+  await run(page, 'history.walks');
+  await page.goForward();
+  expect(await walked(page, 2), 'forward by the browser, and back by the app').toBe('1 0');
+  expect(await run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('');
+  expect((await trail(page)).address).toBe(first.address);
+
+  // Loaded again with two things on top: the new page starts with nothing on top, writes that on the entry it
+  // stands on, and walks nowhere.
+  await atATap(page, 'way.on', 'player');
+  await atATap(page, 'way.on', 'figure');
+  const deep = await trail(page);
+  expect(deep.says).toEqual({ exv2: { depth: 2 } });
+  await page.reload();
+  await until(page, () => document.getElementById('state').textContent === 'ready');
+  expect(await run(page, 'history.depth')).toBe('2');
+  await run(page, 'way.start');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 0 } }, length: deep.length, address: deep.address });
+  await atATap(page, 'way.on', 'player');
+  expect(await run(page, 'history.depth')).toBe('1');
+  await page.goBack();
+  await expect.poll(() => run(page, 'way.top')).toBe('');
+  expect(await run(page, 'way.closed')).toBe('player');
+  expect(await run(page, 'history.walks'), 'the one walk was the browser\'s own').toBe('0');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// What the browser's own Back does with an entry that the page made by itself,
+// with no touch of the user's in the seconds before. Safari and Chrome jump
+// over the entry that such a one was made from (WebKit bugs 241885 and 261611,
+// Chromium's docs/history_manipulation_intervention.md). Their Back button is
+// not within a test's reach: a test asks the browser to go back through its
+// own steering, which may or may not be held to the same rule. So this test
+// judges nothing about the jump. It says what this browser's steering does,
+// and holds only what has to be true either way: the page is told where it
+// has landed, or it is gone.
+test('the trail: what this browser\'s Back does with an entry that no touch made is said, whatever it is', async ({ page, server, seen, browserName }) => {
+  test.setTimeout(60_000);
+  await open(page, server);
+  expect(await atATap(page, 'history.push', 1), 'the first entry is made at a tap').toBe('true');
+  // The second is made by the page itself, once the browser no longer counts the tap as recent. Asking the page
+  // anything from here would count as a touch in a test, so the page waits by itself and says when it is done.
+  await page.evaluate(() => {
+    const active = () => !!(navigator.userActivation && navigator.userActivation.isActive);
+    const began = Date.now();
+    const wait = () => {
+      if (active() && Date.now() - began < 20000) return setTimeout(wait, 250);
+      globalThis.__alone = { made: globalThis.__probe.run('history.push', '2'), active: active(), knows: !!navigator.userActivation, afterMs: Date.now() - began };
+    };
+    setTimeout(wait, 250);
+  });
+  await page.waitForFunction(() => !!globalThis.__alone, null, { timeout: 40_000 });
+  const alone = await page.evaluate(() => globalThis.__alone);
+  expect(alone.made, 'the browser makes the entry').toBe('true');
+  await page.goBack().catch(() => null);
+  // Either the page hears that the browser has walked, or it is another page that stands there now.
+  const heard = [];
+  let now = null;
+  await expect.poll(async () => {
+    now = await page.evaluate(() => globalThis.__probe
+      ? { depth: globalThis.__probe.run('history.depth'), walks: globalThis.__probe.run('history.walks') }
+      : { gone: location.href }).catch(() => ({ gone: 'a page that cannot be asked' }));
+    if (now.walks) heard.push(...now.walks.split(' '));
+    return heard.length > 0 || 'gone' in now;
+  }, { message: 'the page has been told of a walk, or it is gone' }).toBe(true);
+  const recent = alone.knows ? `counted a touch as recent for ${alone.afterMs} ms` : 'cannot say whether a touch is recent';
+  const landed = 'gone' in now ? `another page: ${now.gone}` : `depth ${now.depth} (walks heard: ${heard.join(' ')})`;
+  console.log(`[${browserName}] an entry made with no touch (the browser ${recent}): Back from it lands on ${landed}`);
+  if (!('gone' in now)) {
+    expect(['0', '1'], 'the page stands on one of its own entries below').toContain(now.depth);
+    expect(heard.join(' '), 'and was told that the browser walked there').toBe(now.depth);
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 // ————— the device —————
 
 const DEVICES = [
@@ -1232,6 +1601,217 @@ test('the page: a browser that cannot say how fine its screen is or what the per
   }
   await page.evaluate(() => { globalThis.matchMedia = undefined; });
   expect(await run(page, 'page.reducedMotion'), 'a browser that cannot be asked').toBe('false');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— what a browser draws of a number —————
+
+// The classic app writes numbers into its Routine screen as styles: how wide the filling of a bar
+// is, and how far the ring around the clock is moved along. A screen of v2 draws the same bar and
+// the same ring from what the core says a browser makes of such a number (Drawn in core/). So the
+// classic app's own markup is put into a page with its own stylesheet here, the browser draws it,
+// and the picture is read: how much of the bar is filled and which part of the ring is lit.
+//
+// What is taken from js/routine.js is its text, so that a change to how it writes its ring or its
+// bars stops this test before it can go on agreeing with a page that is no longer written.
+function classicRoutineDrawing() {
+  const source = fs.readFileSync(path.join(REPO, 'js', 'routine.js'), 'utf8');
+  const find = (what, pattern) => {
+    const found = pattern.exec(source);
+    if (!found) throw new Error(`js/routine.js writes ${what} another way now: read how, and bring Drawn in core/ and this test in step`);
+    return found;
+  };
+  const size = find('the size of its ring', /^const RING_R = (\d+);\nconst RING_C = 2 \* Math\.PI \* RING_R;$/m);
+  const turn = find('the turn of its ring', /^const ringOffset = \(\) => (RING_C \* \(1 - Math\.max\(0, currentRemaining\(\)\) \/ phaseTotal\(\)\));$/m);
+  const ring = find('its ring', /<div class="rp-ring">\s*(<svg viewBox="0 0 180 180" aria-hidden="true">\s*<circle class="rr-track" cx="90" cy="90" r="\$\{RING_R\}"><\/circle>\s*<circle class="rr-arc" id="pArc" cx="90" cy="90" r="\$\{RING_R\}"\s*style="stroke-dasharray:\$\{RING_C\};stroke-dashoffset:\$\{ringOffset\(\)\}"><\/circle>\s*<\/svg>)/);
+  const piece = find('a piece of the cycle\'s bar', /<span class="cy-seg"><i style="width:\$\{pct\}%"><\/i><\/span>/);
+  const card = find('the bar of a card', /<div class="sc-bar"><i style="width:\$\{pct\}%"><\/i><\/div>/);
+  const session = find('the bar of a série', /<div class="rp-sess"><i id="pBar" style="width:\$\{(\(elapsedSeconds\(\) \/ TOTAL\) \* 100)\}%"><\/i><\/div>/);
+  find('how it moves its ring in place', /^  if \(arc\) arc\.style\.strokeDashoffset = ringOffset\(\);$/m);
+  find('how it changes a bar in place', /^  if \(bar\) bar\.style\.width = `\$\{\(elapsedSeconds\(\) \/ TOTAL\) \* 100\}%`;$/m);
+  const R = Number(size[1]);
+  const C = 2 * Math.PI * R;
+  const template = (text, ...names) => new Function(...names, 'return `' + text + '`');
+  return {
+    R, C,
+    /** How far the ring is moved along with so many seconds left of a phase, by the classic app's own sum. */
+    turn: (remaining, phase) => new Function('RING_C', 'currentRemaining', 'phaseTotal', `return ${turn[1]}`)(C, () => remaining, () => phase),
+    /** The ring as the classic app writes it into the page, moved along by so much. */
+    ring: offset => `<div class="rp-ring">${template(ring[1], 'RING_R', 'RING_C', 'ringOffset')(R, C, () => offset)}</div>`,
+    /** The three bars, each with the number the classic app would write into it. */
+    piece: pct => `<div class="cy-bar">${template(piece[0], 'pct')(pct)}</div>`,
+    card: pct => template(card[0], 'pct')(pct),
+    session: (elapsed, total) => template(session[0], 'elapsedSeconds', 'TOTAL')(() => elapsed, total),
+    /** The width the classic app writes into a série's bar in place. */
+    sessionWidth: (elapsed, total) => new Function('elapsedSeconds', 'TOTAL', `return \`\${${session[1]}}%\``)(() => elapsed, total),
+  };
+}
+
+// The colours of so many points of a picture of one element, as the browser drew it. A change in
+// place that the classic app's stylesheet lets glide is taken at its end.
+async function coloursOf(page, selector, points) {
+  const element = page.locator(selector);
+  const box = await element.boundingBox();
+  const png = (await element.screenshot({ animations: 'disabled' })).toString('base64');
+  return page.evaluate(async ({ png, points, box }) => {
+    const bytes = Uint8Array.from(atob(png), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const g = canvas.getContext('2d');
+    g.drawImage(bitmap, 0, 0);
+    const data = g.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    // A point is given in shares of the element's box.
+    return points.map(([x, y]) => {
+      const at = (Math.min(bitmap.height - 1, Math.floor(y * bitmap.height)) * bitmap.width + Math.min(bitmap.width - 1, Math.floor(x * bitmap.width))) * 4;
+      return [data[at], data[at + 1], data[at + 2]];
+    });
+  }, { png, points, box });
+}
+
+const rgb = text => text.match(/[\d.]+/g).slice(0, 3).map(Number);
+const nearer = (colour, a, b) => Math.hypot(...colour.map((v, k) => v - a[k])) < Math.hypot(...colour.map((v, k) => v - b[k]));
+
+test('the routine: the part of its ring that a browser lights is the part the core says is lit', async ({ page, server, seen }) => {
+  await open(page, server);
+  const classic = classicRoutineDrawing();
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    const at = document.createElement('div');
+    at.id = 'drawn';
+    document.body.appendChild(at);
+  });
+
+  // The ring as the browser shows it: for 200 places around it, from the top and clockwise, whether the place is lit.
+  const PLACES = 200;
+  const lit = async () => {
+    const [arc, track] = await page.evaluate(() => ['.rr-arc', '.rr-track'].map(s => getComputedStyle(document.querySelector(s)).stroke));
+    const places = Array.from({ length: PLACES }, (_, k) => {
+      const share = (k + 0.5) / PLACES;
+      // The middle of the line: the circle is 78 of the picture's 180 from its middle.
+      return [0.5 + (classic.R / 180) * Math.sin(2 * Math.PI * share), 0.5 - (classic.R / 180) * Math.cos(2 * Math.PI * share)];
+    });
+    return (await coloursOf(page, '#drawn .rp-ring', places)).map(c => nearer(c, rgb(arc), rgb(track)));
+  };
+  // Where the picture and the core differ. The line has round ends, which reach half its width past
+  // an end of the lit part, a hundredth of the circle: within two hundredths of an end either may be so.
+  const differs = (shown, from, to) => {
+    const off = [];
+    const away = (a, b) => Math.min(Math.abs(a - b), 1 - Math.abs(a - b));
+    shown.forEach((isLit, k) => {
+      const share = (k + 0.5) / PLACES;
+      if (away(share, from) < 0.02 || away(share, to) < 0.02) return;
+      if (isLit !== (share >= from && share <= to)) off.push(`${share} is ${isLit ? 'lit' : 'dark'}`);
+    });
+    return off;
+  };
+  const core = async gone => {
+    const took = await run(page, 'drawn.ring', String(gone));
+    const [from, to] = (await run(page, 'drawn.arc', took)).split(' ').map(Number);
+    return { took, from, to };
+  };
+
+  // Seconds left of a hold of 60 or a rest of 30, as they can be stored: a phase as it should be, its two ends,
+  // more time than a phase has (once, twice, many times over), and what is no time at all.
+  const cases = [[60, 60], [45, 60], [30, 60], [12.5, 60], [0.2, 60], [0, 60], [-5, 60], [30, 30], [7.5, 30], [90, 60], [120, 60], [150, 60], [180, 60], [200, 60], [75, 30],
+    [1e6, 60], [NaN, 60], [Infinity, 60]];
+  const seenArcs = [];
+  for (const [remaining, phase] of cases) {
+    const offset = classic.turn(remaining, phase);
+    await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.ring(offset));
+    const says = await core(1 - Math.max(0, remaining) / phase);
+    const took = await page.evaluate(() => document.querySelector('#pArc').style.strokeDashoffset);
+    expect(took === '', `${remaining} s of ${phase}: the browser ${took === '' ? 'took no turn' : 'took ' + took}, and the core says ${says.took}`).toBe(says.took === 'none');
+    expect(differs(await lit(), says.from, says.to), `${remaining} s of ${phase}: the core says the ring is lit from ${says.from} to ${says.to}`).toEqual([]);
+    seenArcs.push(`${says.from.toFixed(3)}-${says.to.toFixed(3)}`);
+  }
+  // The list above is not all one picture: a whole ring, none, one that begins at the top and one that ends there.
+  expect(new Set(seenArcs).size, seenArcs.join(' ')).toBeGreaterThan(8);
+
+  // In place, as the classic app's clock moves it: a turn that is no number leaves the ring where it was.
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.ring(classic.turn(45, 60)));
+  const before = await core(1 - 45 / 60);
+  for (const [remaining, phase] of [[NaN, 60], [Infinity, 60]]) {
+    await page.evaluate(offset => { document.querySelector('#pArc').style.strokeDashoffset = offset; }, classic.turn(remaining, phase));
+    expect((await core(1 - Math.max(0, remaining) / phase)).took).toBe('none');
+    expect(differs(await lit(), before.from, before.to), `after ${remaining} in place the ring is as it was`).toEqual([]);
+  }
+  await page.evaluate(offset => { document.querySelector('#pArc').style.strokeDashoffset = offset; }, classic.turn(24, 60));
+  const after = await core(1 - 24 / 60);
+  expect(differs(await lit(), after.from, after.to), 'and a turn that is a number moves it').toEqual([]);
+  expect(after.to).toBeCloseTo(0.4, 10);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the routine: a bar is filled as far as the core says, and full where the browser took no width', async ({ page, server, seen }) => {
+  await open(page, server);
+  const classic = classicRoutineDrawing();
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    const at = document.createElement('div');
+    at.id = 'drawn';
+    at.style.cssText = 'width:300px;padding:0 20px';
+    document.body.appendChild(at);
+  });
+
+  // How much of a bar the browser shows as filled: of 100 places along its middle, those in the filling's colour.
+  const PLACES = 100;
+  const filled = async bar => {
+    const [fill, track] = await page.evaluate(bar => {
+      const el = document.querySelector(bar);
+      return [getComputedStyle(el.querySelector('i')).backgroundColor, getComputedStyle(el).backgroundColor];
+    }, bar);
+    const places = Array.from({ length: PLACES }, (_, k) => [(k + 0.5) / PLACES, 0.5]);
+    return (await coloursOf(page, bar, places)).filter(c => nearer(c, rgb(fill), rgb(track))).length / PLACES;
+  };
+  const core = async percent => {
+    const took = await run(page, 'drawn.width', String(percent));
+    return { took, filled: Number(await run(page, 'drawn.filled', took)) };
+  };
+  const taken = bar => page.evaluate(bar => document.querySelector(bar + ' i').style.width, bar);
+
+  // Hundredths of a bar as the classic app can come to write them: a share, nothing, all of it, more than
+  // all, less than nothing, and what is no number.
+  const widths = [0, 5, 26, 50, 95, 100, 250, 1e21, -14, -0.5, NaN, Infinity, -Infinity];
+  const shares = [];
+  for (const [bar, write] of [['#drawn .cy-seg', classic.piece], ['#drawn .sc-bar', classic.card]]) {
+    for (const percent of widths) {
+      await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, write(percent));
+      const says = await core(percent);
+      const took = await taken(bar);
+      expect(took === '', `${bar} at ${percent}: the browser ${took === '' ? 'took no width' : 'took ' + took}, and the core says ${says.took}`).toBe(says.took === 'none');
+      // The filling's ends are round, and a place is a hundredth of the bar.
+      const shown = await filled(bar);
+      expect(Math.abs(shown - says.filled), `${bar} at ${percent}: the browser fills ${shown} of it, and the core says ${says.filled}`).toBeLessThanOrEqual(0.03);
+      shares.push(says.filled);
+    }
+  }
+  expect(shares.filter(x => x === 1).length, 'more than full, and no width at all').toBeGreaterThanOrEqual(12);
+  expect(shares.filter(x => x > 0 && x < 1).length).toBeGreaterThanOrEqual(8);
+
+  // The bar of a série, at the drawing and in place: a width that is none leaves the one before.
+  const TOTAL = 21 * 90;
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.session(630, TOTAL));
+  const third = await core((630 / TOTAL) * 100);
+  expect(Math.abs(await filled('#drawn .rp-sess') - third.filled)).toBeLessThanOrEqual(0.03);
+  for (const elapsed of [-140, NaN, -Infinity]) {
+    await page.evaluate(width => { document.querySelector('#pBar').style.width = width; }, classic.sessionWidth(elapsed, TOTAL));
+    expect((await core((elapsed / TOTAL) * 100)).took, `a série ${elapsed} s along`).toBe('none');
+    expect(Math.abs(await filled('#drawn .rp-sess') - third.filled), `after ${elapsed} in place the bar is as it was`).toBeLessThanOrEqual(0.03);
+  }
+  await page.evaluate(width => { document.querySelector('#pBar').style.width = width; }, classic.sessionWidth(1512, TOTAL));
+  expect(Math.abs(await filled('#drawn .rp-sess') - 0.8), 'and a width that is one moves it').toBeLessThanOrEqual(0.03);
+  // Drawn with a width that is none, it is full from the start.
+  await page.evaluate(html => { document.getElementById('drawn').innerHTML = html; }, classic.session(-140, TOTAL));
+  expect(await taken('#drawn .rp-sess')).toBe('');
+  expect(await filled('#drawn .rp-sess')).toBeGreaterThanOrEqual(0.97);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

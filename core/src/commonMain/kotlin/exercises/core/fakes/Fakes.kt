@@ -6,6 +6,7 @@ import exercises.core.DeviceIdentity
 import exercises.core.Effects
 import exercises.core.Haptics
 import exercises.core.Note
+import exercises.core.PageHistory
 import exercises.core.Sound
 import exercises.core.Storage
 import exercises.core.StorageException
@@ -91,4 +92,165 @@ class RecordingEffects : Sound, Haptics, WakeLock {
 
     /** What was recorded since the last call. */
     fun take(): List<String> = log.toList().also { log.clear() }
+}
+
+/**
+ * A browser's trail for one page, as a browser keeps it: entries in a row,
+ * and the page stands on one of them. What the page asks for is done as a
+ * browser does it: a new entry and a word on an entry at once, a walk only
+ * when [land] is called, because a browser walks a moment after it was
+ * asked. [back] and [forward] are the user's own buttons, and [typed] is an
+ * address that was changed by hand.
+ *
+ * A test of something that is opened again starts it anew on the same trail:
+ * a browser keeps the trail of a page that is loaded again.
+ */
+class FakeHistory : PageHistory {
+    /** What each entry says of its depth, from the first: null where it was told nothing. */
+    val entries = ArrayList<Int?>().apply { add(null) }
+
+    /** Which entry the page stands on. */
+    var at = 0
+        private set
+
+    /** The page was left: a walk went back past its first entry. Nothing happens on this trail after that. */
+    var left = false
+        private set
+
+    /** How many of the next entries the browser refuses to make or to write on. */
+    var refuses = 0
+
+    /**
+     * Whether the user's hand is on the page, as a browser sees it: a tap
+     * was made within the last moments. A test of something that comes on
+     * with no tap, as after a long press, says false while it does.
+     */
+    var touched = true
+
+    /**
+     * Safari's manner, and Chrome's in what matters here: an entry from
+     * which the page went on to a new one while it was not [touched] is
+     * jumped over by the browser's own Back and Forward, for as long as that
+     * entry is there. Off, every entry is walked onto, as in Firefox.
+     */
+    var jumps = false
+
+    /** How many pages lie before this one in the browser's list. None in an app that was opened from the Home Screen. */
+    var before = 0
+
+    /** The browser can say which entries are this page's, and is not asked for a walk that would end before them. Chrome can. */
+    var knowsItsPage = false
+
+    private val jumped = HashSet<Int>()
+
+    /** Told every time the browser has walked, as a page is. */
+    var went: () -> Unit = {}
+
+    /** What was asked of the browser, in order: "push 1", "mark 0", "go -1". */
+    val log = ArrayList<String>()
+
+    private val walks = ArrayDeque<Int>()
+
+    /** How many walks were asked for and have not happened yet. */
+    val asked: Int get() = walks.size
+
+    /** How often the page asked how deep the entry is that it stands on. */
+    var looks = 0
+        private set
+
+    override fun depth(): Int {
+        looks += 1
+        return entries[at] ?: 0
+    }
+
+    override fun push(depth: Int): Boolean {
+        log += "push $depth"
+        if (left || refuses > 0) {
+            if (refuses > 0) refuses -= 1
+            return false
+        }
+        if (jumps && !touched) jumped += at
+        while (entries.size > at + 1) {
+            jumped -= entries.size - 1
+            entries.removeAt(entries.size - 1)
+        }
+        entries += depth
+        at += 1
+        return true
+    }
+
+    /** Whether the browser's own Back jumps over the entry at this place. */
+    fun jumpsOver(entry: Int): Boolean = entry in jumped
+
+    override fun mark(depth: Int): Boolean {
+        log += "mark $depth"
+        if (left || refuses > 0) {
+            if (refuses > 0) refuses -= 1
+            return false
+        }
+        entries[at] = depth
+        return true
+    }
+
+    override fun go(by: Int): Boolean {
+        log += "go $by"
+        if (by >= 0 || (knowsItsPage && at + by < 0)) return false
+        walks.addLast(by)
+        return true
+    }
+
+    /**
+     * The browser does what it was asked: every walk in turn, and after
+     * each the page hears of it. A walk that the page asks for while it
+     * hears of one is done too. Says how many were done.
+     */
+    fun land(): Int {
+        var done = 0
+        while (walks.isNotEmpty() && !left) {
+            walk(walks.removeFirst(), own = false)
+            done += 1
+        }
+        return done
+    }
+
+    /** The first walk that was asked for is forgotten, as by a browser that was busy with another. */
+    fun drop() {
+        walks.removeFirst()
+    }
+
+    /** The user's Back button, or the gesture a device has for it. */
+    fun back() = walk(-1, own = true)
+
+    /** The user's Forward button. Does nothing on the last entry. */
+    fun forward() = walk(1, own = true)
+
+    /** An address changed by hand, or a link to another place on the page: a new entry that says nothing. */
+    fun typed() {
+        if (left) return
+        while (entries.size > at + 1) {
+            jumped -= entries.size - 1
+            entries.removeAt(entries.size - 1)
+        }
+        entries += null
+        at += 1
+        went()
+    }
+
+    private fun walk(by: Int, own: Boolean) {
+        if (left) return
+        var to = at + by
+        // Only the browser's own buttons jump. A walk that the page asked for counts every entry.
+        if (own) {
+            while (to in entries.indices && to in jumped) to += if (by < 0) -1 else 1
+            // Nothing to land on that way: Safari then lands on the neighbour all the same, if this page is all there is.
+            if (to !in entries.indices && before == 0 && at + by in entries.indices) to = at + by
+        }
+        if (to < 0) {
+            left = true
+            return
+        }
+        if (to > entries.lastIndex) return
+        at = to
+        went()
+    }
 }

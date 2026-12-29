@@ -33,6 +33,16 @@
 //      screen, with the wheel, Escape, the cross, a phone that is turned,
 //      and time passing in between.
 //   W  the same from a real backup file, given with --export.
+//   R  the Routine screen: the whole app as in A, started mostly with
+//      something of the routine stored (a série in flight, often a few
+//      seconds before its end, séries done today, days or months ago, and
+//      positions, phases and moments that only an edited backup file could
+//      hold), and then mostly used: the buttons on the cards, the routine's
+//      buttons in the bar, the two after a série, time that passes awake
+//      and asleep through holds, rests and the ends of séries and of the
+//      cycle, tabs tapped while they are there and where they were, and
+//      other screens that the classic app draws over the routine's.
+//   T  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
@@ -48,6 +58,18 @@
 // that puts the figure's box (readViewer). These are numbers that come out
 // of a division and a square root, so they are written in full and compared
 // as numbers, within a millionth.
+//
+// And every step of a whole-app case says what the bar at the foot of the
+// screen holds (readBar): the three tabs with the one that is chosen, or the
+// routine's buttons, with what a screen reader is told for each. While the
+// Routine tab is the chosen one it says everything that stands on the
+// Routine screen as well (readRoutine): one of its three pages, word for
+// word, with the width of every bar and the turn of the ring as a browser
+// takes them from what the classic app wrote, at the drawing and at every
+// change in place since. These numbers are the classic app's own sums, which
+// the core makes in the same order, so they are compared as they are
+// written, to the last digit. Where the classic app has drawn another screen
+// over the routine's, the step says that and no more (`ro`).
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -71,7 +93,15 @@
 // the figure into the window (docs/rewrite/M3.md). And nothing is sent to a
 // hidden viewer that a browser would not send there: a finger that goes
 // down, the wheel, a tap on the cross. Where a step finds the viewer gone
-// by the time it comes, it is marked absent and nothing is sent.
+// by the time it comes, it is marked absent and nothing is sent. For the
+// Routine screen: a tap on a tab while a série is live, when the bar holds
+// the routine's buttons and no tab, and a tap on one of those buttons once
+// the série has ended and the tabs are back. Such a step is marked absent
+// and nothing is tapped. What the bar holds is asked at the moment of the
+// tap, after the step's wait, because the last hold of a série can end in
+// that wait. And while a série runs, time passes for four minutes at most
+// with the page awake: a clock that was stored with no end in sight would
+// tick four times a second all the way.
 
 import { rng } from './rng.mjs';
 import { click, AS_IT_STANDS } from './classic.mjs';
@@ -526,6 +556,11 @@ class Recording {
       // While the player is open: everything on its page.
       const page = this.playerPage();
       if (page) x.pp = this.text(JSON.stringify(page));
+      // While the Routine screen shows: everything on it. And what the bar at the foot holds.
+      const routine = this.routinePage();
+      if (routine === 'over') x.ro = 1;
+      else if (routine) x.rp = this.text(JSON.stringify(routine));
+      x.tb = this.text(JSON.stringify(this.barOnThePage()));
       if (this.viewerCases) {
         // What the viewer keeps, and while it is open what stands in it. Never a fingerprint: these are compared as numbers.
         x.vs = JSON.stringify(this.viewerState());
@@ -573,6 +608,30 @@ class Recording {
     const el = this.playerEl();
     if (el.hidden !== false) return null;
     return readPlayer(String(el.innerHTML), this.w.page.inPlace);
+  }
+
+  /**
+   * What stands on the Routine screen, or null while another screen shows.
+   *
+   * The classic app can draw another screen over it. The Undo of a delete draws History wherever
+   * the app is by then. And a case calls two functions directly that draw their own screen: a
+   * delete, which draws History, and a tick, which draws the grid. The Routine tab is still the
+   * chosen one, and the routine draws over that screen again at its next drawing. For as long as
+   * the other screen stands there this gives 'over', and nothing of the screen is compared.
+   */
+  routinePage() {
+    if (this.inside.state.tab !== 'routine') return null;
+    const html = String(this.viewEl().innerHTML);
+    if (!/^\s*<div class="routine-wrap[ "]/.test(html)) {
+      if (!/^\s*<div class="(history-wrap|topbar)">/.test(html)) throw new Error(`under the Routine tab stands something that is not the routine, History or the grid: ${html.slice(0, 300)}`);
+      return 'over';
+    }
+    return readRoutine(html, this.w.page.viewInPlace);
+  }
+
+  /** What the bar at the foot of the screen holds. */
+  barOnThePage() {
+    return readBar(String(this.w.page.tabBar.innerHTML), this.w.page.bar, this.inside.state.tab);
   }
 
   /** What stands in the viewer, or null while it is hidden. */
@@ -1357,7 +1416,6 @@ export function readPlayer(html, inPlace = []) {
   return page;
 }
 
-/** What the classic app said last in its toast while `run` ran, or an empty text if it said nothing. */
 // ————— the viewer —————
 
 // All that openViewer of js/app.js writes into the viewer: the cross and the figure.
@@ -1390,6 +1448,247 @@ export function readViewer(html, figure, zoomed) {
   ];
 }
 
+// ————— the routine's screen and the bar —————
+
+// How wide the page took a filling, or how far it took the ring to have run down: the number as the
+// classic app wrote it, or null where a browser takes none. A width is a number and not below zero, and
+// for the ring any number will do. What a browser does not take leaves what was there before, and a
+// filling that was never given a width is as wide as its bar (tests/classic-harness.test.cjs).
+const takenWidth = text => { const n = Number(text); return text !== '' && Number.isFinite(n) && n >= 0 ? n : null; };
+const takenTurn = text => { const n = Number(text); return text !== '' && Number.isFinite(n) ? n : null; };
+
+// The ring around the routine's clock: a circle of this radius, drawn as one dash as long as the circle.
+const RING_R = 78;
+const RING_C = 2 * Math.PI * RING_R;
+
+// The overview, as renderOverview of js/routine.js writes it. Every tag of it is here, as for the player.
+const ROUTINE_OVERVIEW = new RegExp('^\\s*' + [
+  '<div class="routine-wrap">',
+  '<div class="r-head">',
+  '<h2>(?<name>[^<]*)</h2>',
+  '<span class="r-total">(?<total>[^<]*)</span>',
+  '</div>',
+  '<p class="r-tagline">(?<tagline>[^<]*)</p>',
+  '<div class="cycle">',
+  '<div class="cy-top">',
+  '<span class="cy-count"><b>(?<holds>[^<]*)</b>(?<of>[^<]*)</span>',
+  '<span class="cy-left">(?<left>[^<]*)</span>',
+  '</div>',
+  '<div class="cy-bar">(?<segs>(?:<span class="cy-seg"><i style="width:[^%"]*%"></i></span>)*)</div>',
+  '</div>',
+  '<div class="sc-grid">(?<cards>[\\s\\S]*)</div>',
+  '<p class="r-src">(?<src>[^<]*)</p>',
+  '</div>',
+].join('\\s*') + '\\s*$');
+
+const ROUTINE_SEG = /<span class="cy-seg"><i style="width:([^%"]*)%"><\/i><\/span>/g;
+
+const ROUTINE_CARD = new RegExp([
+  '<div class="sc (?<isDone>is-done)?">',
+  '<div class="sc-head">',
+  '<span class="sc-name">(?<title>[^<]*)</span>',
+  '<span class="sc-blocks">(?<blocks>[^<]*)</span>',
+  '<span class="sc-meta">(?<meta>[^<]*)</span>',
+  '</div>',
+  '<div class="sc-bar"><i style="width:(?<width>[^%"]*)%"></i></div>',
+  '<div class="sc-foot"><span class="sc-status(?<statusDone> done)?">(?<status>[^<]*)</span>' +
+    '<button class="sc-act(?<ghost> ghost)?" data-r="(?<act>start|resume)" data-s="(?<s>[\\w-]+)">(?<word>[^<]*)</button></div>',
+  '</div>',
+].join('\\s*'), 'g');
+
+// A série in its player, as renderPlayer and railHTML of js/routine.js write it.
+const ROUTINE_SERIES = new RegExp('^\\s*' + [
+  '<div class="routine-wrap rplayer">',
+  '<div class="rp-main">',
+  '<div class="rp-panel">',
+  '<div class="rp-slotline">',
+  '<span>(?<slot>[^<]*)</span>',
+  '<span id="pRem">(?<left>[^<]*)</span>',
+  '</div>',
+  '<div class="rp-fig"><img src="(?<img>[^"]*)" alt=""></div>',
+  '<div class="rp-sess"><i id="pBar" style="width:(?<width>[^%"]*)%"></i></div>',
+  '</div>',
+  '<div class="rp-side">',
+  '<div class="rp-name">(?<name>[^<]*)(?:<span class="pl-side">(?<side>[^<]*)</span>)?</div>',
+  '<p class="rp-cue">(?<cue>[^<]*)</p>',
+  '<div class="rp-ring">',
+  '<svg viewBox="0 0 180 180" aria-hidden="true">',
+  '<circle class="rr-track" cx="90" cy="90" r="(?<trackR>[^"]*)"></circle>',
+  '<circle class="rr-arc" id="pArc" cx="90" cy="90" r="(?<arcR>[^"]*)"',
+  'style="stroke-dasharray:(?<dash>[^;"]*);stroke-dashoffset:(?<turn>[^;"]*)"></circle>',
+  '</svg>',
+  '<div class="rp-ring-in">',
+  '<span class="rp-clock" id="pClock">(?<clock>[^<]*)</span>',
+  '<span class="rp-phase (?<rest>rest)?" id="pPhase">(?<phase>[^<]*)</span>',
+  '</div>',
+  '</div>',
+  '</div>',
+  '</div>',
+  '<div class="rp-rail">',
+  '<div class="rail-lab"><span>(?<upNext>[^<]*)</span><span>(?<holdsLeft>[^<]*)</span></div>',
+  '<div class="rail-grid">(?<rail>[\\s\\S]*)</div>',
+  '</div>',
+  '</div>',
+].join('\\s*') + '\\s*$');
+
+const ROUTINE_RAIL = new RegExp([
+  '<div class="rail-item (?<now>now)?">',
+  '<div class="rail-tile"><img src="(?<img>[^"]*)" alt="" loading="lazy"></div>',
+  '<span class="rail-cap"><span>(?<label>[^<]*)</span>(?:<b>(?<side>[^<]*)</b>)?</span>',
+  '</div>',
+].join('\\s*'), 'g');
+
+// The page after the last hold of a série, as complete of js/routine.js writes it.
+const ROUTINE_DONE = new RegExp('^\\s*' + [
+  '<div class="routine-wrap r-hero">',
+  '<h2>(?<title>[^<]*)</h2>',
+  '<p class="tagline">(?<line>[^<]*)</p>',
+  '(?:<button class="bigbtn" data-r="start" data-s="(?<next>[\\w-]+)">(?<nextWord>[^<]*)</button>)?',
+  '<button class="bigbtn (?<ghost>ghost)?" data-r="overview">(?<back>[^<]*)</button>',
+  '</div>',
+].join('\\s*') + '\\s*$');
+
+/** Every match of `each` in `html`, which has to be made of such matches and nothing else but space between them. */
+function everyOne(html, each, what) {
+  const found = [...html.matchAll(each)];
+  if (html.replace(each, '').trim() !== '') throw new Error(`the routine's screen holds ${what} that this does not read: ${html}`);
+  return found.map(m => m.groups ?? m);
+}
+
+/**
+ * Everything that stands on the Routine screen, in the order it stands
+ * there: the HTML the classic app drew, with what the app has changed in
+ * place since (`inPlace`, as the stand-in page keeps it). Each thing is a
+ * short list that begins with what it is. The screen is one of three pages.
+ *
+ * The overview:
+ *
+ *   ["head", "Corpo", "2h00 · 80 holds"]  ["tagline", text]
+ *   ["cycle", "23", " of 80 holds this cycle", "1h 26 left"]
+ *   ["seg", width]                      one for every série
+ *   ["card", série, "Série 2", blocks, "20 holds · ~30 min", 1 if it is done]
+ *   ["bar", width]  ["status", text, 1 if it is done]
+ *   ["act", "start" or "resume", série, word, 1 if the button is a pale one]      these four for every série
+ *   ["src", text]
+ *
+ * A série in its player:
+ *
+ *   ["slot", "Série 2 · 3/20"]  ["left", "−17:30"]  ["figure", address]  ["bar", width]
+ *   ["name", text]  ["side", "L"]  ["cue", text]  ["ring", turn]  ["clock", "0:27"]  ["phase", "Hold", 0] or ["phase", "Rest", 1]
+ *   ["next", "Up next", "5 holds left"]
+ *   ["rail", address, label, side or "", 1 for the hold that is on]      up to six
+ *
+ * After the last hold of a série:
+ *
+ *   ["title", "Done."]  ["line", text]
+ *   ["act", "start", série, "Continue · Série 2", 0]      unless it was the last série
+ *   ["act", "overview", "", "Back to overview", 1 if the button is a pale one]
+ *
+ * A width is in hundredths of its bar and a turn is how far the ring's dash
+ * is moved along, both as the page took them: null where it took none
+ * (takenWidth, takenTurn).
+ *
+ * tests/classic-harness.test.cjs reads the same from a real page, element by
+ * element, and the Kotlin tests make the same from what the core says.
+ */
+export function readRoutine(html, inPlace = []) {
+  const unread = what => new Error(`the routine's screen ${what}`);
+  const unchanged = () => { if (inPlace.length) throw unread(`was changed in place where it has no clock: ${JSON.stringify(inPlace)}`); };
+
+  let g = html.match(ROUTINE_OVERVIEW)?.groups;
+  if (g) {
+    unchanged();
+    const page = [['head', g.name, g.total], ['tagline', g.tagline], ['cycle', g.holds, g.of, g.left]];
+    for (const m of everyOne(g.segs, ROUTINE_SEG, 'pieces of the cycle\'s bar')) page.push(['seg', takenWidth(m[1])]);
+    for (const c of everyOne(g.cards, ROUTINE_CARD, 'cards')) {
+      page.push(
+        ['card', c.s, c.title, c.blocks, c.meta, c.isDone ? 1 : 0], ['bar', takenWidth(c.width)],
+        ['status', c.status, c.statusDone ? 1 : 0], ['act', c.act, c.s, c.word, c.ghost ? 1 : 0],
+      );
+    }
+    page.push(['src', g.src]);
+    return page;
+  }
+
+  g = html.match(ROUTINE_DONE)?.groups;
+  if (g) {
+    unchanged();
+    const page = [['title', g.title], ['line', g.line]];
+    if (g.next !== undefined) page.push(['act', 'start', g.next, g.nextWord, 0]);
+    page.push(['act', 'overview', '', g.back, g.ghost ? 1 : 0]);
+    return page;
+  }
+
+  g = html.match(ROUTINE_SERIES)?.groups;
+  if (!g) throw unread(`holds something this does not read: ${html}`);
+  if (Number(g.trackR) !== RING_R || Number(g.arcR) !== RING_R || Number(g.dash) !== RING_C) {
+    throw unread(`has a ring of another size than this reads: ${g.trackR}, ${g.arcR}, ${g.dash}`);
+  }
+  let left = g.left;
+  let clock = g.clock;
+  let width = takenWidth(g.width);
+  let turn = takenTurn(g.turn);
+  // What was written into the page since it was drawn, in the order it was written.
+  for (const [part, what, value] of inPlace) {
+    if (part === '#pClock' && what === 'textContent') clock = String(value);
+    else if (part === '#pRem' && what === 'textContent') left = String(value);
+    else if (part === '#pArc.style' && what === 'strokeDashoffset') turn = takenTurn(String(value)) ?? turn;
+    else if (part === '#pBar.style' && what === 'width' && /%$/.test(String(value))) width = takenWidth(String(value).slice(0, -1)) ?? width;
+    else throw unread(`was changed in a way this does not read: ${part} ${what} ${JSON.stringify(value)}`);
+  }
+  const page = [['slot', g.slot], ['left', left], ['figure', g.img], ['bar', width], ['name', g.name]];
+  if (g.side !== undefined) page.push(['side', g.side]);
+  page.push(['cue', g.cue], ['ring', turn], ['clock', clock], ['phase', g.phase, g.rest ? 1 : 0], ['next', g.upNext, g.holdsLeft]);
+  for (const t of everyOne(g.rail, ROUTINE_RAIL, 'figures of what comes next')) page.push(['rail', t.img, t.label, t.side ?? '', t.now ? 1 : 0]);
+  return page;
+}
+
+// The three tabs, as index.html has them.
+const BAR_TAB = /<button data-tab="(?<id>\w+)"(?: class="on")? aria-label="(?<says>[^"]*)">\s*<svg [^>]*>[\s\S]*?<\/svg>\s*<span>(?<label>[^<]*)<\/span>\s*<\/button>/g;
+
+// The routine's buttons, as transportHTML of js/app.js writes them.
+const BAR_TRANSPORT = new RegExp('^\\s*' + [
+  `<button class="rt-btn" data-r="back" aria-label="(?<back>[^"]*)">${DRAWING}</button>`,
+  `<button class="rt-btn primary" data-r="playpause" aria-label="(?<playpause>[^"]*)">\\s*<svg [^>]*><path d="(?<drawing>[^"]*)"/></svg>\\s*</button>`,
+  `<button class="rt-btn" data-r="skip" aria-label="(?<skip>[^"]*)">${DRAWING}</button>`,
+  '<span class="rt-div" aria-hidden="true"></span>',
+  '<button class="rt-end" data-r="exit">(?<exit>[^<]*)</button>',
+].join('\\s*') + '\\s*$');
+
+// The two bars of a pause sign, which the button in the middle shows while the clock runs. Otherwise it shows a triangle.
+const PAUSE_SIGN = 'M7 5h3.6v14H7zM13.4 5H17v14h-3.6z';
+
+/**
+ * The bar at the foot of the screen, as a list:
+ *
+ *   ["tabs", "Sections", ["exercises", "Exercises", 1], ["routine", "Routine", 0], ["history", "History", 0]]
+ *   ["transport", "Routine controls", ["back", "Previous"], ["playpause", "Pause", 1], ["skip", "Skip"], ["exit", "End"]]
+ *
+ * What a screen reader is told the bar is, and then its tabs with the one
+ * that is chosen, or the routine's buttons with what a screen reader is told
+ * for each: the one in the middle says what it will do, and shows a pause
+ * sign (1) or a triangle (0). `bar` is what the stand-in page was told of
+ * the bar. Which tab is chosen is not in the HTML: the classic app marks it
+ * on the elements, by the tab it is on (`chosen`), and a real page shows
+ * whether that is so (tests/classic-harness.test.cjs).
+ */
+export function readBar(html, bar, chosen) {
+  const tabs = [...html.matchAll(BAR_TAB)];
+  if (tabs.length) {
+    if (html.replace(BAR_TAB, '').trim() !== '') throw new Error(`the bar holds something beside its tabs: ${html}`);
+    if (bar.transport) throw new Error('the bar holds the tabs and is marked as holding the routine\'s buttons');
+    return ['tabs', bar.says, ...tabs.map(({ groups: t }) => {
+      if (t.says !== t.label) throw new Error(`the tab ${t.id} is called "${t.label}" and a screen reader is told "${t.says}"`);
+      return [t.id, t.label, t.id === chosen ? 1 : 0];
+    })];
+  }
+  const g = html.match(BAR_TRANSPORT)?.groups;
+  if (!g) throw new Error(`the bar holds something this does not read: ${html}`);
+  if (!bar.transport) throw new Error('the bar holds the routine\'s buttons and is not marked as holding them');
+  return ['transport', bar.says, ['back', g.back], ['playpause', g.playpause, g.drawing === PAUSE_SIGN ? 1 : 0], ['skip', g.skip], ['exit', g.exit]];
+}
+
+/** What the classic app said last in its toast while `run` ran, or an empty text if it said nothing. */
 function said(rec, run) {
   const from = rec.w.page.said.length;
   run();
@@ -2097,6 +2396,267 @@ async function viewerCase(classic, r, env, id, options) {
 
 // ————— the whole Corpo routine —————
 
+// ————— family R: the Routine screen —————
+
+/** When a série was finished: as the app writes it, and as only an edited backup file could say it. */
+function someFinish(r, env) {
+  return r.weighted([
+    [8, env.now - r.int(20 * DAY)],
+    // Where "today" turns into "yesterday", days into weeks, and weeks into months.
+    [3, env.now - r.pick([0, 1, 60000, DAY - 1, DAY, DAY + 1, 6 * DAY, 7 * DAY, 10 * DAY, 29 * DAY, 30 * DAY, 45 * DAY, 400 * DAY])],
+    // A moment that is still to come, one that is text, and what is no moment at all.
+    [1.5, r.pick([env.now + r.between(1, 3 * DAY), String(env.now - r.int(9 * DAY)), true, [env.now - 2 * DAY], 'yesterday', {}, 1, -1, 12.5])],
+    // And what reads as not finished.
+    [0.7, r.pick([0, '', null, false])],
+  ]);
+}
+
+/**
+ * Where a série stands, as only an edited backup file could have left it:
+ * a position that is text, a list or beyond the série, a phase that is
+ * neither of the two, and time left that is text, more than a phase has,
+ * or no time at all. The overview writes the position as it is stored, and
+ * the clock counts with what is left as JavaScript does.
+ */
+function oddProgress(r, last) {
+  const p = {};
+  const at = r.between(0, last);
+  const i = r.weighted([[4, at], [1, String(at)], [1, ` ${at} `], [1, [at]], [1, true], [1, last + r.between(1, 40)], [1, -r.between(1, 9)], [1, null], [1, undefined]]);
+  if (i !== undefined) p.i = i;
+  const phase = r.weighted([[6, r.pick(['hold', 'rest'])], [1, r.pick([null, 'weird', true, 5, 'Hold', ''])], [1, undefined]]);
+  if (phase !== undefined) p.phase = phase;
+  const remaining = r.weighted([
+    [4, r.between(0, 60)], [1, r.pick(['12', ' 7', '1e1'])], [1.5, r.pick(['abc', {}, [1, 2]])], [1, r.pick([61, 75, 90, 200, 1e6])],
+    [1, r.pick([-5, 0.4, 12.34, 59.5])], [1, r.pick([true, [7], false, ''])], [1, null], [1, undefined],
+  ]);
+  if (remaining !== undefined) p.remaining = remaining;
+  // A rest that was saved on the last slot is left out: see the top of this file.
+  const slot = Math.min(Math.max(i === undefined ? 0 : i, 0), last);
+  if (slot === last && p.phase !== 'hold' && p.phase !== undefined) p.phase = 'hold';
+  return p;
+}
+
+/** A série a few seconds before its end, or before the end of one of its last holds. */
+function lateProgress(r, last) {
+  const back = r.weighted([[6, 0], [2, 1], [1, 2]]);
+  return { i: last - back, phase: back === 0 ? 'hold' : r.pick(['hold', 'rest']), remaining: r.between(1, 12) };
+}
+
+/**
+ * What a case of the Routine screen finds stored for the routine: often a
+ * série that stands a few seconds before its end, so that the case sees it
+ * finish, and often every série done but one, so that it sees a cycle end
+ * and the next one begin.
+ */
+function someRoutineState(r, env) {
+  const state = {};
+  if (r.chance(0.8)) {
+    const p = {};
+    for (const s of env.series) {
+      const how = r.weighted([[4, 'none'], [2.5, 'some'], [3, 'late'], [2.2, 'odd'], [0.3, 'empty']]);
+      if (how === 'some') p[s.id] = someProgress(r, s.last);
+      else if (how === 'late') p[s.id] = lateProgress(r, s.last);
+      else if (how === 'odd') p[s.id] = oddProgress(r, s.last);
+      else if (how === 'empty') p[s.id] = r.pick([null, 0, '', 'x', 5, true, []]);
+    }
+    state.routine = p;
+  }
+  if (r.chance(0.7)) {
+    const done = {};
+    const how = r.weighted([[4, 'some'], [3, 'all but one'], [1.5, 'all']]);
+    const spared = r.pick(env.series).id;
+    for (const s of env.series) {
+      const is = how === 'all' || (how === 'all but one' ? s.id !== spared : r.chance(0.35));
+      if (is) done[s.id] = someFinish(r, env);
+    }
+    state.routineDone = done;
+    // The série that is not done is the one to finish.
+    if (how === 'all but one' && r.chance(0.7)) {
+      state.routine = { ...(state.routine ?? {}), [spared]: lateProgress(r, env.series.find(s => s.id === spared).last) };
+    }
+  }
+  return state;
+}
+
+/**
+ * A tap on one of the routine's buttons that the page shows: on its own screen, or in the bar. Whether the
+ * button is still there is asked at the moment of the tap. The last hold of a série that ends in the step's
+ * wait takes the bar's buttons away, and a finger that comes down then finds none of them: such a step is
+ * marked absent and nothing is sent.
+ */
+async function tapRoutine(rec, b) {
+  const op = { op: 'r', act: b.act };
+  if (b.s) op.s = b.s;
+  if (rec.verbose) op.via = b.where;
+  return rec.step(op, () => {
+    if (!rec.routineButtons().some(x => x.act === b.act && x.s === b.s && x.where === b.where)) { op.absent = true; return; }
+    const hit = { 'button[data-r]': { dataset: { r: b.act, s: b.s } } };
+    if (b.where === 'view') rec.viewEl().onclick(click(rec.viewEl(), hit));
+    else rec.w.page.fire(rec.w.page.tabBar, 'click', click(rec.w.page.tabBar, hit));
+  });
+}
+
+/**
+ * Time passes on the Routine screen. While a série runs: a few ticks of the
+ * clock, on to the end of the phase and a little past it, through several
+ * phases, or with the phone asleep. With nothing running: a moment, hours,
+ * or days, which is what turns a card's "today" into "3d ago" once the
+ * screen is drawn again.
+ */
+async function routineTime(rec, r, bent = null) {
+  const R = rec.routine;
+  if (R.st?.running) {
+    // A clock that was stored as no time at all has no end: the case waits as if it were just over.
+    const toEnd = Number.isFinite(R.endAt) ? Math.max(0, R.endAt - rec.w.now) : 0;
+    const kind = bent ?? r.weighted([[10, 'ticks'], [5, 'end'], [1.5, 'on'], [2, 'asleep'], [0.4, 'night']]);
+    if (kind === 'asleep' || kind === 'night') {
+      const ms = kind === 'night' ? r.between(1, 30) * 3600000 : r.weighted([[4, r.between(5000, 40000)], [4, r.between(40000, 130000)]]);
+      return rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+    }
+    const ms = kind === 'ticks' ? r.weighted([[4, r.between(1, 300)], [5, r.between(300, 3000)], [2, r.between(3000, 20000)]])
+      : kind === 'end' ? toEnd + r.between(0, 700)
+      : toEnd + r.between(20000, 150000);
+    // Never through days: a clock that was stored with no end in sight ticks four times a second all the way.
+    return rec.step({ op: 'advance', ms: Math.min(ms, 240000) }, () => rec.w.advance(Math.min(ms, 240000)));
+  }
+  const kind = r.weighted([[5, 'moment'], [2, 'hours'], [2.5, 'days']]);
+  if (kind === 'moment') {
+    const ms = r.between(1, 5000);
+    return rec.step({ op: 'advance', ms }, () => rec.w.advance(ms));
+  }
+  const ms = kind === 'hours' ? r.between(1, 30) * 3600000 : r.weighted([[3, r.between(1, 8)], [2, r.between(8, 45)], [1, r.between(45, 500)]]) * DAY - r.int(DAY);
+  return rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+}
+
+/**
+ * Something of today's log is swiped away on the History screen, the
+ * Routine tab is tapped, and the Undo in the message at the foot is pressed
+ * while it still shows. The classic app's Undo draws History wherever the
+ * app is by then: over the routine's screen, with the Routine tab still the
+ * chosen one.
+ */
+async function undoOverTheRoutine(rec, r, env) {
+  await tab(rec, 'history');
+  const from = existing(rec, 'log').filter(e => typeof e.d === 'string' && typeof e.ex === 'string' && !e.d.includes(':') && !e.ex.includes(':'));
+  if (!from.length) return tab(rec, 'routine');
+  const e = r.pick(from);
+  const target = r.chance(0.3) ? `day:${e.d}` : `ex:${e.d}:${e.ex}`;
+  rec.w.page.lastUndo = null;
+  const done = await rec.step({ op: 'del', target }, () => { rec.inside.deleteTarget(target); });
+  const run = done && rec.w.page.lastUndo;
+  rec.undo = null;
+  await tab(rec, 'routine');
+  if (run && r.chance(0.85)) await rec.step({ op: 'undo', from: done.index }, () => { run(); });
+}
+
+// How often each of the routine's buttons is the one that is tapped, of those the page shows.
+const ROUTINE_TAPS = { start: 4, resume: 8, overview: 5, playpause: 9, skip: 7, back: 3, exit: 3 };
+
+/** One step of a case on the Routine screen. */
+async function routineScreenStep(rec, r, env) {
+  const i = rec.inside;
+  const R = rec.routine;
+  const live = !!R.st;
+  const directly = () => {
+    // The function the buttons call, called without a button: whatever the page shows.
+    const act = r.weighted([[4, 'start'], [5, 'resume'], [3, 'playpause'], [3, 'skip'], [2, 'back'], [2, 'exit'], [live ? 1.5 : 3, 'overview']]);
+    const op = { op: 'r', act };
+    if (act === 'start' || act === 'resume') op.s = r.chance(0.93) ? r.pick(env.series).id : 'nope';
+    return rec.step(op, () => { rec.f.routine.exports.routineControl(act, op.s); });
+  };
+  // While a série is live the bar holds no tabs, and a tap where one was does nothing. What the bar holds is
+  // asked at the moment of the tap and not before the step's wait: a série that ends in that wait brings the
+  // tabs back, and a finger that comes down then finds one.
+  const tapATab = name => {
+    const bar = rec.w.page.tabBar;
+    const op = { op: 'tab', name };
+    return rec.step(op, () => {
+      if (!rec.tabsShowing()) { op.absent = true; return; }
+      rec.w.page.fire(bar, 'click', click(bar, { 'button[data-tab]': { dataset: { tab: name } } }));
+    });
+  };
+
+  if (i.state.tab !== 'routine') {
+    // Mostly straight back to the routine's own screen.
+    const roll = r.float();
+    if (roll < 0.75) return tapATab('routine');
+    if (roll < 0.85) return routineTime(rec, r);
+    if (roll < 0.92) return directly();
+    const inBar = rec.routineButtons();
+    return inBar.length ? tapRoutine(rec, r.weighted(inBar.map(b => [ROUTINE_TAPS[b.act] ?? 1, b]))) : scrollStep(rec, r);
+  }
+
+  const roll = r.float();
+  if (roll < 0.03) {
+    const state = rec.w.page.visibility === 'visible' ? 'hidden' : 'visible';
+    return rec.step({ op: 'vis', state }, () => rec.w.visibility(state));
+  }
+  if (roll < 0.06) return r.weighted(DATA_STEPS)(rec, r, env);
+  if (roll < 0.085 && !live) return undoOverTheRoutine(rec, r, env);
+  if (roll < 0.125 && (!live || r.chance(0.3))) return tapATab(r.weighted([[3, 'routine'], [1, 'exercises'], [1, 'history']]));
+  if (roll < 0.19) return directly();
+
+  // Another screen was drawn over this one. A person taps the tab again, which puts it right.
+  if (rec.routinePage() === 'over' && r.chance(0.6)) return tapATab('routine');
+
+  const buttons = rec.routineButtons();
+  if (live) {
+    const st = R.st;
+    const lastHold = st.running && st.phase === 'hold' && st.i >= R.active.slots.length - 1;
+    // Now and then a finger is on its way when the série ends: the wait before the tap is what is left of the
+    // last hold and a moment more. By then the bar's buttons have gone and the tabs are back, so a tap on a
+    // button finds nothing, and a tap on a tab finds one.
+    const toEnd = lastHold && Number.isFinite(R.endAt) ? Math.max(0, R.endAt - rec.w.now) : Infinity;
+    if (toEnd < 90000 && r.chance(0.12)) {
+      const inBar = buttons.filter(b => b.where === 'bar');
+      rec.pause = toEnd + r.between(1, 600);
+      return inBar.length && r.chance(0.5)
+        ? tapRoutine(rec, r.weighted(inBar.map(b => [ROUTINE_TAPS[b.act] ?? 1, b])))
+        : tapATab(r.weighted([[3, 'routine'], [1, 'exercises'], [1, 'history']]));
+    }
+    // On its last hold a série is mostly left to finish.
+    if (lastHold && r.chance(0.6)) return routineTime(rec, r, 'end');
+    if (!buttons.length || r.chance(st.running ? 0.45 : 0.15)) return routineTime(rec, r);
+    return tapRoutine(rec, r.weighted(buttons.map(b => [ROUTINE_TAPS[b.act] ?? 1, b])));
+  }
+  if (!buttons.length || r.chance(0.2)) return routineTime(rec, r);
+  // The série that stands on its last slot is the one to carry on, more often than not.
+  const late = b => {
+    const s = R.SERIES.find(x => x.id === b.s);
+    const p = s && R.progress[s.id];
+    return b.act === 'resume' && p && typeof p === 'object' && Number(p.i) >= s.slots.length - 1 ? 3 : 1;
+  };
+  return tapRoutine(rec, r.weighted(buttons.map(b => [(ROUTINE_TAPS[b.act] ?? 1) * late(b), b])));
+}
+
+async function routineSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    if (r.chance(0.02)) {
+      // The page goes away and comes back, and the série is carried on from what was saved.
+      if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+      if (r.chance(0.3)) {
+        const ms = r.chance(0.5) ? r.between(400, 60000) : 3600000 * r.between(1, 30);
+        await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+      }
+      await rec.load();
+      continue;
+    }
+    await routineScreenStep(rec, r, env);
+  }
+}
+
+async function routineCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  for (const [k, v] of Object.entries(someRoutineState(r, env))) {
+    const text = JSON.stringify(v);
+    rec.initial[`exercises.${k}`] = text;
+    rec.w.storage.map.set(`exercises.${k}`, text);
+  }
+  await rec.load();
+  await routineSteps(rec, r, env, r.between(25, 80));
+  return rec.finish();
+}
+
 /**
  * Every hold and rest of all four séries with the clock ticking as it does in
  * the app, four times a second. With `reloads`, the page also goes away and
@@ -2160,7 +2720,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || !!options.player || !!options.viewer || env.index % 2 === 1;
+  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose, viewer: !!options.viewer });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -2176,9 +2736,16 @@ async function backupCase(classic, r, env, id, options) {
     });
   }
   if (app) {
+    if (options.routine && r.chance(0.6)) {
+      // Half the time and more, the routine is not where the file left it but where a case of the Routine screen wants it.
+      for (const [key, v] of Object.entries(someRoutineState(r, env))) {
+        await rec.step({ op: 'set', key, v }, () => { rec.store.set(key, rec.w.value(JSON.stringify(v))); });
+      }
+    }
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
-    if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
+    if (options.routine) await routineSteps(rec, r, env, r.between(25, 80));
+    else if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
     else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
   } else {
@@ -2206,7 +2773,7 @@ async function madeBackup(classic, r, env) {
 
 const FAMILY_SALT = {
   S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
-  V: 0x6a09e667, W: 0x510e527f,
+  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19,
 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
@@ -2221,9 +2788,10 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'G') return gridCase(classic, r, env, id, options);
   if (family === 'P') return playerCase(classic, r, env, id, options);
   if (family === 'V') return viewerCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W') {
+  if (family === 'R') return routineCase(classic, r, env, id, options);
+  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W' || family === 'T') {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

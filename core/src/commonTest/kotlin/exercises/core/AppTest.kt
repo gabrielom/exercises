@@ -162,6 +162,36 @@ class AppTest {
         assertTrue(written.isNotEmpty() && written.all { it.startsWith(Preview.DATA_PREFIX) }, written.toString())
     }
 
+    @Test fun theRoutineTabDrawsTheAppsRoutineAndALiveSérieHoldsTheAppsBar() {
+        val rig = AppRig()
+        rig.theirRoutine(at = 7, done = null)
+        val app = rig.start()
+        assertNull(app.routine.page.value, "the app starts on Exercises")
+        assertTrue(app.screens.bar() is TabsBar)
+
+        // The tab draws the overview from the app's own data, which the classic app's place was taken into.
+        app.screens.show(Screens.ROUTINE)
+        val overview = app.routine.page.value as OverviewPage
+        assertEquals("7 of 21 holds", overview.cards.first().status)
+
+        app.routine.resume("feet")
+        assertTrue(app.routine.page.value is SeriesPage)
+        assertEquals(TransportBar(running = true), app.screens.bar())
+        app.screens.show(Screens.EXERCISES)
+        assertEquals(Screens.ROUTINE, app.screens.state.value.tab, "a tab was taken while a série is live")
+
+        // The app's tick moves the clock on the routine's page.
+        val before = app.routine.page.value
+        rig.clock.advance(1000)
+        app.tick()
+        assertNotEquals(before, app.routine.page.value)
+        assertEquals("0:39", (app.routine.page.value as SeriesPage).clock)
+
+        app.routine.exit()
+        assertTrue(app.routine.page.value is OverviewPage && app.screens.bar() is TabsBar)
+        assertTrue(rig.theirs("routine")!!.contains("\"remaining\":40"), "the classic app's own place was written to")
+    }
+
     @Test fun eachEngineHasItsOwnSayOverTheScreenAndTheTickIsThePlayers() {
         val rig = AppRig()
         val app = rig.start()

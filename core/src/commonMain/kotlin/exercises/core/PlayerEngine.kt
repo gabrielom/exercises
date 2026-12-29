@@ -14,6 +14,15 @@ class PlayerTimer(
     /** Seconds left as of the last tick or pause. */
     val remaining: Double,
     val running: Boolean,
+    /**
+     * The first reading of the clock at which the countdown is over, or
+     * null while it is paused. A [PlayerEngine.tick] at that moment logs the
+     * set and chimes, and one a millisecond before it does not: a screen
+     * asks for a tick then, beside its ticks of every quarter of a second.
+     * Null as well where the countdown never ends by itself, which a
+     * stored time that is no number makes of it.
+     */
+    val endsAt: Long?,
 )
 
 /**
@@ -244,6 +253,34 @@ class PlayerEngine(
     /** Null while the player is closed. */
     val state: StateFlow<PlayerState?> get() = published
 
+    /**
+     * Called when the player or its viewer has come on or gone and when its
+     * keypad has gone, for whoever keeps count of what lies on top
+     * ([WayBack]). The keypad that comes on says so at the lift after its
+     * first key ([Keypad.touched]).
+     */
+    internal var comeOrGone: () -> Unit = {}
+
+    init {
+        keypad.comeOrGone = { comeOrGone() }
+        viewer.comeOrGone = { comeOrGone() }
+    }
+
+    /**
+     * What of the player lies over the screens right now, from the bottom
+     * up, each with what takes it away as its own button does: the player
+     * with its cross, and over it the keypad with Cancel or the figure full
+     * screen with its cross. The keypad and the figure are never there
+     * together, and the figure is named last because it covers everything.
+     * The keypad comes on at a long press, and says whether a finger has
+     * lifted from one of its keys yet ([Keypad.touched]).
+     */
+    fun over(): List<Layer> = buildList {
+        if (published.value != null) add(Layer("player") { close() })
+        if (keypad.state.value != null) add(Layer("keypad", tapped = keypad.tapped) { keypad.cancel() })
+        if (viewer.state.value != null) add(Layer("figure") { viewer.close() })
+    }
+
     private fun current(): Exercise = Catalog.byId(list[index]) ?: throw IllegalArgumentException("${list[index]} is not an exercise")
 
     /** Counted by time, going by storage right now. */
@@ -262,15 +299,17 @@ class PlayerEngine(
         this.index = index
         editing = false
         show(slide = false)
+        comeOrGone()
     }
 
-    /** The cross, "Back to the list", and a tap on the dimmed edge around the player. */
+    /** The cross, "Back to the list", a tap on the dimmed edge around the player, and Back. */
     fun close() {
         if (!open || asking()) return
         open = false
         stopTimer()
         if (wakeLockAsked) effects.wakeLock.release()
         published.value = null
+        comeOrGone()
     }
 
     /** A tap on the figure: the figure full screen, in the [viewer]. */
@@ -568,7 +607,7 @@ class PlayerEngine(
             mode = shownMode,
             editing = editing,
             reps = reps,
-            timer = timer?.let { PlayerTimer(it.remaining, it.running) },
+            timer = timer?.let { PlayerTimer(it.remaining, it.running, if (it.running) firstMomentOver(it.endAt) else null) },
             finished = finished,
             doneToday = doneToday,
             page = page,

@@ -2,6 +2,7 @@ package exercises.core
 
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeDevice
+import exercises.core.fakes.FakeHistory
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
@@ -69,10 +70,16 @@ internal class AppRig {
     val playerFx = RecordingEffects()
     val routineFx = RecordingEffects()
 
+    /** The browser's trail for the page. It outlives a start, as a browser keeps the trail of a page that is loaded again. */
+    var history = FakeHistory()
+
     /** The classic app's own store on this device: how its data comes to be what it is. */
     val classic = Store(under, clock, device).also { it.init() }
 
-    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects)
+    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history).also { app ->
+        // As a page does: the browser's word that it has walked goes to the app that is running now.
+        history.went = { app.wayBack.went() }
+    }
 
     /** The text under one of the classic app's keys, and under one of the preview's. */
     fun theirs(key: String): String? = under.map[Store.CLASSIC_PREFIX + key]

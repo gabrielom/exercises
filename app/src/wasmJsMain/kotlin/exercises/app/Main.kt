@@ -7,10 +7,12 @@ import exercises.core.json.Js
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
+import exercises.platform.BrowserHistory
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Shell
 import exercises.platform.every
+import kotlinx.coroutines.MainScope
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalComposeUiApi::class)
@@ -22,7 +24,7 @@ fun main() {
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
     val clock = BrowserClock()
-    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine())
+    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory)
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app, effects, clock)
     session.reportData()
@@ -36,19 +38,25 @@ fun main() {
     // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
     BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
 
+    // The browser's Back, the gesture a phone has for it and the swipe from the
+    // edge of a screen: the browser has walked along its trail, and the core
+    // takes away what lies on top of the entry it now stands on.
+    BrowserHistory.onWent { app.wayBack.went() }
+
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
     every(30_000) { session.lookAtTheDay() }
+    val countdowns = Countdowns(app, clock)
     BrowserPage.onAwayAndBack(
         away = { app.away() },
         back = {
             // Time that passed is caught up on, and what the classic app logged meanwhile is taken in.
-            app.back()
+            countdowns.back { app.back() }
             session.lookAtTheDay()
             session.reportData()
         },
     )
-    every(250) { if (app.running()) app.tick() }
+    countdowns.start(MainScope())
     every(1000) { session.lookAtEffects() }
 
     // The one way to be rid of what was logged in the preview alone. The

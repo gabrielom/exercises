@@ -8,6 +8,7 @@ import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.ceil
 
 /** A série in progress. A new one is published after every change. */
 class RoutineState(
@@ -19,20 +20,37 @@ class RoutineState(
     /** Seconds left in the phase, as of the last tick or pause. */
     val remaining: Double,
     val running: Boolean,
+    /**
+     * The first reading of the clock at which the phase that runs is over,
+     * or null while the série is paused. A [RoutineEngine.tick] at that
+     * moment ends the phase, and one a millisecond before it does not. So a
+     * screen that asks for a tick then, beside its ticks of every quarter
+     * of a second, has the chime at the boundary. It is the same moment for
+     * as long as the phase runs. Null as well where the phase never ends
+     * by itself: a stored position that is no time counts down to nothing
+     * for good.
+     */
+    val endsAt: Long?,
 ) {
     val slot: Slot get() = series.slots[slotIndex]
 }
 
 /**
  * The Corpo routine: holds and rests in turn through the slots of a série,
- * with every finished hold logged as a set. This is the engine of the classic
- * app's js/routine.js, without its HTML.
+ * with every finished hold logged as a set. This is the classic app's
+ * js/routine.js, action for action and word for word, without its HTML.
  *
  * Time passes only through [tick], which the platform calls a few times a
  * second. A tick compares the clock with the moment the phase ends, so a
  * phase is over when its time is up however long the device slept in between.
  * Where each série stands is kept under "routine" and survives a restart:
  * build a new engine on the same storage and [resume].
+ *
+ * What the Routine screen shows is [page], and which buttons the bar at the
+ * foot of the screen holds follows from [state] ([Screens.bar]). The série
+ * goes on while another screen shows, chimes and all, and then has no page.
+ * An action is taken whether or not its button is on the page, as the
+ * classic app's routineControl takes it.
  */
 class RoutineEngine(
     private val store: Store,
@@ -67,6 +85,19 @@ class RoutineEngine(
     /** Null when no série is in the player. */
     val state: StateFlow<RoutineState?> get() = published
 
+    /** The Routine screen is the one that shows: the classic app's `container`. */
+    private var mounted = false
+
+    private val shown = MutableStateFlow<RoutinePage?>(null)
+
+    /**
+     * What stands on the Routine screen, or null while another screen
+     * shows. It is the screen as the classic app last drew it and has
+     * changed it in place since ([RoutinePage]), and is the same object for
+     * as long as nothing on it changes.
+     */
+    val page: StateFlow<RoutinePage?> get() = shown
+
     private fun loadProgress(): JsonObject {
         val raw = store.get("routine") as? JsonObject ?: return JsonObject.EMPTY
         // An older build kept one position over all 80 slots of the routine in one flat order.
@@ -99,10 +130,41 @@ class RoutineEngine(
     fun cycleComplete(): Boolean = routine.series.all { Js.truthy(doneMap[it.id]) }
 
     /** Holds finished in this cycle: all of a finished série, and the slots already passed of one in flight. */
-    fun holdsDone(series: Series): Double {
-        if (Js.truthy(doneMap[series.id])) return series.slots.size.toDouble()
+    fun holdsDone(series: Series): Double = Js.num(holdsAsStored(series))
+
+    /**
+     * The same as the classic app's holdsDone gives it: the position of a
+     * série in flight is what is stored for it, whatever that is. The
+     * overview writes it and adds it up as it comes.
+     */
+    private fun holdsAsStored(series: Series): JsonValue? {
+        if (Js.truthy(doneMap[series.id])) return JsonNumber(series.slots.size.toDouble())
         val p = progress[series.id]
-        return if (Js.truthy(p)) Js.num(Js.prop(p, "i")) else 0.0
+        return if (Js.truthy(p)) Js.prop(p, "i") else JsonNumber(0.0)
+    }
+
+    // ————— the screen —————
+
+    /**
+     * The Routine screen comes on, at a tap on its tab ([Screens.show]):
+     * its page is drawn afresh. That is the overview. The classic app draws
+     * the série's page here if a série runs, which no tap brings about
+     * while the bar holds no tabs.
+     */
+    fun mount() {
+        mounted = true
+        if (run?.running == true) drawSeries() else drawOverview()
+    }
+
+    /** Another screen comes on. A série that runs goes on, and only its page is gone. */
+    fun leave() {
+        mounted = false
+        shown.value = null
+    }
+
+    /** "Back to overview", on the page after the last hold of a série. */
+    fun overview() {
+        drawOverview()
     }
 
     // ————— actions —————
@@ -148,16 +210,18 @@ class RoutineEngine(
         persist()
         active = null
         run = null
+        drawOverview()
         publish()
     }
 
-    /** Lets time pass: ends the phase when its time is up. */
+    /** Lets time pass: ends the phase when its time is up, and otherwise moves the clock on the série's page. */
     fun tick() {
         val r = run ?: return
         if (!r.running) return
         val remaining = (endAt - clock.nowMs()) / 1000
         if (remaining <= 0) return advance()
         r.remaining = remaining
+        updateClock()
         publish()
     }
 
@@ -211,6 +275,7 @@ class RoutineEngine(
         r.running = true
         grabWakeLock()
         persist()
+        drawSeries()
         publish()
     }
 
@@ -273,6 +338,7 @@ class RoutineEngine(
         r.running = false
         dropWakeLock()
         persist()
+        drawSeries()
         publish()
     }
 
@@ -286,18 +352,139 @@ class RoutineEngine(
         store.set("routineDone", doneMap)
         effects.haptics.vibrate(listOf(80, 80, 80, 80, 200))
         effects.sound.chime(CHIME_COMPLETE)
+        if (mounted) {
+            val next = routine.series.getOrNull(routine.series.indexOf(done) + 1)
+            shown.value = DonePage(
+                line = "${title(done)} complete — ${done.slots.size} ${RoutineWords.HOLDS} · ${Format.long(seconds(done))} of work.",
+                next = next,
+                nextWord = next?.let { RoutineWords.CONTINUE + title(it) },
+            )
+        }
         active = null
         run = null
         publish()
-        // The série's own name, without the blocks that follow it after " · ".
-        toast.say("${done.name.split(" · ")[0]} complete")
+        toast.say("${title(done)} complete")
+    }
+
+    // ————— the pages —————
+
+    /** A série's own name, without the blocks that follow it after " · ". */
+    private fun title(series: Series): String = series.name.split(" · ")[0]
+
+    /** How long a série takes from its first hold to its last rest. */
+    private fun seconds(series: Series): Double = series.slots.size * routine.slotSeconds
+
+    /** How far a bar is filled for so many holds of a série, in whole hundredths. */
+    private fun percent(holds: JsonValue?, series: Series): Double = Js.round((Js.num(holds) / series.slots.size) * 100)
+
+    /** The classic app's renderOverview. */
+    private fun drawOverview() {
+        if (!mounted) return
+        val all = routine.slotCount
+        var cycleHolds: JsonValue = JsonNumber(0.0)
+        for (s in routine.series) cycleHolds = Js.plus(cycleHolds, holdsAsStored(s))
+        val left = (all - Js.num(cycleHolds)) * routine.slotSeconds
+        val w = RoutineWords
+        shown.value = OverviewPage(
+            name = routine.name,
+            total = "${w.TOTAL_TIME} · $all ${w.HOLDS}",
+            tagline = routine.tagline,
+            cycleHolds = Js.str(cycleHolds),
+            cycleOf = " of $all ${w.THIS_CYCLE}",
+            cycleLeft = "${Format.left(left)} ${w.LEFT}",
+            segments = routine.series.map { Drawn.width(percent(holdsAsStored(it), it)) },
+            cards = routine.series.map { s ->
+                val finished = doneMap[s.id]
+                val saved = Js.truthy(progress[s.id])
+                val done = holdsAsStored(s)
+                SeriesCard(
+                    series = s,
+                    title = title(s),
+                    blocks = s.blocks.joinToString(" · "),
+                    meta = "${s.slots.size} ${w.HOLDS} · ~${Js.str(Js.round(seconds(s) / 60))} ${w.MINUTES}",
+                    finished = Js.truthy(finished),
+                    bar = Drawn.width(percent(done, s)),
+                    status = when {
+                        Js.truthy(finished) -> "${w.COMPLETE} · ${Format.ago(clock.nowMs(), finished)}"
+                        saved -> "${Js.str(done)} of ${s.slots.size} ${w.HOLDS}"
+                        else -> w.NOT_STARTED
+                    },
+                    resumes = !Js.truthy(finished) && saved,
+                    action = if (Js.truthy(finished)) w.REDO else if (saved) w.RESUME else w.START,
+                )
+            },
+        )
+    }
+
+    /** Seconds of the série that lie behind, as of the last tick: the classic app's elapsedSeconds. */
+    private fun elapsedSeconds(): Double {
+        val r = run!!
+        val inSlot = if (Js.strictEquals(r.phase, "hold")) routine.hold - r.remaining else routine.hold + (routine.rest - r.remaining)
+        return r.i * routine.slotSeconds + inSlot
+    }
+
+    /** How far the ring has run down: nothing at the start of a phase, all of it at the end. */
+    private fun ringGone(): Double {
+        val phaseTotal = if (Js.strictEquals(run!!.phase, "hold")) routine.hold else routine.rest
+        return 1 - Js.max(0.0, currentRemaining()) / phaseTotal
+    }
+
+    /** The classic app's renderPlayer. */
+    private fun drawSeries() {
+        if (!mounted) return
+        val series = active!!
+        val r = run!!
+        val total = seconds(series)
+        val slot = series.slots[r.i]
+        val left = series.slots.size - r.i - 1
+        val w = RoutineWords
+        shown.value = SeriesPage(
+            series = series,
+            slot = "${title(series)} · ${r.i + 1}/${series.slots.size}",
+            left = "−" + Format.long(total - elapsedSeconds()),
+            exercise = exerciseOf(slot),
+            side = slot.side?.takeIf { it.isNotEmpty() },
+            bar = Drawn.width((elapsedSeconds() / total) * 100),
+            ring = Drawn.ring(ringGone()),
+            clock = Format.time(currentRemaining()),
+            resting = !Js.strictEquals(r.phase, "hold"),
+            // The hold that is on and the five after it.
+            rail = series.slots.drop(r.i).take(6).mapIndexed { k, next ->
+                val now = k == 0
+                val ex = exerciseOf(next)
+                RailItem(ex, if (now) w.NOW else ex.name, next.side?.takeIf { it.isNotEmpty() }?.let { if (now) "· $it" else it }, now)
+            },
+            holdsLeft = "$left ${if (left == 1) w.HOLD else w.HOLDS} ${w.LEFT}",
+        )
+    }
+
+    private fun exerciseOf(slot: Slot): Exercise = Catalog.byId(slot.ex) ?: error("the routine holds ${slot.ex}, which is not in the catalog")
+
+    /**
+     * The classic app's updateClock: the clock, the ring, the bar and what
+     * is left of the série are changed where they stand, and only on a page
+     * that has a clock. A width or a turn of the ring that the page does
+     * not take leaves the one before ([Drawn]).
+     */
+    private fun updateClock() {
+        val page = shown.value as? SeriesPage ?: return
+        val total = seconds(active!!)
+        shown.value = page.copy(
+            clock = Format.time(ceil(currentRemaining())),
+            ring = Drawn.ring(ringGone()) ?: page.ring,
+            bar = Drawn.width((elapsedSeconds() / total) * 100) ?: page.bar,
+            left = "−" + Format.long(total - elapsedSeconds()),
+        )
     }
 
     private fun publish() {
         val series = active
         val r = run
         published.value = if (series == null || r == null) null else {
-            RoutineState(series, r.i, if (Js.strictEquals(r.phase, "hold")) "hold" else "rest", r.remaining, r.running)
+            RoutineState(
+                series, r.i, if (Js.strictEquals(r.phase, "hold")) "hold" else "rest", r.remaining, r.running,
+                endsAt = if (r.running) firstMomentOver(endAt) else null,
+            )
         }
     }
 }

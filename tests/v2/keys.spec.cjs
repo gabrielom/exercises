@@ -17,16 +17,22 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const { test, expect, REPO, until } = require('./support.cjs');
+const { test, expect, REPO, sleep, until } = require('./support.cjs');
 
 test.use({ deviceScaleFactor: 1, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
 test.skip(() => !fs.existsSync(path.join(REPO, 'v2', 'release.json')), 'there is no built app in v2/: build it, or pull the commit the "v2 build" workflow made');
 
 const button = (page, name) => page.getByRole('button', { name, exact: true });
+// A click where a thing stands once two looks agree on that: what the app
+// tells of its screen follows what it draws by a moment.
 const click = async (page, thing) => {
   await expect(thing, 'it is there to be clicked').toHaveCount(1);
-  const box = await thing.boundingBox();
+  let box = null;
+  for (let before = ''; before !== JSON.stringify(box) || !box; await sleep(150)) {
+    before = JSON.stringify(box);
+    box = await thing.boundingBox();
+  }
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 };
 // The exercise in the player, and the sets that v2 holds, newest last.
@@ -89,6 +95,7 @@ test('a key that the app has a use for is not also the press of the button that 
   // On the grid the keyboard is Compose's again: Enter presses what was clicked last.
   await click(page, button(page, 'Close'));
   await click(page, page.getByRole('tab', { name: 'Gym', exact: true }));
+  await expect(page.getByRole('tab', { name: 'Série A', exact: true }), 'Gym has a second row of chips, which moves the grid down').toHaveCount(1);
   await click(page, button(page, `Undo today’s set of ${first}`));
   await expect(button(page, `Quick-log ${first}`)).toHaveCount(1);
   await page.keyboard.press('Enter');

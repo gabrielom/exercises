@@ -107,7 +107,7 @@ const dress = styles => {
       chips.classList.toggle('more', !!its.plan);
       // The view of its own is the classic app's of all gym exercises, without those of the other séries.
       if (its.view) {
-        topbar.querySelector('.chips.sub').remove();
+        topbar.querySelector('.chips.sub')?.remove();
         for (const chip of chips.querySelectorAll('.chip:not(.today)')) chip.classList.remove('on');
         let mine = false;
         for (const cell of [...grid.children]) {
@@ -150,13 +150,24 @@ const exercisesPage = () => {
 
   const card = one('.td');
   if (card) {
-    field('the card', card);
+    // With two in it a line goes across its middle, from one edge to the other.
+    const [, second] = card.querySelectorAll('.td-part');
+    field('the card', card, second ? { along: 0.3 } : {});
+    if (second) {
+      // It ends in the line around the card, which has its colour.
+      const [left, top, width, height] = boxOf(second);
+      field('the line between the two', second, { box: getComputedStyle(second).borderLeftStyle === 'solid' ? [left, top - 1, 1, height + 2] : [left - 1, top, width + 2, 1], lines: null, square: true });
+    }
     for (const part of card.querySelectorAll('.td-part')) {
       const of = selector => part.querySelector(selector), title = words(of('.td-name').textContent), go = of('.td-go'), up = [...part.querySelectorAll('.td-up p')];
       const texts = [of('.td-label'), of('.td-name'), of('.td-status'), of('.td-about')], opens = part.classList.contains('opens');
       const wentUp = up.map(row => ({ row, says: inWords([...row.children]).join(' ') }));
       // A part that leads somewhere is one button with all of its words, and its own button is one inside it.
-      if (opens) told.push({ role: 'button', says: [...inWords(texts), ...(up.length ? ['Went up'] : []), ...wentUp.map(({ says }) => says)].join(' '), held: 'left', whole: true, box: boxOf(part), alone: true });
+      if (opens) {
+        // The line in front of it is the page's border of it.
+        const [left, top, width, height] = boxOf(part), { borderLeftWidth, borderTopWidth } = getComputedStyle(part), [x, y] = [borderLeftWidth, borderTopWidth].map(parseFloat);
+        told.push({ role: 'button', says: [...inWords(texts), ...(up.length ? ['Went up'] : []), ...wentUp.map(({ says }) => says)].join(' '), held: 'left', whole: true, box: [left + x, top + y, width - x, height - y], alone: true });
+      }
       for (const text of texts) opens ? write(`"${words(text.textContent)}"`, text) : tell(text, 'text', 'left', { roomy: text === of('.td-about') });
       if (go) {
         const word = words(go.textContent), says = `${word} ${title}`;
@@ -198,15 +209,14 @@ const exercisesPage = () => {
   // The bars stand still, and what is pushed goes under them.
   const [left, top, width, height] = boxOf(one('.topbar'));
   things.push({ name: 'the bars', box: [left, top, width, height], over: true, soft: true });
-  // The tiles go by under it, with figures of many colours.
-  return withTheBar({ darkens: 26, uneven: true });
+  return withTheBar({ shade: 26 });
 };
 
 // ————— what is stored —————
 // The exercises of each série of the gym programme, and the holds of each of the routine's, in the catalog's order.
-const catalog = () => import(path.join(REPO, 'js', 'data.js')).then(({ EXERCISES, ROUTINE }) => ({
+const catalog = () => import(path.join(REPO, 'js', 'data.js')).then(({ EXERCISES, ROUTINE, seriesSlots }) => ({
   ofSeries: series => EXERCISES.filter(ex => ex.cat === 'gym' && ex.group === series),
-  holdsOf: id => ROUTINE.series.find(series => series.id === id).slots.map(slot => slot.ex),
+  holdsOf: id => seriesSlots(ROUTINE.series.find(series => series.id === id)).map(slot => slot.ex),
 }));
 // The log of someone who trained these séries on these days: { 3: 'ab', 2: 'cd' } for A and B three days ago, C and D the day before yesterday. A set of each exercise is enough.
 async function trained(days, holds = {}) {

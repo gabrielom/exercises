@@ -25,21 +25,35 @@ const TWO_A_DAY = { 7: 'ab', 6: 'cd', 5: 'ef', 4: 'gh', 3: 'ab', 2: 'cd' };
 const plan = (done, more = {}) => ({
   title: 'Séries E · F', about: 'chest & triceps · legs & abs', status: done ? `${done} of 14 done` : '14 exercises', filled: done / 14, action: done ? 'Continue' : 'Start', ...more,
 });
-// A set of an exercise today, so many minutes ago.
-const today = (ex, ago, v = 10, w = 20) => ({ t: NOW - ago * 60000, d: '2026-10-16', ex, mode: 'reps', v, w });
+// All of them done this morning, three sets of ten each, from five past eight to three minutes to ten. Two weights went up on the way, and one went down.
+async function morning() {
+  const { ofSeries } = await catalog(), log = [...'ef'].flatMap(ofSeries).flatMap(ex => [0, 1, 2].map(() => ({ d: '2026-10-16', ex: ex.id, mode: 'reps', v: 10, w: ex.weight || 0 })));
+  const at = i => NOW - 115 * 60000 + (i * 112 * 60000) / (log.length - 1), change = (ex, from, to, i, d = '2026-10-16') => ({ t: at(i), d, ex, from, to });
+  return {
+    log: log.map((set, i) => ({ t: at(i), ...set })),
+    wlog: [change('hip-thrust', 95, 100, -400, '2026-10-15'), change('smith-bench-press', 30, 32.5, 2), change('crossover-single', 5, 4, 11), change('sumo-squat', 24, 26, 26)],
+  };
+}
+const ALL_DONE = plan(14, {
+  status: 'All 14 done', done: true, about: '42 sets · 420 reps · 9,090 kg · 1h 52', action: null, up: [['Smith Machine Bench Press', '30 → 32.5 kg'], ['Sumo Squat', '24 → 26 kg']],
+});
+// The routine's second série, for someone who finished the first one three days ago.
+const FIRST_DONE = { feet: NOW - 3 * DAY };
+const SECOND = { title: 'Série 2', about: 'Psoas & Hip Flexors · Hamstrings', status: '19 holds · ~29 min', filled: 0, action: 'Start' };
+const BEGUN = { ...SECOND, status: '7 of 19 holds', filled: 0.37, action: 'Resume' };
+// Down a long page what each row is higher or lower adds up. The bar at the foot is compared where nothing goes by under it (routine.spec.cjs).
+const compared = ({ same, drawnAlike }) => async (message, off) => { await same(message, off); await drawnAlike(message, { off, only: thing => !thing.foot }); };
 
 test('above the exercises stands what comes next, how far it has got, and a button that goes on with it', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(240_000);
-  const { beside, same, drawnAlike, says, onBoth, go, push, neverMeasured } = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY) });
-  // Down a long page what each row is higher or lower adds up.
-  const alike = async (message, off) => { await same(message, off); await drawnAlike(message, { off }); };
+  const both = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY) }), { beside, says, onBoth, go, push } = both, alike = compared(both);
   await says({ plan: plan(0) });
   await alike('under "All" the card says what comes next');
 
   // A tap on it, or on the word in the bar, shows its exercises and no others. The classic app has no such view: its own of all gym exercises stands for it, without the others.
-  const theirToday = async () => { await beside.locator('.chip[data-cat="gym"]').click(); await says({ view: ['e', 'f'] }); };
   await tap(page, page.getByRole('button', { name: /^Today Séries E · F / }));
-  await theirToday();
+  await beside.locator('.chip[data-cat="gym"]').click();
+  await says({ view: ['e', 'f'] });
   await go(300);
   await expect(tab(page, 'Today')).toHaveAttribute('aria-selected', 'true');
   await expect(tab(page, 'All')).toHaveAttribute('aria-selected', 'false');
@@ -58,18 +72,127 @@ test('above the exercises stands what comes next, how far it has got, and a butt
   await tap(page, button(page, 'Continue Séries E · F'));
   await go(300);
   await expect(page.getByRole('heading', { name: 'Smith Machine Bench Press' })).toBeVisible();
-  await expect(said(page, '1/14')).toBeVisible();
+  await expect(said(page, '1 / 14')).toBeVisible();
   await tap(page, button(page, 'Done'));
-  await go(300);
+  await go(1300);
   await expect(page.getByRole('heading', { name: 'Dumbbell Bench Press' }), 'the next in the list, which is done already').toBeVisible();
   await tap(page, button(page, 'Close'));
   await go(300);
   await tap(page, button(page, 'Continue Séries E · F'));
   await go(300);
   await expect(page.getByRole('heading', { name: 'Incline Dumbbell Fly' }), 'it goes on behind the two that are done').toBeVisible();
-  await expect(said(page, '3/14')).toBeVisible();
+  await expect(said(page, '3 / 14')).toBeVisible();
   await tap(page, button(page, 'Close'));
   await go(300);
-  console.log(neverMeasured().join(' · '));
+
+  // Under "All" the word in the bar leads to the same view as the card.
+  await tap(page, tab(page, 'All'));
+  await go(300);
+  await expect(page.getByRole('heading'), 'all exercises, with no names between them').toHaveCount(0);
+  await tap(page, tab(page, 'Today'));
+  await go(300);
+  await expect(page.getByRole('heading', { name: 'Série E', exact: true })).toBeVisible();
+  await expect(tab(page, 'Today')).toHaveAttribute('aria-selected', 'true');
   await nothingWentWrong(page, seen);
+});
+
+test.describe('in the dark', () => {
+  test('once all of it is done the card says what was done and in how much time, and which weights went up, in both of its views', async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(240_000);
+    const stored = { ...await morning(), log: [...await trained(TWO_A_DAY), ...(await morning()).log] };
+    const both = await bothExercises({ context, page, server, tmp }, stored, { dark: true }), { beside, says, go } = both, alike = compared(both);
+    await says({ plan: ALL_DONE });
+    await alike('all is done: a tick in place of the button, and the bar is full');
+    // It still leads to its exercises, but there is no button in it any more.
+    await expect(page.getByRole('button', { name: /Séries E · F$/ })).toHaveCount(0);
+    await tap(page, page.getByRole('button', { name: /^Today Séries E · F / }));
+    await beside.locator('.chip[data-cat="gym"]').click();
+    await says({ view: ['e', 'f'] });
+    await go(300);
+    await alike('the same above its exercises, which are all ticked');
+    await nothingWentWrong(page, seen);
+  });
+});
+
+test('whoever trains with the routine as well finds its next série there, begins or carries it on with its button, and gets to the Routine screen with a tap beside it', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  const both = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY, { 3: 'feet' }), routineDone: FIRST_DONE }), { says, go } = both, alike = compared(both);
+  await says({ plan: plan(0), corpo: SECOND });
+  await alike('under what is next of the gym programme stands the routine');
+
+  // Its button begins the série: its first hold runs, and with it the sound that will end it.
+  await tap(page, button(page, 'Start Série 2'));
+  await go(300);
+  await expect(tab(page, 'Exercises'), 'a série is live, and the bar holds its buttons').toHaveCount(0);
+  await expect(button(page, 'Pause')).toBeVisible();
+  await go(3000);
+  await tap(page, button(page, 'End'));
+  await go(300);
+  await tap(page, tab(page, 'Exercises'));
+  await go(300);
+  await says({ corpo: { ...SECOND, status: '0 of 19 holds', action: 'Resume' } });
+  await alike('left in its first hold, it can be carried on');
+
+  // Beside the button the same card leads to the Routine screen, and nothing begins.
+  await tap(page, page.getByRole('button', { name: /^Routine Série 2 / }));
+  await go(300);
+  await expect(tab(page, 'Routine')).toHaveAttribute('aria-selected', 'true');
+  await expect(button(page, 'Pause')).toHaveCount(0);
+  await nothingWentWrong(page, seen);
+});
+
+test('whoever trains with the routine only is offered that and no word in the bar. Once a série is done today there is no card at all, and after midnight it is back at the top of the grid', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  // Twenty seconds to midnight, and the first série is done today.
+  const both = await bothExercises({ context, page, server, tmp }, { log: await trained({}, { 0: 'feet' }), routineDone: { feet: NOW - 5 * 3600 * 1000 } }, { now: Date.UTC(2026, 9, 17, 2, 59, 40) }), { says, go } = both, alike = compared(both);
+  await alike('with nothing to offer the screen is the classic app\'s');
+  await expect(tab(page, 'Today')).toHaveCount(0);
+  await go(60_000);
+  await says({ corpo: SECOND });
+  await alike('a new day, and the next série stands above the exercises, at the top of the grid');
+  await expect(tab(page, 'Today'), 'the gym programme has no part in it').toHaveCount(0);
+  await tap(page, button(page, 'Start Série 2'));
+  await go(300);
+  await expect(button(page, 'Pause'), 'and begins from there').toBeVisible();
+  await nothingWentWrong(page, seen);
+});
+
+// ————— on other devices —————
+test.describe('on other devices', () => {
+  const HOME = [1194, 834];
+  test.use({ viewport: { width: HOME[0], height: HOME[1] } });
+  test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on small ones the card stands as it is to, with its two parts side by side where there is room', async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(300_000);
+    const today = await morning(), stored = { ...today, log: [...await trained(TWO_A_DAY, { 3: 'feet' }), ...today.log], routineDone: FIRST_DONE, routine: { psoas: { i: 7, phase: 'hold', remaining: 41 } } };
+    const both = await bothExercises({ context, page, server, tmp }, stored), { beside, says, resize, go, onBoth } = both, alike = compared(both);
+    await says({ plan: ALL_DONE, corpo: BEGUN });
+    for (const [width, height, where] of [[...HOME, 'on a tablet'], [1440, 900, 'on a desk'], [768, 1024, 'in a window that is just wide'], [767, 1024, 'in one that is not quite'], [844, 390, 'on a phone that lies on its side'], [430, 932, 'on a large phone'], [375, 667, 'on a small one'], [320, 568, 'on the smallest one']]) {
+      await resize(width, height);
+      // The classic app measures the word that is chosen when it draws.
+      await onBoth('.chip[data-cat="all"]', tab(page, 'All'));
+      await go(1100);
+      await alike(`${where}, ${width} by ${height}`, 3);
+    }
+    // There the words of the bar do not all have room, and what is cut fades out. Pushed to its end, nothing does.
+    expect(await beside.evaluate(() => { const bar = document.querySelector('.topbar > .chips'); return bar.scrollWidth - bar.clientWidth; }), 'they need more than there is').toBeGreaterThan(10);
+    const gym = await tab(page, 'Gym').boundingBox();
+    for (const [of, down] of [[beside, 0], [page, both.appTop]]) { await of.mouse.move(gym.x + 10, 25 + down); await of.mouse.wheel(400, 0); }
+    await go(1450);
+    await alike('pushed to its end, the last word is whole', 3);
+    await nothingWentWrong(page, seen);
+  });
+});
+for (const { where, pixels, width, height } of [
+  { where: 'at three pixels to a point', pixels: 3, width: 390, height: 844 },
+  { where: 'on a page that is shown a tenth larger', pixels: 1.1, width: 1194, height: 834 },
+]) test.describe(where, () => {
+  test.use({ deviceScaleFactor: pixels, viewport: { width, height } });
+  test(`${where} the card is drawn with the same five kinds of drawing`, async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(240_000);
+    const both = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY, { 3: 'feet' }), routineDone: FIRST_DONE }), { says, same } = both;
+    await says({ plan: plan(0), corpo: SECOND });
+    if (pixels === 3) await compared(both)('on a phone with a fine screen');
+    else await same('all of it stands nearly where it is to', 8, 3);
+    await nothingWentWrong(page, seen);
+  });
 });

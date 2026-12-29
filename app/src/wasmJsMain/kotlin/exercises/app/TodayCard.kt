@@ -18,7 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.FirstBaseline
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -29,7 +35,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
 import exercises.core.Drawn
@@ -67,25 +72,34 @@ internal fun TodayCard(entry: TodayEntry, opens: Boolean, session: Session, look
     }
 }
 
-/** What there is of the two, with a line between them where both are there. Side by side each has half of the width. */
+/** What there is of the two, with a line between them where both are there. Side by side each has half of the width, and is as high as the other: a finger finds it down to the foot of the card. */
 @Composable
 private fun TwoParts(sideBySide: Boolean, one: @Composable () -> Unit, between: @Composable () -> Unit, other: @Composable () -> Unit) {
     Layout(listOf(one, between, other), Modifier.fillMaxWidth()) { (one, between, other), constraints ->
         val width = constraints.maxWidth
         val both = between.isNotEmpty()
         val line = if (both) border(1.dp).toInt() else 0
-        // The line is part of what comes after it, as a border is in CSS.
-        val first = if (both && sideBySide) width / 2 else width
-        val second = if (both && sideBySide) width - first - line else width
-        val a = one.firstOrNull()?.measure(Constraints.fixedWidth(first))
-        val b = other.firstOrNull()?.measure(Constraints.fixedWidth(second))
-        val high = if (sideBySide) maxOf(a?.height ?: 0, b?.height ?: 0) else (a?.height ?: 0) + line + (b?.height ?: 0)
-        val rule = between.firstOrNull()?.measure(if (sideBySide) Constraints.fixed(line, high) else Constraints.fixed(width, line))
-        layout(width, constraints.constrainHeight(high)) {
-            a?.place(0, 0)
-            val (x, y) = if (!both) 0 to 0 else if (sideBySide) first to 0 else 0 to (a?.height ?: 0)
-            rule?.place(x, y)
-            b?.place(if (sideBySide) x + line else 0, if (sideBySide) 0 else y + line)
+        if (both && sideBySide) {
+            val first = (width - line) / 2
+            val second = width - first - line
+            val high = maxOf(one.first().maxIntrinsicHeight(first), other.first().maxIntrinsicHeight(second))
+            val a = one.first().measure(Constraints.fixed(first, high))
+            val rule = between.first().measure(Constraints.fixed(line, high))
+            val b = other.first().measure(Constraints.fixed(second, high))
+            layout(width, high) {
+                a.place(0, 0)
+                rule.place(first, 0)
+                b.place(first + line, 0)
+            }
+        } else {
+            val parts = one.map { it.measure(Constraints.fixedWidth(width)) } + between.map { it.measure(Constraints.fixed(width, line)) } + other.map { it.measure(Constraints.fixedWidth(width)) }
+            layout(width, parts.sumOf { it.height }) {
+                var y = 0
+                for (part in parts) {
+                    part.place(0, y)
+                    y += part.height
+                }
+            }
         }
     }
 }
@@ -196,15 +210,16 @@ private fun Go(words: String, of: String, soft: Boolean, look: Look, onTap: () -
  * smaller ones stand below.
  */
 @Composable
-private fun GoesOn(gap: Dp, words: @Composable () -> Unit) {
-    Layout(words) { texts, constraints ->
-        val (first, second) = texts.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+private fun GoesOn(gap: Dp, words: @Composable () -> Unit) = Layout(words, measurePolicy = remember(gap) { GoesOnBehind(gap) })
+
+private class GoesOnBehind(private val gap: Dp) : MeasurePolicy {
+    override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
+        val (first, second) = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
         val behind = first.width + gap.roundToPx()
-        if (behind + second.width <= constraints.maxWidth) {
-            val lower = first[FirstBaseline] - second[FirstBaseline]
-            layout(behind + second.width, maxOf(first.height, lower + second.height)) {
+        return if (behind + second.width <= constraints.maxWidth) {
+            layout(behind + second.width, maxOf(first.height, second.height)) {
                 first.place(0, 0)
-                second.place(behind, lower)
+                second.place(behind, first[FirstBaseline] - second[FirstBaseline])
             }
         } else {
             layout(constraints.constrainWidth(maxOf(first.width, second.width)), first.height + second.height) {
@@ -212,6 +227,13 @@ private fun GoesOn(gap: Dp, words: @Composable () -> Unit) {
                 second.place(0, first.height)
             }
         }
+    }
+
+    // Asked before anything is measured, by the two parts that are to be of one height. Compose's own answer takes each text to be as wide as there is room.
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(measurables: List<IntrinsicMeasurable>, width: Int): Int {
+        val (first, second) = measurables.map { it.maxIntrinsicHeight(width) }
+        val beside = measurables.sumOf { it.maxIntrinsicWidth(Constraints.Infinity) } + gap.roundToPx() <= width
+        return if (beside) maxOf(first, second) else first + second
     }
 }
 

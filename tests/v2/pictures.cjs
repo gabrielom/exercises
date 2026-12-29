@@ -18,6 +18,7 @@
 //   darkens  the same, but what lies in that is compared pixel by pixel. It is not measured, because two ways of mixing a colour twice come to more than one
 //   uneven   it lies on something that shows beside it and is not one even colour
 //   filled   what lies on it comes close to its two ends: its colour is not looked for there, but behind what lies on it
+//   along    something goes across it in its middle: its edges, its line and its colours are looked at so far along each side, as a part of that side
 //   picture  it is a picture
 //   rounded  it is a picture whose size is no whole number of pixels: one renderer makes it a pixel larger than the other, and its thin lines come out otherwise
 //   lines    at which of its sides a field has a line, and how wide: [left, top, right, bottom], each in points, or true where the test browser draws it otherwise than a phone
@@ -303,10 +304,10 @@ function edgeIn(steps, least = LEAST) {
   return first < 0 ? null : first + 1 - ((steps[first - 1] ?? 0) + steps[first]) / Math.max(steps[first], steps[first + 1] ?? 0, steps[first + 2] ?? 0);
 }
 // Where the edges of a field are drawn, looked for up to three points from its box, or two where others are near: [left, top, right, bottom] in points.
-function edgesOf(picture, { box: [left, top, wide, high], square, uneven, faint }, scale) {
+function edgesOf(picture, { box: [left, top, wide, high], square, uneven, faint, along = 0.5 }, scale) {
   const [l, t, r, b] = [left, top, left + wide, top + high].map(v => Math.round(v * scale)), out = Math.ceil((square ? 2 : 3) * scale), long = 2 * out + 2;
   // In the middle of the side. Where what is beside the field has edges of its own, at nine places along the side, and what most of them say.
-  const places = uneven ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map(part => part / 10) : [0.5];
+  const places = uneven ? [1, 2, 3, 4, 5, 6, 7, 8, 9].map(part => part / 10) : [along];
   const from = (stepsAt, side, by) => {
     const found = places.map(part => edgeIn(stepsAt(part), faint ? FAINT : LEAST)).filter(edge => edge !== null).sort((a, b) => a - b);
     return found.length * 2 > places.length ? side + by * (found[found.length >> 1] - out) : null;
@@ -333,8 +334,8 @@ function radiiOf(picture, edges, round, scale) {
 // The colours of a field near its left and its right end, inside the line
 // around it and beside what it holds. A bar that is partly lit has another at
 // each end, and is lit for so many points from its left one: `lit`.
-function endsOf(picture, [start, up, end, down], scale) {
-  const y = Math.floor((up + down) / 2 * scale), [from, to] = [start + 2.5, end - 2.5].map(x => Math.floor(x * scale)), [first, last] = [from, to].map(x => colourAt(picture, x, y));
+function endsOf(picture, [start, up, end, down], scale, along = 0.5) {
+  const y = Math.floor((up + (down - up) * along) * scale), [from, to] = [start + 2.5, end - 2.5].map(x => Math.floor(x * scale)), [first, last] = [from, to].map(x => colourAt(picture, x, y));
   let x = from;
   while (x < to && far(colourAt(picture, x, y), first) < far(first, last) / 2) x++;
   return { colours: [first, last], lit: far(first, last) < LEAST ? null : x / scale - start };
@@ -343,8 +344,8 @@ function endsOf(picture, [start, up, end, down], scale) {
 // or null where it has none: the first other colour on the way from the field
 // to its edge. Where a line has two pixels or more it is the second of them,
 // because the first one can be half the field's.
-function linesAround(picture, edges, lines, scale) {
-  const [l, t, r, b] = edges.map(v => Math.round(v * scale)), x = (l + r) >> 1, y = (t + b) >> 1, into = Math.ceil(3 * scale);
+function linesAround(picture, edges, lines, scale, along = 0.5) {
+  const [l, t, r, b] = edges.map(v => Math.round(v * scale)), x = Math.floor(l + (r - l) * along), y = Math.floor(t + (b - t) * along), into = Math.ceil(3 * scale);
   return [[l + into, y, -1, 0], [x, t + into, 0, -1], [r - 1 - into, y, 1, 0], [x, b - 1 - into, 0, 1]].map(([x, y, dx, dy], i) => {
     if (!lines[i]) return null;
     const own = colourAt(picture, x, y);
@@ -359,7 +360,7 @@ function linesAround(picture, edges, lines, scale) {
 // line can hardly be told from the field or from what is beside it, and where
 // that is not one even colour.
 //   colours  the line's at each side, as `linesAround` found it
-function widthsAround(picture, [l, t, r, b], lines, colours, round, scale) {
+function widthsAround(picture, [l, t, r, b], lines, colours, round, scale, along = 0.5) {
   const { width, height } = picture, ROOM = 2.5, STEP = 0.1;
   // How much of a colour there is in a mix of it with another one.
   const partOf = (line, other) => { const step = line.map((v, i) => v - other[i]), whole = step.reduce((sum, v) => sum + v * v, 0); return mix => Math.min(1, Math.max(0, step.reduce((sum, v, i) => sum + v * (mix[i] - other[i]), 0) / whole)); };
@@ -372,7 +373,8 @@ function widthsAround(picture, [l, t, r, b], lines, colours, round, scale) {
     return way.reduce((sum, colour, i) => sum + (i <= at ? before : behind)(colour), 0) * STEP / scale;
   };
   const asked = i => typeof lines[i] === 'number' && lines[i] > 0;
-  const sides = [[l, (t + b) / 2, -1, 0], [(l + r) / 2, t, 0, -1], [r, (t + b) / 2, 1, 0], [(l + r) / 2, b, 0, 1]].map(([x, y, dx, dy], i) => (asked(i) && colours[i] ? crossed(x - (lines[i] + ROOM) * dx, y - (lines[i] + ROOM) * dy, dx, dy, lines[i] + 2 * ROOM, colours[i]) : null));
+  const x = l + (r - l) * along, y = t + (b - t) * along;
+  const sides = [[l, y, -1, 0], [x, t, 0, -1], [r, y, 1, 0], [x, b, 0, 1]].map(([x, y, dx, dy], i) => (asked(i) && colours[i] ? crossed(x - (lines[i] + ROOM) * dx, y - (lines[i] + ROOM) * dy, dx, dy, lines[i] + 2 * ROOM, colours[i]) : null));
   const corners = [[l + round, t + round, -1, -1], [r - round, t + round, 1, -1], [r - round, b - round, 1, 1], [l + round, b - round, -1, 1]].map(([x, y, dx, dy], i) => {
     const next = (i + 1) % 4, colour = colours[i] || colours[next], from = Math.max(0, round - lines[i] - ROOM), slope = Math.SQRT1_2;
     return asked(i) && asked(next) && colour && round >= 2 ? crossed(x + from * dx * slope, y + from * dy * slope, dx * slope, dy * slope, round + ROOM - from, colour) : null;
@@ -544,14 +546,14 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       if (thing.lines && !here.includes(null) && !there.includes(null)) {
         // At a side that is all bow, as each of a round button's is, there is no such place.
         const round = Math.min(thing.round || 0, wide / 2, high / 2), straight = [high, wide, high, wide].map((side, i) => thing.lines[i] && side - 2 * round > 4);
-        const [a, b] = [there, here].map((edges, i) => linesAround(pictures[i], edges, straight, scale));
+        const [a, b] = [there, here].map((edges, i) => linesAround(pictures[i], edges, straight, scale, thing.along));
         EDGES.forEach((where, i) => { if (a[i]) coloured(`the line at its ${where} is`, b[i], a[i]); });
-        const [c, d] = [[there, a], [here, b]].map(([edges, colours], i) => widthsAround(pictures[i], edges, thing.lines, colours, round, scale)), asWide = (where, is, should, limit) => { if (is !== null && should !== null) holds(`the line ${where} is so wide:`, is, should, limit); };
+        const [c, d] = [[there, a], [here, b]].map(([edges, colours], i) => widthsAround(pictures[i], edges, thing.lines, colours, round, scale, thing.along)), asWide = (where, is, should, limit) => { if (is !== null && should !== null) holds(`the line ${where} is so wide:`, is, should, limit); };
         EDGES.forEach((where, i) => asWide(`at its ${where}`, d[0][i], c[0][i], LIMIT.line.side));
         ['top left', 'top right', 'bottom right', 'bottom left'].forEach((where, i) => asWide(`around its ${where} corner`, d[1][i], c[1][i], LIMIT.line.corner));
       }
       if (!thing.filled && here.concat(there).some(edge => edge !== null)) {
-        const [a, b] = [there, here].map((edges, i) => endsOf(pictures[i], edges.map((edge, n) => edge ?? should[n]), scale));
+        const [a, b] = [there, here].map((edges, i) => endsOf(pictures[i], edges.map((edge, n) => edge ?? should[n]), scale, thing.along));
         ['left', 'right'].forEach((where, i) => coloured(`near its ${where} end it is`, b.colours[i], a.colours[i]));
         if (thing.bar) lit('it is lit for', b.lit, a.lit);
       }

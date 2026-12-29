@@ -192,7 +192,8 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await expect(tab(page, 'Série H')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading'), 'one sub-group alone has no heading').toHaveCount(0);
   const groupH = await settledTiles(page);
-  expect.soft(groupH[0][2] > shown[0][2] && groupH[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
+  const bars = await tab(page, 'Série H').boundingBox();
+  expect.soft(groupH[0][2] >= bars.y + bars.height && groupH[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
   // The chosen filter is written bolder, so the words move by a pixel or two. Back at its start the bar would be 160 away.
   const keptAt = await restingLeftOf(page, 'Série H');
   expect.soft(Math.abs(keptAt - pushed), `the bar stays where it was pushed to (${pushed}, then ${keptAt})`).toBeLessThanOrEqual(8);
@@ -301,7 +302,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   // tick's square is nearer to the light page or to the dark one.
   const emptyMark = async () => {
     const boxes = await page.getByRole('button', { name: /^Quick-log / }).evaluateAll(marks => marks.map(mark => mark.getBoundingClientRect()).map(box => ({ x: box.x, y: box.y })));
-    const box = boxes.find(({ y }) => y > 200 && y < page.viewportSize().height - 250);
+    const box = boxes.find(({ y }) => y > 200 && y < page.viewportSize().height - 200);
     if (!box) throw new Error('no tick of an exercise that is not logged in the middle of the screen');
     const picture = await drawn(page, { x: Math.round(box.x) + 9, y: Math.round(box.y) + 9, width: 26, height: 26 }), sum = [0, 0, 0];
     for (let y = 0; y < 26; y++) for (let x = 0; x < 26; x++) picture.at(x, y).forEach((v, i) => { sum[i] += v; });

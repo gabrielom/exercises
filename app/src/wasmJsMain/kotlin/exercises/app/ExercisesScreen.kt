@@ -106,6 +106,13 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
     val grid = remember(view) { session.scroll.position.let { LazyGridState(it.index, it.offset) } }
     SideEffect { session.grid = grid }
     DisposableEffect(grid) { onDispose { if (session.grid === grid) session.grid = null } }
+    // When something comes in above the first tile, a grid holds on to that
+    // tile. One that stands at its top is to stand there with the card as well.
+    val stoodThere = remember(grid) { BooleanArray(1) { today != null } }
+    SideEffect {
+        if (today != null && !stoodThere[0] && grid.firstVisibleItemIndex == 0 && grid.firstVisibleItemScrollOffset == 0) grid.requestScrollToItem(0)
+        stoodThere[0] = today != null
+    }
     LaunchedEffect(grid) {
         snapshotFlow { GridPlace(grid.firstVisibleItemIndex, grid.firstVisibleItemScrollOffset) }.collect {
             // A grid that is still gliding when a chip is tapped would otherwise

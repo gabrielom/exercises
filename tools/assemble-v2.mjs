@@ -200,7 +200,7 @@ function alreadyWithoutTailCalls(source) {
 // with numbers that lie, say, 4 apart they come out alike whenever 124 (4 × 31)
 // snapshots were taken between them. The value is then held for the old one,
 // and the change is not drawn: a grid kept yesterday's ticks that way
-// (docs/rewrite/M4.md, "A change that was taken for none").
+// (docs/rewrite/M3.md, "A change that was taken for none").
 //
 // The numbers are kept in a WeakMap that Kotlin's glue makes, and Compose
 // counts on when the map has none for an object. The map that it is handed

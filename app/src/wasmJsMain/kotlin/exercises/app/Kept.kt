@@ -15,9 +15,17 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import org.jetbrains.skia.FilterMipmap
+import org.jetbrains.skia.FilterMode
+import org.jetbrains.skia.Image
+import org.jetbrains.skia.MipmapMode
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.impl.use
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -49,28 +57,68 @@ private val Plain = Paint().apply {
     isAntiAlias = false
     filterQuality = FilterQuality.Low
 }
-private val Smooth = Paint().apply {
-    isAntiAlias = false
-    filterQuality = FilterQuality.Medium
-}
 
 /**
  * Draws a picture into the box this is called in, as large as fits, in the
  * middle, on whole pixels.
  *
- * @param smooth for a picture that is drawn much smaller than it is: the
- *   steps between its size and the drawn one are used
+ * @param name what is in the picture. One that comes out at less than half
+ *   its size is made that small once and kept under this name: for a box that
+ *   does not change its size, that is, and not for a figure under two fingers
  */
-internal fun DrawScope.drawPicture(picture: ImageBitmap, smooth: Boolean = false) {
+internal fun DrawScope.drawPicture(picture: ImageBitmap, name: Any? = null) {
     if (picture.width <= 0 || picture.height <= 0) return
     val scale = min(size.width / picture.width, size.height / picture.height)
     val width = (picture.width * scale).roundToInt()
     val height = (picture.height * scale).roundToInt()
     if (width <= 0 || height <= 0) return
     val place = IntOffset(((size.width - width) / 2).roundToInt(), ((size.height - height) / 2).roundToInt())
+    val drawn = if (name == null || scale >= 0.5f) picture else Kept.picture(MadeSmall(name), width, height, this) { fillWith(picture) }
     drawIntoCanvas { canvas ->
-        canvas.drawImageRect(picture, IntOffset.Zero, IntSize(picture.width, picture.height), place, IntSize(width, height), if (smooth) Smooth else Plain)
+        canvas.drawImageRect(drawn, IntOffset.Zero, IntSize(drawn.width, drawn.height), place, IntSize(width, height), Plain)
     }
+}
+
+/** A picture made smaller, by what is in it. */
+private data class MadeSmall(val name: Any)
+
+/** From the picture's half, its quarter and so on: from the smallest of them that is no smaller than what is drawn. */
+private val FromItsSteps = FilterMipmap(FilterMode.LINEAR, MipmapMode.NEAREST)
+private val PlainForSkia = org.jetbrains.skia.Paint().apply { isAntiAlias = false }
+
+/**
+ * Fills the box with a picture that is more than twice as large, from a step
+ * between the two sizes, as browsers do. From its full size, each pixel would
+ * be made of four of the picture's and the rest passed over, and thin lines
+ * come out broken.
+ *
+ * Compose has a word for that, [FilterQuality.Medium], and it does nothing.
+ * Compose also asks Skia to keep strictly to the part of the picture that it
+ * names, and Skia then leaves the steps out, even where that part is all of
+ * the picture. So Skia is asked here itself. On the graphics card this would
+ * be a kind of drawing of its own, so it is done on the processor
+ * (docs/rewrite/M4.md, "A figure made smaller").
+ */
+private fun DrawScope.fillWith(picture: ImageBitmap) {
+    val all = Rect.makeWH(picture.width.toFloat(), picture.height.toFloat())
+    val box = Rect.makeWH(size.width, size.height)
+    drawIntoCanvas { canvas ->
+        Image.makeFromBitmap(picture.asSkiaBitmap()).use { canvas.skiaCanvas.drawImageRect(it, all, box, FromItsSteps, PlainForSkia, strict = false) }
+    }
+}
+
+private val onTheProcessor = CanvasDrawScope()
+
+/** A picture of that many pixels with what [drawing] says, drawn on the processor. */
+internal fun DrawScope.pictureOf(width: Int, height: Int, drawing: DrawScope.() -> Unit): ImageBitmap {
+    val picture = ImageBitmap(width, height)
+    onTheProcessor.draw(this, layoutDirection, Canvas(picture), Size(width.toFloat(), height.toFloat())) {
+        drawRect(Color.Transparent, blendMode = BlendMode.Clear)
+        drawing()
+    }
+    // A picture that may still change is handed to the graphics card again at every frame.
+    picture.asSkiaBitmap().setImmutable()
+    return picture
 }
 
 /** What is drawn once and kept: one picture for each drawing, size and density. */
@@ -78,25 +126,22 @@ private object Kept {
     private data class Key(val what: Any, val width: Int, val height: Int, val density: Float, val fontScale: Float)
 
     private val pictures = LinkedHashMap<Key, ImageBitmap>()
-    private val scope = CanvasDrawScope()
+    private var pixels = 0
 
     fun picture(what: Any, width: Int, height: Int, from: DrawScope, drawing: DrawScope.() -> Unit): ImageBitmap {
         val key = Key(what, width, height, from.density, from.fontScale)
         pictures[key]?.let { return it }
-        val picture = ImageBitmap(width, height)
-        scope.draw(from, from.layoutDirection, Canvas(picture), Size(width.toFloat(), height.toFloat())) {
-            drawRect(Color.Transparent, blendMode = BlendMode.Clear)
-            drawing()
-        }
-        // A picture that may still change is handed to the graphics card again at every frame.
-        picture.asSkiaBitmap().setImmutable()
-        // The app has a few dozen of these. Beyond that something makes them without end, and the oldest go.
-        if (pictures.size >= MOST) pictures.remove(pictures.keys.first())
+        val picture = from.pictureOf(width, height, drawing)
+        // The app has a few dozen of these, and on a screen with one pixel to a point the
+        // figures as well. The oldest go when they come to more than that together.
+        pixels += width * height
+        while (pictures.isNotEmpty() && pixels > MOST_PIXELS) pictures.remove(pictures.keys.first())?.let { pixels -= it.width * it.height }
         pictures[key] = picture
         return picture
     }
 
-    private const val MOST = 400
+    /** 24 MB. All the small figures of the grid, as small as they are drawn on such a screen, are 6. */
+    private const val MOST_PIXELS = 6_000_000
 }
 
 /**
@@ -112,6 +157,13 @@ internal fun DrawScope.drawKept(what: Any, drawing: DrawScope.() -> Unit) {
     if (width <= 0 || height <= 0) return
     drawPicture(Kept.picture(what, width, height, this, drawing))
 }
+
+/**
+ * So many points as a whole number of pixels, for an edge that would lie
+ * within one on a page that is shown a little larger. A rectangle and a soft
+ * shadow with such an edge are kinds of drawing of their own.
+ */
+internal fun Density.whole(points: Dp): Dp = points.roundToPx().toDp()
 
 /** A field with round corners. A radius larger than half the field makes its ends round. */
 internal fun DrawScope.drawField(color: Color, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {

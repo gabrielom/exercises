@@ -30,7 +30,6 @@ const local = {            // filled in as the probes run
   frames: null,            // the page's own count of frames during the last scroll test
   notRemoved: "",          // why "Remove v2" removed nothing, if it did not
   asking: null,            // the name of what the app offers and this screen is asking about before it is done
-  feel: null,              // what a finger felt of the three things to tap on an iPhone ("a tap that can be felt")
 };
 // What the app keeps of the data is its own, under these keys (Preview in core/).
 const DATA = "exv2.data.";
@@ -50,6 +49,7 @@ export function attach(theShell, theTools) {
   shell.listeners.add(() => {
     watchFrames();
     keepMeasured();
+    keepCountdowns();
     keepSilent();
     keepLostFingers();
     backFromAside();
@@ -454,7 +454,8 @@ async function whatIsKept() {
 // measured is kept per build ("exv2.diag.gate"), beside the longest visit:
 // what the app reported of its scroll test and of its player (the figures it
 // decoded at their full size, its chimes, and what came of the wish that the
-// screen stay on during a countdown), and what this screen found out itself
+// screen stay on during a countdown), of how late its countdowns were noticed
+// to be over (below), and what this screen found out itself
 // (the logic-only module, the host's answers, which a visit with no network
 // cannot ask for).
 const MEASURED = ["scroll", "playerFigures", "effects"];
@@ -478,6 +479,24 @@ function keepMeasured() {
   if (!shell.release) return;
   const now = MEASURED.filter(settled);
   if (now.length) keep(Object.fromEntries(now.map(key => [key, shell.values[key]])));
+}
+// The countdowns that came to their end, the player's and the routine's, and
+// how late the app was to notice (Countdowns in app/). The app counts them for
+// its visit. A routine and the report about it are seldom one visit, so here
+// they are counted over all visits of the build.
+let countedBefore;                                  // what earlier visits of this build had counted
+function keepCountdowns() {
+  const now = shell.values.countdowns;
+  if (!now || !shell.release) return;
+  if (countedBefore === undefined) {
+    const gate = ls.get("exv2.diag.gate", {});
+    countedBefore = (gate.measured && gate.measured.release === shell.release.id && gate.measured.countdowns) || null;
+  }
+  const was = countedBefore || { ended: 0, within50: 0, latestMs: 0, away: 0 };
+  keep({ countdowns: {
+    ended: was.ended + now.ended, within50: was.within50 + now.within50,
+    latestMs: Math.max(was.latestMs, now.latestMs), away: was.away + now.away,
+  } });
 }
 // A cache that stopped answering is deleted and filled again at the next
 // start with a connection, or answers again once the browser has been closed
@@ -507,62 +526,11 @@ function keepLostFingers() {
   keep({ lostFingers: { at: new Date().toISOString(), times: ((was && was.times) || 0) + more } });
 }
 // What an earlier visit of this build measured, and this one on top of it.
+// The countdowns are those of all its visits together.
 function measured() {
   const record = ls.get("exv2.diag.gate", {}), r = shell.release;
-  return { ...(record.measured && r && record.measured.release === r.id ? record.measured : {}), ...(shell.values || {}) };
-}
-
-// ————— a tap that can be felt —————
-// An experiment for one kind of device. An iPhone lets no page vibrate, which
-// every other phone does. But a switch of its own system ticks under the
-// finger, in a page as well, and pages have borrowed that tick: with a label
-// that lies over a switch, or with a script that taps one. Apple has closed
-// ways of doing so, and which of them are open differs from one version of
-// iOS to the next. So a person with the phone in hand says it here, and the
-// report carries the answers. The app itself does nothing of the kind.
-//
-// Each way: how to tap it, how often it was tapped and how often its switch
-// moved, which a page can see, and whether a finger felt it, which only a
-// person can say.
-const FEEL = {
-  switch: "A switch of the iPhone's own",
-  label: "A button that lies over such a switch",
-  script: "A button whose script taps such a switch",
-};
-const canFeel = () => /iPhone|iPod/.test(navigator.userAgent) && !("vibrate" in navigator) && "switch" in HTMLInputElement.prototype;
-const feltSoFar = () => (local.feel = local.feel || { ...(measured().feel || {}).ways });
-function noteFeel(way, change) {
-  const ways = feltSoFar();
-  const was = ways[way] || { taps: 0, moved: 0, felt: null };
-  ways[way] = { ...was, ...change(was) };
-  keep({ feel: { at: new Date().toISOString(), ways } });
-}
-// The switch is there to be tapped, or it lies under what is tapped and shows nothing of itself.
-const feelSwitch = (way, moved) => `<input type="checkbox" switch id="feel-${way}" ${moved % 2 ? "checked" : ""} aria-label="${esc(FEEL[way])}"${way === "switch" ? "" : ' class="under" tabindex="-1"'}>`;
-function feelCard() {
-  const ways = feltSoFar();
-  return Object.keys(FEEL).map((way, i) => {
-    const { moved = 0, felt = null } = ways[way] || {};
-    const toTap = way === "switch" ? feelSwitch(way, moved)
-      : way === "label" ? `<label class="btn small over" id="feelLabel">Tap${feelSwitch(way, moved)}</label>`
-      : `<div class="over"><button class="btn small" type="button" id="feelScript">Tap</button><label id="feelHidden" aria-hidden="true">${feelSwitch(way, moved)}</label></div>`;
-    const answer = (says, words) => `<button class="btn small${felt === says ? " primary" : ""}" type="button" data-feel="${way}" data-felt="${says}" aria-pressed="${felt === says}">${words}</button>`;
-    return `<div class="row check"><b>${i + 1}. ${esc(FEEL[way])}<span class="marks">${answer(true, "I felt it")}${answer(false, "Nothing")}</span></b>${toTap}</div>`;
-  }).join("");
-}
-function listenToFeel(panel) {
-  if (!$("feelLabel")) return;
-  for (const way of Object.keys(FEEL)) {
-    $("feel-" + way).onchange = () => noteFeel(way, was => ({ moved: was.moved + 1 }));
-  }
-  const tapped = way => noteFeel(way, was => ({ taps: was.taps + 1 }));
-  $("feel-switch").onclick = () => tapped("switch");
-  // The label is clicked once by the finger, and hears the click that it hands on to its switch as well.
-  $("feelLabel").onclick = e => { if (e.target === $("feelLabel")) tapped("label"); };
-  $("feelScript").onclick = () => { tapped("script"); $("feelHidden").click(); };
-  for (const button of panel.querySelectorAll("[data-feel]")) {
-    button.onclick = () => { noteFeel(button.dataset.feel, () => ({ felt: button.dataset.felt === "true" })); render(); };
-  }
+  const kept = record.measured && r && record.measured.release === r.id ? record.measured : {};
+  return { ...kept, ...(shell.values || {}), ...(kept.countdowns ? { countdowns: kept.countdowns } : {}) };
 }
 
 const TEN_MINUTES = 10 * 60 * 1000;
@@ -762,6 +730,14 @@ function effectsRows(e) {
     + row("Screen kept on in a countdown", answers.length ? answers.join(", then ") : "no countdown yet", trouble ? "bad" : answers.includes("held") ? "good" : "");
 }
 
+// How late the countdowns were noticed that ended while the app was on the
+// screen: the chime is asked for then, and the roadmap allows it 50 ms. The
+// ones that ended while it was not had nobody to chime for.
+function countdownsRow(c) {
+  const seen = c.ended ? `${c.ended} · ${c.within50} within 50 ms · the latest after ${c.latestMs} ms` : "none on the screen yet";
+  return row("Countdowns that ended", seen + (c.away ? ` · ${c.away} more while the app was not in view` : ""), !c.ended ? "" : c.within50 === c.ended ? "good" : "bad");
+}
+
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const row = (label, value, cls = "") => `<div class="row ${cls}"><b>${esc(label)}</b><span>${esc(value)}</span></div>`;
 const yes = (label, ok, extra = "") => row(label, (ok ? "yes" : "no") + (extra ? " · " + extra : ""), ok ? "good" : "bad");
@@ -775,11 +751,9 @@ function note(text) {
 }
 
 // The last look for a newer build, in a few words.
-const host = address => new URL(address).host;
 function updateLine() {
   const u = shell.update;
-  const from = u && u.from ? ` from ${host(u.from)}, because the app's own address does not have it` : "";
-  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded${from}. It starts the next time the app is opened.`, "good"];
+  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded. It starts the next time the app is opened.`, "good"];
   if (!u) return ["not checked yet", ""];
   if (u.result === "unreachable") return [`The server did not answer · ${clock(u.at)}`, ""];
   if (u.result === "failed") return [`The download did not finish (${u.error}) · ${clock(u.at)}. It is tried again at the next check.`, "bad"];
@@ -845,7 +819,6 @@ function render() {
       ${shell.repaired ? row("Files of this build", `${count(shell.repaired, "file")} had gone missing from this device and ${shell.repaired === 1 ? "was" : "were"} fetched again`, "bad") : ""}
       ${k && k.before ? row("Before it", `${k.before.version} · ${k.before.id}`) : ""}
       ${row("Newer build", updateText, updateClass)}
-      ${((shell.update && shell.update.elsewhere) || []).map(other => row("Asked at " + host(other.at), other.said)).join("")}
     </div>
     <div class="actions">
       <button class="btn" id="checkUpdate" type="button">Check for an update</button>
@@ -908,6 +881,7 @@ function render() {
       ${v.playerFigures ? row("Figures in the player", `${v.playerFigures.decoded} decoded in ${v.playerFigures.decodeMs} ms · the slowest ${v.playerFigures.slowestMs} ms`
         + (v.playerFigures.failed ? ` · ${v.playerFigures.failed} could not be had` : ""), v.playerFigures.failed ? "bad" : "") : ""}
       ${v.effects ? effectsRows(v.effects) : ""}
+      ${v.countdowns ? countdownsRow(v.countdowns) : ""}
       ${v.lostFingers ? row("Fingers the browser took away without a word", `${count(v.lostFingers.times, "time")}, last ${day(v.lostFingers.at)} · the app was told each time`) : ""}
     </div>
     ${offerButtons(false) ? `<div class="actions">${offerButtons(false)}</div>` : ""}
@@ -917,10 +891,6 @@ function render() {
     ${endings.length ? `<h3>Visits the system ended</h3>
     <div class="card">${endings.map(e => row(new Date(e.at).toLocaleString(), endedDoing(e), "bad")).join("")}</div>
     <p>Each of these stopped while the page was in view, without being left or closed. The usual cause is the system taking the memory back.</p>` : ""}
-
-    ${canFeel() ? `<h3>A tap you can feel</h3>
-    <p>An iPhone lets no web page vibrate, but a switch of its own ticks under the finger. Whether v2 can borrow that tick is what this finds out. Tap each of the three a few times, and say what you felt. The answers go into the report.</p>
-    <div class="card">${feelCard()}</div>` : ""}
 
     <h3>Browser</h3>
     <div class="card">
@@ -974,7 +944,7 @@ function render() {
   $("checkUpdate").onclick = async () => {
     note("Checking…");
     let result;
-    try { result = await tools.checkForUpdate(true); } catch { result = shell.update ? shell.update.result : "unreachable"; }
+    try { result = await tools.checkForUpdate(); } catch { result = shell.update ? shell.update.result : "unreachable"; }
     note({
       current: "Up to date", waiting: "Update downloaded", older: "Up to date", offline: "No connection", none: "Nothing is installed yet",
       unreachable: "The server did not answer", failed: "The download did not finish",
@@ -995,7 +965,6 @@ function render() {
     render();
   };
   for (const button of panel.querySelectorAll("[data-offer]")) button.onclick = () => runOffer(button.dataset.offer);
-  listenToFeel(panel);
   if ($("askYes")) $("askYes").onclick = () => runOffer(local.asking);
   if ($("askNo")) $("askNo").onclick = () => { local.asking = null; render(); };
   $("runCompile").onclick = async () => { note("Compiling…"); local.compile = await compileTest(); render(); };
@@ -1008,7 +977,7 @@ function render() {
     render();
   };
   const toggle = () => {
-    shell.opensFirst = !launchOn;                     // the app's Settings show the same switch, and hear of it
+    if (launchOn) ls.del("exv2.launch"); else ls.set("exv2.launch", 1);
     render();
   };
   $("toggleLaunch").onclick = toggle;

@@ -280,11 +280,9 @@ internal fun ViewerLayer(session: Session, viewing: State<ViewerState?>, look: L
                         role = Role.Image
                         contentDescription = state.exercise.name
                     }
-                    // A figure that is drawn smaller than it is uses the steps between its size
-                    // and the drawn one, as in the player. Nothing is cut and nothing is smoothed
-                    // at its edge: the window cuts what hangs over, and no figure has paint at
-                    // its edge (Kept.kt).
-                    .drawBehind { drawPicture(picture, smooth = size.width < picture.width) },
+                    // Nothing is cut and nothing is smoothed at its edge: the window cuts what
+                    // hangs over, and no figure has paint at its edge (Kept.kt).
+                    .drawBehind { drawPicture(picture) },
             )
         }
         Spacer(

@@ -237,12 +237,14 @@ jobs:
       # A failure that happens only on this machine is read from this log.
       # Playwright writes down, for each failed test, the page as a screen
       # reader would have found it: for an app drawn on a canvas that is the
-      # one description of the screen there is.
+      # one description of the screen there is. Where two pictures were
+      # compared, the test wrote down what differs as pictures, in base64
+      # (tests/v2/pictures.cjs).
       - name: Show what the failed tests left
         if: failure()
         working-directory: tests
         run: |
-          find test-results -name error-context.md -print0 | while IFS= read -r -d '' file; do
+          find test-results \( -name error-context.md -o -name pictures.txt \) -print0 | while IFS= read -r -d '' file; do
             echo "::group::$file"
             cat "$file"
             echo "::endgroup::"

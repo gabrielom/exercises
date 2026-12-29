@@ -30,234 +30,17 @@
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
-const zlib = require('node:zlib');
 const { test, expect, REPO, sleep, until, openPanel, closePanel, panelText } = require('./support.cjs');
+const {
+  realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
+  onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn, LIGHT, DARK, near, rgb,
+  pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
+  countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, hearsTouches, heard, classicColour, stopTheClock,
+} = require('./app.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
 test.skip(() => !fs.existsSync(path.join(REPO, 'v2', 'release.json')), 'there is no built app in v2/: build it, or pull the commit the "v2 build" workflow made');
-
-// The shell as it is now around the committed app.
-function realBuild(tmp) {
-  const out = path.join(tmp, 'v2-real');
-  if (!fs.existsSync(out)) execFileSync(process.execPath, [path.join(REPO, 'tools', 'assemble-v2.mjs'), '--prebuilt', 'v2', '--quick', '--out', out], { stdio: 'pipe' });
-  return { dir: out, release: JSON.parse(fs.readFileSync(path.join(out, 'release.json'), 'utf8')) };
-}
-
-const started = page => until(page, () => document.getElementById('splash').hidden || !!globalThis.__exv2.failed, null, 60000);
-const shellOf = page => page.evaluate(() => {
-  const s = globalThis.__exv2;
-  return { release: s.release && s.release.id, controlled: s.controlled, install: s.install, marks: s.marks, errors: s.errors, failed: s.failed || null, values: s.values };
-});
-const quiet = page => page.evaluate(() => globalThis.__exv2.quiet());
-
-// A tap where the app says the thing is.
-async function tap(page, locator) {
-  const box = await locator.first().boundingBox();
-  if (!box) throw new Error('nothing there to tap: ' + locator);
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-}
-const tab = (page, name) => page.getByRole('tab', { name, exact: true });
-const button = (page, name) => page.getByRole('button', { name, exact: true });
-const said = (page, words) => page.getByText(words, { exact: true });
-// Every tile has a tick, named for its exercise and for what a tap on it does.
-// A grid tells of the tiles that it shows, and of no other.
-const ticks = page => page.getByRole('button', { name: /^(Quick-log|Undo today’s set of) / });
-// The tiles that are on the screen, in reading order: whose it is, and where
-// its tick stands. A grid counts a row among what it shows until the room
-// under that row has left the screen as well, so what counts here is what
-// lies within the grid's own box.
-const tiles = page => page.getByRole('list').evaluate(grid => {
-  const view = grid.getBoundingClientRect();
-  return [...grid.querySelectorAll('[role="button"][aria-label]')].map(tick => {
-    const box = tick.getBoundingClientRect();
-    return box.bottom > view.top && box.top < view.bottom
-      ? [tick.getAttribute('aria-label').replace(/^(Quick-log|Undo today’s set of) /, ''), Math.round(box.left), Math.round(box.top)] : null;
-  }).filter(Boolean).sort((a, b) => a[2] - b[2] || a[1] - b[1]);
-});
-// The same answer twice in a row: what the app tells follows what it draws by a moment, and a grid that was pushed runs on for a while.
-async function settledTiles(page) {
-  let last = null;
-  for (let i = 0; i < 100; i++) {
-    const now = await tiles(page);
-    if (last && JSON.stringify(now) === JSON.stringify(last)) return now;
-    last = now;
-    await sleep(150);
-  }
-  throw new Error('the grid never came to rest');
-}
-const columns = shown => shown.filter(tile => tile[2] === shown[0][2]).length;
-// Where the tick of one exercise stands from the top of the window, or null while its tile is not on the screen.
-const topOf = async (page, name) => ((await tiles(page)).find(tile => tile[0] === name) || [])[2] ?? null;
-// The grid, pushed with the wheel. What the app tells follows what it draws
-// by up to a second, so the test goes on when the tile it watches has moved,
-// and then come to rest.
-async function push(page, by, watched) {
-  const before = await topOf(page, watched);
-  await page.mouse.wheel(0, by);
-  await expect.poll(() => topOf(page, watched), { message: `the grid moves under the wheel, and ${watched} with it`, timeout: 15000 }).not.toBe(before);
-  return settledTiles(page);
-}
-// A grid holds more cells than it shows: the row that comes next, and rows
-// that have just left. Compose 1.13 tells a screen reader of those as well,
-// each where it or another cell last stood, which is anywhere: on a tile that
-// shows, or screens away. The app tells of a cell only while the grid shows
-// it (docs/rewrite/M3.md, "What a screen reader is told of a grid"). So no
-// two things that a grid tells of lie on one another, and none lies further
-// outside the grid than a row that is just leaving it.
-const toldBesideTheScreen = page => page.getByRole('list').evaluate(grid => {
-  const view = grid.getBoundingClientRect(), found = [];
-  const told = [...grid.querySelectorAll(':scope > [role]')].map(cell => [(cell.textContent || '').split('\n')[0], cell.getBoundingClientRect()]);
-  told.forEach(([name, box], at) => {
-    if (box.bottom < view.top - 48 || box.top > view.bottom + 48) found.push(`${name}, far outside the grid`);
-    for (const [other, there] of told.slice(at + 1)) {
-      if (box.left < there.right - 1 && there.left < box.right - 1 && box.top < there.bottom - 1 && there.top < box.bottom - 1) found.push(`${name} on ${other}`);
-    }
-  });
-  return found;
-});
-const onlyWhatShowsIsTold = (page, when) => expect.poll(() => toldBesideTheScreen(page), { message: when + ', a screen reader is told of what the grid shows and of nothing else', timeout: 10000 }).toEqual([]);
-// What each tile on the screen says under its picture, in the same order: its
-// name, the weight where one shows, and the line of what is prescribed. A
-// tile is one button, as the classic app's is: a screen reader is told its
-// words line by line, and finds the tick as a button inside it.
-const linesOf = page => page.getByRole('list').evaluate(grid => {
-  const view = grid.getBoundingClientRect(), found = [];
-  for (const tile of grid.querySelectorAll(':scope > [role="button"]')) {
-    const tick = tile.querySelector('[role="button"][aria-label]');
-    if (!tick) throw new Error('a tile without a tick: ' + tile.textContent);
-    const at = tick.getBoundingClientRect();
-    if (at.bottom <= view.top || at.top >= view.bottom) continue;
-    const texts = [...tile.childNodes].filter(node => node.nodeType === Node.TEXT_NODE).map(node => node.nodeValue).join('').split('\n');
-    if (texts.length < 2 || texts.length > 3) throw new Error('a tile of ' + texts.length + ' lines: ' + tile.textContent);
-    found.push({ left: Math.round(at.left), top: Math.round(at.top), says: texts.length === 3 ? texts : [texts[0], null, texts[1]], bottom: tile.getBoundingClientRect().bottom });
-  }
-  return found.sort((a, b) => a.top - b.top || a.left - b.left).map(tile => ({ says: tile.says, bottom: tile.bottom }));
-});
-// One tile, by the name it shows. What a screen reader is told of it begins with that name.
-const tileOf = (page, name) => page.getByRole('button', { name: new RegExp('^' + name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ') });
-// What the classic app writes on each of its tiles, by the exercise's name:
-// the weight where one shows, and the line of what is prescribed. Its page of
-// all exercises holds every tile.
-const classicTiles = page => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('.gcard')].map(card => {
-  const weight = card.querySelector('.g-meta .kg');
-  return [card.querySelector('.g-name').textContent, [weight ? weight.textContent : null, card.querySelector('.g-meta > span:not(.kg)').textContent]];
-})));
-// Where a filter stands, from the window's left edge. A bar can be pushed sideways.
-const leftOf = async (page, name) => Math.round((await tab(page, name).boundingBox()).x);
-// The same place twice in a row: a bar that was pushed runs on for a moment as well.
-async function restingLeftOf(page, name) {
-  let last = null;
-  for (let i = 0; i < 100; i++) {
-    const now = await leftOf(page, name);
-    if (now === last) return now;
-    last = now;
-    await sleep(150);
-  }
-  throw new Error('the bar never came to rest');
-}
-
-// The picture a screen shows, as rows of pixels. Playwright hands over a PNG:
-// a header that says how wide and how high, the pixels deflated, each row
-// behind the number of the filter it was written with.
-function pixelsOf(png) {
-  let at = 8, width = 0, height = 0, channels = 0;
-  const parts = [];
-  while (at < png.length) {
-    const length = png.readUInt32BE(at), kind = png.toString('latin1', at + 4, at + 8), data = png.subarray(at + 8, at + 8 + length);
-    if (kind === 'IHDR') {
-      width = data.readUInt32BE(0);
-      height = data.readUInt32BE(4);
-      if (data[8] !== 8 || ![2, 6].includes(data[9]) || data[12] !== 0) throw new Error('a PNG of a kind this test does not read');
-      channels = data[9] === 6 ? 4 : 3;
-    }
-    if (kind === 'IDAT') parts.push(data);
-    at += 12 + length;
-  }
-  const raw = zlib.inflateSync(Buffer.concat(parts)), stride = width * channels, out = Buffer.alloc(height * stride);
-  for (let y = 0; y < height; y++) {
-    const filter = raw[y * (stride + 1)], line = raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1));
-    for (let i = 0; i < stride; i++) {
-      const left = i >= channels ? out[y * stride + i - channels] : 0, up = y ? out[(y - 1) * stride + i] : 0, upLeft = y && i >= channels ? out[(y - 1) * stride + i - channels] : 0;
-      const p = left + up - upLeft, pa = Math.abs(p - left), pb = Math.abs(p - up), pc = Math.abs(p - upLeft);
-      const guess = [0, left, up, (left + up) >> 1, pa <= pb && pa <= pc ? left : pb <= pc ? up : upLeft][filter];
-      out[y * stride + i] = (line[i] + guess) & 255;
-    }
-  }
-  return { width, height, at: (x, y) => [...out.subarray(y * stride + x * channels, y * stride + x * channels + 3)] };
-}
-// A part of the page as it is drawn, one pixel of the picture to one of the page's own.
-const drawn = async (page, clip) => pixelsOf(await page.screenshot({ clip, scale: 'css' }));
-const LIGHT = [246, 246, 241], DARK = [27, 28, 22];                // the app's two backgrounds (css/style.css of the classic app)
-const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) <= 3);
-// A colour as a page names it ("rgb(92, 122, 82)").
-const rgb = text => text.match(/[\d.]+/g).slice(0, 3).map(Number);
-// How many points of a box are drawn in one colour.
-async function pointsOf(of, box, colour) {
-  const picture = await drawn(of, { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) });
-  let points = 0;
-  for (let y = 0; y < picture.height; y++) for (let x = 0; x < picture.width; x++) if (near(picture.at(x, y), colour)) points++;
-  return points;
-}
-const isNear = colour => ({ asymmetricMatch: other => Array.isArray(other) && near(other, colour), toString: () => 'about ' + colour.join(' ') });
-
-// The classic app, with two exercises ticked today: the first tile and the third.
-async function classicWithTwoTicks(page, server) {
-  await page.goto(server.classic + '?classic=1');
-  await page.waitForSelector('nav.tabbar');
-  await page.locator('.qlog').nth(0).click();
-  await page.locator('.qlog').nth(2).click();
-  return page.evaluate(() => [...document.querySelectorAll('.gcard')].filter(card => card.querySelector('.qlog.logged')).map(card => card.querySelector('.g-name').textContent));
-}
-// Where the figure of a thumbnail stands in a box of the given size when it
-// is shown whole, as large as fits and in the middle: the edges of what the
-// file itself holds that is not transparent. What lies under the tick, in the
-// box's corner, is left out, as it is where the screen is read.
-const figureIn = (page, file, box) => page.evaluate(async ({ file, box }) => {
-  const image = new Image();
-  image.src = globalThis.__exv2.thumbBase + file;
-  await image.decode();
-  const canvas = document.createElement('canvas');
-  canvas.width = image.naturalWidth;
-  canvas.height = image.naturalHeight;
-  const context = canvas.getContext('2d');
-  context.drawImage(image, 0, 0);
-  const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
-  const scale = Math.min(box.width / canvas.width, box.height / canvas.height);
-  const dx = (box.width - canvas.width * scale) / 2, dy = (box.height - canvas.height * scale) / 2;
-  const edges = { left: Infinity, top: Infinity, right: -Infinity, bottom: -Infinity };
-  for (let y = 0; y < canvas.height; y++) {
-    for (let x = 0; x < canvas.width; x++) {
-      if (data[(y * canvas.width + x) * 4 + 3] < 128) continue;
-      const sx = dx + x * scale, sy = dy + y * scale;
-      if (sx > box.tickLeft && sy < box.tickBottom) continue;
-      edges.left = Math.min(edges.left, sx); edges.right = Math.max(edges.right, sx);
-      edges.top = Math.min(edges.top, sy); edges.bottom = Math.max(edges.bottom, sy);
-    }
-  }
-  return { side: canvas.width, edges };
-}, { file, box });
-// The page goes out of view and comes back, as when a phone is locked and
-// woken or the app is left for another. A test browser's page is always in
-// view, so the page is told otherwise for a moment.
-const awayAndBack = page => page.evaluate(() => {
-  let state = 'hidden';
-  Object.defineProperty(document, 'visibilityState', { get: () => state, configurable: true });
-  document.dispatchEvent(new Event('visibilitychange'));
-  state = 'visible';
-  document.dispatchEvent(new Event('visibilitychange'));
-  delete document.visibilityState;
-});
-// Two readings that have to agree, each of which may be taken a moment before
-// its page has drawn its next frame: asked until they do. `read` answers
-// with whether they agree and with what it found, which a failure then shows.
-const agree = (read, message) => expect.poll(async () => {
-  const [ok, found] = await read();
-  return ok ? 'they agree' : found;
-}, { message, timeout: 15000 }).toBe('they agree');
-// Everything the classic app keeps, to the character.
-const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
-const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
 
 test('the real app installs, shows what the classic app holds, filters, ticks, changes its theme, measures its scrolling, and starts again with no network', async ({ context, page, server, seen, tmp }, info) => {
   test.setTimeout(300_000);
@@ -368,7 +151,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   // figure stands where its file puts it when the whole picture is shown as
   // large as fits: cropped to fill the box, it would be a fifth larger.
   const whole = await figureIn(page, firstId + '.webp', light.box);
-  expect.soft(whole.side, 'the small copy of the figure is 320 pixels square').toBe(320);
+  expect.soft(whole.side, 'the small copy of the figure is 480 pixels square').toBe(480);
   for (const edge of ['left', 'top', 'right', 'bottom']) {
     expect.soft(Math.abs(light.edges[edge] - whole.edges[edge]), `the figure is shown whole: its ${edge} edge is at ${light.edges[edge]}, and the file puts it at ${whole.edges[edge].toFixed(1)}`).toBeLessThanOrEqual(3);
   }
@@ -441,9 +224,9 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await tap(page, tab(page, 'All groups'));
   await expect(tab(page, 'All groups')).toHaveAttribute('aria-selected', 'true');
   expect.soft(await settledTiles(page), 'and all sub-groups where they were scrolled to').toEqual(left);
-  await tap(page, tab(page, 'Routine'));
-  await expect(tab(page, 'Routine')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('heading', { name: 'Routine', exact: true }), 'a screen that is not built yet says so').toHaveCount(1);
+  await tap(page, tab(page, 'History'));
+  await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.getByRole('heading', { name: 'History', exact: true }), 'a screen that is not built yet says so').toHaveCount(1);
   await expect(said(page, 'Not in the preview yet. It is in the classic app.')).toHaveCount(1);
   await expect(ticks(page), 'and the grid is not there meanwhile').toHaveCount(0);
   await tap(page, tab(page, 'Exercises'));
@@ -577,8 +360,8 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   expect.soft(panel, 'and names the compiled code it keeps').toMatch(/Compiled code kept for the next start\s*app\.wasm, skiko\.wasm/);
   const held = (await shellOf(page)).values.figures;
   expect.soft(held.decoded >= Object.keys(real.release.figures.files).length && held.failed === 0, 'every exercise got its picture on the way: ' + JSON.stringify(held)).toBe(true);
-  expect.soft(held.held, 'and no more than a few screens of them are kept in memory').toBeLessThanOrEqual(60);
-  expect.soft(held.decodedBytes, 'at 320 pixels square').toBe(held.held * 320 * 320 * 4);
+  expect.soft(held.decodedBytes, 'and no more than 32 MB of them are kept in memory: ' + JSON.stringify(held)).toBeLessThanOrEqual(32e6);
+  expect.soft(held.decodedBytes, 'nor much less, so that a few screens of them are there at once').toBeGreaterThan(31e6);
   await shot('4-diagnostics');
   await closePanel(page);
   await onlyWhatShowsIsTold(page, 'after the scroll test, which went to the end of the grid and back');
@@ -756,22 +539,7 @@ test('the grid has two tiles to a row on a phone, four on a tablet and five in a
 });
 
 // ————— the player —————
-// The classic app's player is the model, open beside the app's. The shell's
-// bar stands above the app and the classic app has none, so the classic app's
-// page is made as large as the app's own box.
-async function classicBeside(context, page, server) {
-  const size = page.viewportSize();
-  const appTop = await page.evaluate(() => document.getElementById('app').getBoundingClientRect().top);
-  const beside = await context.newPage();
-  await beside.setViewportSize({ width: size.width, height: size.height - appTop });
-  // Its page is read where it comes to rest. An exercise that slides in is on its way for a moment.
-  await beside.emulateMedia({ reducedMotion: 'reduce' });
-  // A thing that the classic app's page does not hold is a mistake of the test's, and is said at once.
-  beside.setDefaultTimeout(15000);
-  await beside.goto(server.classic + '?classic=1');
-  await beside.waitForSelector('nav.tabbar');
-  return { beside, appTop };
-}
+// The classic app's player is the model, open beside the app's (classicBeside).
 // What stands on the classic app's player: for each thing the middle of its
 // box, its size, and its words.
 const classicPlayer = page => page.evaluate(() => {
@@ -949,20 +717,6 @@ async function marksAsClassic(page, beside, appTop, message) {
     return [same && classic.ink > 0, JSON.stringify({ marks: marks.count, app, classic })];
   }, message);
 }
-// The colour something is written in: the colour that most points of its box
-// have which are not the ground's. The points inside a large letter are of
-// the colour itself, and only its edges are mixed with the ground.
-async function inkOf(of, box, ground) {
-  const picture = await drawn(of, { x: Math.floor(box.x), y: Math.floor(box.y), width: Math.ceil(box.width), height: Math.ceil(box.height) }), counted = new Map();
-  for (let y = 0; y < picture.height; y++) {
-    for (let x = 0; x < picture.width; x++) {
-      const pixel = picture.at(x, y);
-      if (!near(pixel, ground)) counted.set(pixel.join(' '), (counted.get(pixel.join(' ')) || 0) + 1);
-    }
-  }
-  const most = [...counted].sort((a, b) => b[1] - a[1])[0];
-  return most ? most[0].split(' ').map(Number) : null;
-}
 // A tap on both players: the classic app's by what it calls the thing, the app's where the app says it is.
 async function onBoth(page, beside, classicSelector, appLocator) {
   await beside.click('#player ' + classicSelector);
@@ -990,21 +744,6 @@ async function open(page, name) {
   await page.mouse.click(box.x + box.width / 2, box.y + box.height - 18);
   await expect(page.getByRole('heading', { name, exact: true }), 'a tap on a tile opens the player on its exercise').toHaveCount(1);
 }
-// How many kinds of drawing the app has asked the browser for. Each is a small
-// program that the browser compiles on first use, and the screen waits for it
-// (docs/rewrite/M3.md, "The kinds of drawing").
-const countKindsOfDrawing = page => page.addInitScript(() => {
-  const asked = globalThis.__kinds = [];
-  for (const kind of [globalThis.WebGL2RenderingContext, globalThis.WebGLRenderingContext]) {
-    if (!kind) continue;
-    const link = kind.prototype.linkProgram;
-    kind.prototype.linkProgram = function (...given) {
-      asked.push(performance.now());
-      return link.apply(this, given);
-    };
-  }
-});
-const kindsOfDrawing = page => page.evaluate(() => globalThis.__kinds);
 
 test('a tap on a tile opens the player, which stands as the classic app\'s does and whose buttons do what the classic app\'s do', async ({ context, page, server, seen, tmp }, info) => {
   test.setTimeout(300_000);
@@ -1172,7 +911,7 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   await page.goto(server.v2);
   await started(page);
   const { beside, appTop } = await classicBeside(context, page, server);
-  const stop = async () => context.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  const stop = () => stopTheClock(context, page);
   const go = ms => context.clock.runFor(ms);
   const words = text => (text || '').trim().replace(/\s+/g, ' ');
   // What each of the two shows of its countdown: the time, and the line under it.
@@ -1337,6 +1076,9 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   const logged = await lengthOf(page, 'exv2.data.log') - sets;
   expect(logged, 'the sets of the exercise are logged').toBeGreaterThan(0);
   expect(logged, 'as many as the classic app logged').toBe(await lengthOf(page, 'exercises.log') - classicSets);
+  const ends = await page.evaluate(() => globalThis.__exv2.values.countdowns || {});
+  expect.soft([ends.ended, ends.within50, ends.away], 'the app has counted one countdown that ended in time').toEqual([1, 1, 0]);
+  expect.soft(ends.latestMs, 'at its very moment, and not at the next look at the clock').toBeLessThanOrEqual(1);
   const next = await clocks();
   expect(next.app, 'the next exercise is timed too, and its countdown has begun by itself as the classic app\'s has').toBe(next.classic);
   await marksAsClassic(page, beside, appTop, 'and two of the marks are lit now');
@@ -1662,24 +1404,6 @@ function viewersDiffer(model, app) {
   if (model.says !== app.says) out.push(`the cross is called "${app.says}", in the classic app "${model.says}"`);
   return out;
 }
-// How far apart two pictures of one size are: the mean difference of a
-// point's colour, of 255, over the points that `counts` lets in. Two
-// renderers draw the edge of a shape and the fall of a shadow a little
-// differently, which comes to a few tenths. A shape that is missing, of
-// another colour or a point aside comes to more, and how much more the
-// viewer's test asks the classic app's own page each time.
-function apart(one, other, counts = null) {
-  let sum = 0, points = 0;
-  for (let y = 0; y < one.height; y++) for (let x = 0; x < one.width; x++) {
-    if (counts && !counts(x, y)) continue;
-    const a = one.at(x, y), b = other.at(x, y);
-    sum += Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
-    points++;
-  }
-  return Math.round(sum / (3 * points) * 100) / 100;
-}
-// A part of the page as it is drawn, every pixel of the screen.
-const drawnFine = async (page, clip) => pixelsOf(await page.screenshot({ clip }));
 // What stands in such a picture of the round button with the cross. `middle`
 // and `radius` are the button's, in pixels of the picture, `dense` is how
 // many pixels a point of the page has each way, `card` is the colour of the
@@ -1708,43 +1432,10 @@ const pointerOver = page => page.evaluate(() => {
 // The app and the classic app side by side for a test of the viewer: on one
 // clock, which the test stops and moves, and under the same hands, which are
 // a mouse, the wheel, and fingers through the browser's own input.
-// The app's canvas has taken the size of a window that was changed: so many
-// points across and down. It does so at the browser's next frame, which is
-// none of a clock's that a test moves.
-const canvasSized = (page, width, height) => until(page, ([across, down]) => {
-  const canvas = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot).shadowRoot.querySelector('canvas');
-  return canvas.width === across * devicePixelRatio && canvas.height === down * devicePixelRatio;
-}, [width, height]);
-// A page that counts the touches it hears, and a touch that is sent to it
-// and waited for until the page has heard it. The count is taken where a
-// touch arrives first, so whatever the page does with the touch is done in
-// the same step. A finger is counted as a pointer as well as a touch: the
-// lift of a finger whose element has left the screen under it (the classic
-// app's viewer, closed by a wait that ran out) arrives as a pointer alone.
-const hearsTouches = of => of.evaluate(() => {
-  globalThis.__touchesHeard = 0;
-  // The pointer of every finger that is down, in the order in which they came down.
-  globalThis.__fingersDown = [];
-  const count = () => { globalThis.__touchesHeard++; };
-  for (const kind of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) addEventListener(kind, count, { capture: true, passive: true });
-  for (const kind of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) {
-    addEventListener(kind, event => {
-      if (event.pointerType !== 'touch') return;
-      count();
-      if (kind === 'pointerdown') globalThis.__fingersDown.push(event.pointerId);
-      else if (kind !== 'pointermove') globalThis.__fingersDown = globalThis.__fingersDown.filter(id => id !== event.pointerId);
-    }, { capture: true, passive: true });
-  }
-});
-async function heard(of, send) {
-  const before = await of.evaluate(() => globalThis.__touchesHeard);
-  await send();
-  await until(of, count => globalThis.__touchesHeard > count, before, 10000);
-}
 async function twoViewers(context, page, server) {
   const { beside, appTop } = await classicBeside(context, page, server);
   const sized = () => ({ width: page.viewportSize().width, height: page.viewportSize().height - appTop });
-  const stop = async () => context.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+  const stop = () => stopTheClock(context, page);
   const go = ms => context.clock.runFor(ms);
   // The two viewers after a step, a moment later: the app tells a screen
   // reader of a frame a tenth of a second after it has drawn it.
@@ -1942,14 +1633,6 @@ function keysDiffer(board, size, under, how = 'foot') {
   }
   return wrong;
 }
-// A colour that the classic app's page names, as its browser works it out.
-const classicColour = async (beside, name) => rgb(await beside.evaluate(name => {
-  const probe = document.body.appendChild(document.createElement('i'));
-  probe.style.color = `var(${name})`;
-  const colour = getComputedStyle(probe).color;
-  probe.remove();
-  return colour;
-}, name));
 
 const isOpen = model => model !== null, isClosed = model => model === null;
 const wide = model => Math.round(model.figure[2]);
@@ -2472,7 +2155,7 @@ test.describe('on a touch screen', () => {
     await page.goto(server.v2);
     await started(page);
     const { beside, appTop } = await classicBeside(context, page, server);
-    const stop = async () => context.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    const stop = () => stopTheClock(context, page);
     const go = ms => context.clock.runFor(ms);
     const size = { width: page.viewportSize().width, height: page.viewportSize().height - appTop };
     const shot = async name => info.attach(name, { body: await page.screenshot(), contentType: 'image/png' });
@@ -2979,6 +2662,206 @@ test.describe('on a touch screen', () => {
   });
 });
 
+// ————— Back —————
+// The browser's trail as the page sees it: how deep the entry says it is that
+// the page stands on, which entry of the trail that is (Chromium lists them),
+// and each entry the page has made so far, with the event that the browser
+// was handing to the page at that moment.
+const trailOf = page => page.evaluate(() => {
+  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
+  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
+});
+// The page's own code never sees the browser's trail without this: it is on
+// the page before any of it. An event is the one in hand from the moment the
+// window first hears of it until it has passed through the page, or until
+// the page's next turn where something on the way stops it.
+const watchTheTrail = page => page.addInitScript(() => {
+  const trail = globalThis.__trail = { made: [], during: null };
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
+    addEventListener(type, event => { trail.during = event.type; setTimeout(() => { if (trail.during === event.type) trail.during = null; }, 0); }, true);
+    addEventListener(type, event => { if (trail.during === event.type) trail.during = null; });
+  }
+  const push = History.prototype.pushState;
+  History.prototype.pushState = function (...given) {
+    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
+    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
+    return push.apply(this, given);
+  };
+});
+
+test('the browser\'s Back takes away what lies on top, one thing at a time: the figure\'s screen and the player as their crosses do and the keypad as Cancel does, and what the app closes by itself leaves no entry behind', async ({ page, server, seen, tmp }) => {
+  test.setTimeout(180_000);
+  const real = realBuild(tmp);
+  await server.serve(real);
+  page.setDefaultTimeout(20000);
+  await watchTheTrail(page);
+  await page.goto(server.v2);
+  await started(page);
+  const first = (await settledTiles(page))[0][0];
+  const app = page.locator('#app');
+  const player = page.getByRole('heading', { name: first, exact: true }), figure = app.getByRole('img'), keypad = app.getByRole('dialog');
+  const weight = button(page, 'Weight — long-press to type');
+  // Where the trail stands, counted from the entry that the app started on.
+  const start = await trailOf(page);
+  const trail = async () => { const { depth, at } = await trailOf(page); return { depth, entry: at - start.at }; };
+  const stands = (depth, entry, message) => expect.poll(trail, { message }).toEqual({ depth, entry });
+  const lastMade = async () => (await trailOf(page)).made.at(-1);
+  // The page is the same page all the while: nothing here may load it again.
+  await page.evaluate(() => { globalThis.__sinceTheStart = true; });
+  const samePage = () => page.evaluate(() => globalThis.__sinceTheStart === true);
+  // The player with the weight between its round buttons, and a press on the
+  // weight that rests until the keypad is there.
+  const editing = async () => {
+    await open(page, first);
+    await tap(page, button(page, 'Edit weight, reps and timer'));
+    await expect(button(page, 'Finish editing')).toHaveCount(1);
+  };
+  const ask = async () => {
+    const box = await weight.boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await expect(keypad, 'a press that rests on the weight asks for it on the keypad').toHaveCount(1);
+    await page.mouse.up();
+  };
+  const key = name => tap(page, keypad.getByRole('button', { name, exact: true }));
+
+  // ————— the player —————
+  expect(start.depth, 'at its start nothing lies on top, and the entry that the app stands on says so').toBe(0);
+  expect(start.made, 'the app makes no entry at its start').toEqual([]);
+  await open(page, first);
+  await stands(1, 1, 'a tap on a tile opens the player, and the trail has an entry for it');
+  // Safari's and Chrome's own Back jump over an entry that a page went on from
+  // with no touch of the user's. So the entry is made in the page's turn at the
+  // lift of the tap itself, and not a frame after it.
+  expect(await lastMade(), 'that entry is made while the browser hands the lift of the tap to the page').toBe('1 at a pointerup');
+  await page.goBack();
+  await expect(player, 'Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'and the trail stands where the app started');
+  await expect(tileOf(page, first), 'the grid is there').toHaveCount(1);
+  expect(await quiet(page), 'nothing is open any more: a waiting build may start').toBe(true);
+  expect(await samePage(), 'and the page was not loaded again').toBe(true);
+
+  // ————— the figure on a screen of its own —————
+  await open(page, first);
+  await tap(page, button(page, 'View image full screen'));
+  await expect(figure, 'a tap on the player\'s figure shows it on a screen of its own').toHaveCount(1);
+  await stands(2, 2, 'which is one entry more');
+  expect(await lastMade(), 'made at the lift of that tap').toBe('2 at a pointerup');
+  await page.goBack();
+  await expect(figure, 'Back closes the figure\'s screen').toHaveCount(0);
+  await expect(player, 'and the player under it stays').toHaveCount(1);
+  await stands(1, 1, 'on the player\'s entry');
+  // What the app closes by itself is walked back over. Left where it was, the
+  // trail would stand on the entry of something that is gone, and the next
+  // Back would close nothing.
+  await tap(page, button(page, 'View image full screen'));
+  await expect(figure).toHaveCount(1);
+  await stands(2, 2, 'the figure\'s screen again');
+  await tap(page, button(page, 'Close'));
+  await expect(figure, 'its cross closes it').toHaveCount(0);
+  await stands(1, 1, 'and the app walks the trail back over the entry of what it closed');
+  await page.goBack();
+  await expect(player, 'so that the next Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'down to where the app started');
+  await open(page, first);
+  await stands(1, 1, 'the player again');
+  await tap(page, button(page, 'Close'));
+  await expect(player, 'the player\'s cross closes it').toHaveCount(0);
+  await stands(0, 0, 'and the trail is walked back over the player\'s entry as well');
+
+  // ————— the keypad —————
+  // It comes on at a long press, with the finger still down, which to a
+  // browser is no touch yet. So it has no entry until its first key.
+  await editing();
+  const stored = await weight.textContent();
+  const before = (await trailOf(page)).made.length;
+  await ask();
+  await stands(1, 1, 'the keypad has come on, and the trail still stands on the player\'s entry');
+  expect((await trailOf(page)).made.length - before, 'no entry was made for it').toBe(0);
+  await page.goBack();
+  await expect(keypad, 'before a key is typed, Back closes the keypad').toHaveCount(0);
+  await expect(player, 'and the player with it').toHaveCount(0);
+  await stands(0, 0, 'which is where that Back went');
+  await editing();
+  await ask();
+  // A key is taken as the finger comes down, so that two thumbs type. To a
+  // browser a finger has touched the page when it lifts, and the entry waits
+  // for that.
+  const devtools = await page.context().newCDPSession(page);
+  await hearsTouches(page);
+  let stamp = Date.now() / 1000;
+  const touch = (type, ...at) => { stamp += 1; return heard(page, () => devtools.send('Input.dispatchTouchEvent', { type, touchPoints: at.map(([x, y]) => ({ id: 1, x, y })), timestamp: stamp })); };
+  const middle = async of => { const box = await of.boundingBox(); return [box.x + box.width / 2, box.y + box.height / 2]; };
+  const on = name => middle(keypad.getByRole('button', { name, exact: true }));
+  const [seven, point, beside] = [await on('7'), await on('Decimal point'), await middle(keypad.getByRole('heading'))];
+  const shows = (number, message) => expect(keypad.getByText(number, { exact: true }), message).toHaveCount(1);
+  await touch('touchStart', point);
+  await shows('0. kg', 'a key is typed as the finger comes down on it');
+  await stands(1, 1, 'and makes no entry while the finger is down');
+  // A finger that the device takes for a gesture of its own has not touched the page, as a browser sees it.
+  await touch('touchCancel');
+  await stands(1, 1, 'nor when the device takes the finger away');
+  expect((await trailOf(page)).made.length - before, 'nothing was made since the player\'s').toBe(1);
+  await touch('touchStart', point);
+  await touch('touchEnd');
+  await stands(2, 2, 'as a finger lifts from a key the keypad gets its entry, also from a key that is not taken, as a second point is not');
+  expect(await lastMade(), 'made in the page\'s turn at that lift').toBe('2 at a pointerup');
+  await shows('0. kg', 'which typed nothing');
+  await page.goBack();
+  await expect(keypad, 'Back is the keypad\'s Cancel').toHaveCount(0);
+  await expect(weight, 'which leaves the weight as it was stored').toHaveText(stored);
+  await expect(button(page, 'Finish editing'), 'and the player as it stood').toHaveCount(1);
+  await stands(1, 1, 'on the player\'s entry');
+  await ask();
+  await page.mouse.move(...seven);
+  await page.mouse.down();
+  await shows('7 kg', 'the keypad again, and a mouse held down on a key');
+  await stands(1, 1, 'which makes no entry either until it is let go');
+  await page.mouse.move(...beside);
+  await page.mouse.up();
+  await stands(2, 2, 'and then makes it, also where it is let go beside the key');
+  await page.goBack();
+  await expect(keypad).toHaveCount(0);
+  await stands(1, 1, 'closed again');
+  await ask();
+  // What a screen reader sends for a press: a click on the thing it was told of, and no pointer.
+  await keypad.getByRole('button', { name: '7', exact: true }).evaluate(element => element.click());
+  await shows('7 kg', 'a screen reader\'s press on a key types it');
+  await stands(2, 2, 'and gives the keypad its entry');
+  expect(await lastMade(), 'at that press').toBe('2 at a click');
+  await key('OK');
+  await expect(keypad, 'OK closes the keypad').toHaveCount(0);
+  await expect(weight, 'and stores what was typed').not.toHaveText(stored);
+  await stands(1, 1, 'and its entry is walked back over');
+
+  // ————— Forward, onto the entry of something that is gone —————
+  await page.goBack();
+  await expect(player, 'Back closes the player').toHaveCount(0);
+  await stands(0, 0, 'where the app started');
+  await page.goForward();
+  await stands(0, 0, 'Forward lands on the entry of a player that is gone, and the app walks back at once');
+  await expect(player, 'nothing has opened').toHaveCount(0);
+  expect(await samePage(), 'the page was not loaded again through any of it').toBe(true);
+
+  // ————— a page that is loaded again —————
+  await open(page, first);
+  await stands(1, 1, 'the player, before the page is loaded again');
+  await page.reload();
+  await started(page);
+  await expect(tileOf(page, first), 'loaded again, the app starts on its grid').toHaveCount(1);
+  await expect(player, 'with nothing on top').toHaveCount(0);
+  await stands(0, 1, 'and the entry it stands on, which said a player, is written over: nothing walks at a start');
+  expect((await trailOf(page)).made, 'no entry is made at a start').toEqual([]);
+  await open(page, first);
+  await stands(1, 2, 'a tap opens the player on an entry of its own');
+  await page.goBack();
+  await expect(player, 'and Back closes it').toHaveCount(0);
+  await stands(0, 1, 'back on the entry that the page was loaded on');
+  expect.soft((await shellOf(page)).errors, 'no errors in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+  expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
+});
+
 // The classic app rounds the corners of the figure in its player. The app
 // draws the figure as its file holds it, in a box of the same size: a clip
 // along a round edge would be a kind of drawing of its own (Kept.kt of
@@ -3022,17 +2905,75 @@ test('no figure has paint in the corners that the classic app\'s player rounds o
   expect(painted, 'figures with paint where the classic app cuts the corner away').toEqual([]);
 });
 
-// The build that is live: v2/ on the default branch. A device that holds it
-// meets this commit's build at its next opening. GitHub fetches that branch
-// for this (the "v2 build" workflow). On a machine of one's own the test is
-// skipped where the branch is not known.
-function liveBuild(tmp) {
-  const out = path.join(tmp, 'v2-live');
+// A small picture is read at the very size that its tile shows it at, and a
+// WebP decoder then takes the mean of the colours that a pixel covers and the
+// mean of how much of each is there, apart from each other. So the colours
+// have to go on under what is empty: a file as a browser writes it has black
+// there, and the edges come out with dark specks (tools/thumbnails.mjs).
+test('a small copy that is made smaller still is its figure made smaller: its colours go on beyond its edges', async ({ page, server }) => {
+  test.setTimeout(180_000);
+  await page.goto(server.classic + '?classic=1');
+  const files = fs.readdirSync(path.join(REPO, 'img', 'thumb')).filter(name => name.endsWith('.webp')).sort();
+  expect(files, 'every figure has a small copy').toEqual(fs.readdirSync(path.join(REPO, 'img', 'gen')).filter(name => name.endsWith('.webp')).sort());
+  const wrong = await page.evaluate(async files => {
+    const SIDE = 48, found = [];
+    const pixelsOf = async bytes => {
+      const picture = await createImageBitmap(new Blob([bytes], { type: 'image/webp' })), canvas = new OffscreenCanvas(picture.width, picture.height), context = canvas.getContext('2d');
+      context.drawImage(picture, 0, 0);
+      return { side: picture.width, data: context.getImageData(0, 0, picture.width, picture.height).data };
+    };
+    // Its colours alone, as a file that has nothing empty: the part of the file that holds them, by itself.
+    const coloursOf = bytes => {
+      const view = new DataView(bytes.buffer);
+      for (let at = 12; at + 8 <= bytes.length;) {
+        const long = view.getUint32(at + 4, true), whole = 8 + long + (long & 1);
+        if (String.fromCharCode(...bytes.subarray(at, at + 4)) === 'VP8 ') {
+          const file = new Uint8Array(12 + whole);
+          file.set(bytes.subarray(0, 12));
+          file.set(bytes.subarray(at, at + whole), 12);
+          new DataView(file.buffer).setUint32(4, 4 + whole, true);
+          return file;
+        }
+        at += whole;
+      }
+      throw new Error('a file with no colours');
+    };
+    // Every pixel the mean of the square it covers.
+    const mean = (side, of) => {
+      const step = side / SIDE, out = new Float64Array(SIDE * SIDE);
+      if (!Number.isInteger(step)) throw new Error('a picture ' + side + ' pixels wide');
+      for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) out[Math.floor(y / step) * SIDE + Math.floor(x / step)] += of(4 * (y * side + x)) / step / step;
+      return out;
+    };
+    for (const name of files) {
+      const [small, figure] = await Promise.all(['img/thumb/', 'img/gen/'].map(async from => new Uint8Array(await (await fetch(from + name)).arrayBuffer())));
+      const colours = await pixelsOf(coloursOf(small)), shape = await pixelsOf(small), whole = await pixelsOf(figure);
+      const there = mean(shape.side, i => shape.data[i + 3] / 255), should = mean(whole.side, i => whole.data[i + 3] / 255), apart = new Float64Array(SIDE * SIDE);
+      for (let c = 0; c < 3; c++) {
+        const is = mean(colours.side, i => colours.data[i + c]), as = mean(whole.side, i => whole.data[i + c] * whole.data[i + 3] / 255);
+        // On white and on black, whichever shows it more.
+        for (const ground of [0, 255]) is.forEach((v, i) => { apart[i] = Math.max(apart[i], Math.abs(v * there[i] + ground * (1 - there[i]) - as[i] - ground * (1 - should[i]))); });
+      }
+      const worst = [...apart].sort((a, b) => b - a)[9];
+      if (worst > 11) found.push(`${name}: ten pixels and more are ${worst.toFixed(0)} of 255 away`);
+    }
+    return found;
+  }, files);
+  expect(wrong, 'small copies whose edges come out in other colours').toEqual([]);
+});
+
+// The site that is live: the default branch, with v2's build in v2/ and the
+// pictures that this build names beside it. A device that holds it meets this
+// commit's build at its next opening. GitHub fetches that branch for this (the
+// "v2 build" workflow). On a machine of one's own the test is skipped where
+// the branch is not known.
+function liveSite(tmp) {
+  const root = path.join(tmp, 'live');
   try {
-    const packed = execFileSync('git', ['archive', '--format=tar', 'origin/main', 'v2'], { cwd: REPO, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
-    fs.mkdirSync(out, { recursive: true });
-    execFileSync('tar', ['-x', '-C', out], { input: packed, stdio: ['pipe', 'ignore', 'ignore'] });
-    return { dir: path.join(out, 'v2'), release: JSON.parse(fs.readFileSync(path.join(out, 'v2', 'release.json'), 'utf8')) };
+    const packed = execFileSync('git', ['archive', '--format=tar', 'origin/main'], { cwd: REPO, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 1 << 28 });
+    fs.mkdirSync(root, { recursive: true });
+    execFileSync('tar', ['-x', '-C', root], { input: packed, stdio: ['pipe', 'ignore', 'ignore'] });
+    return { root, dir: path.join(root, 'v2'), release: JSON.parse(fs.readFileSync(path.join(root, 'v2', 'release.json'), 'utf8')) };
   } catch {
     return null;
   }
@@ -3040,13 +2981,14 @@ function liveBuild(tmp) {
 
 test('a device that holds the build that is live takes this one: it fetches it under the old one, starts it at the opening after, and keeps what was logged', async ({ page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const live = liveBuild(tmp), real = realBuild(tmp);
+  const live = liveSite(tmp), real = realBuild(tmp);
   if (process.env.CI) expect(live, 'the build that is live (origin/main:v2/), which the workflow fetches for this test').not.toBeNull();
   test.skip(!live, 'the default branch is not known here (git fetch origin main)');
   test.skip(live.release.id === real.release.id, 'the build that is live is this build');
   const waited = (fn, what) => until(page, fn, null, 180000).catch(() => { throw new Error('waited in vain for ' + what); });
 
   // ————— the device today: the classic app with two ticks, and the live build with one of its own —————
+  await server.ctl('/__root?to=' + encodeURIComponent(live.root));
   const [first, third] = await classicWithTwoTicks(page, server);
   const classic = await classicData(page);
   await server.serve(live);
@@ -3060,7 +3002,8 @@ test('a device that holds the build that is live takes this one: it fetches it u
   const logged = await lengthOf(page, 'exv2.data.log');
   await waited(() => !!globalThis.__exv2.figuresStored && !!globalThis.__exv2.update, 'the old build to finish its downloads');
 
-  // ————— the site serves this build —————
+  // ————— the site serves this build, and its pictures —————
+  await server.ctl('/__root?to=' + encodeURIComponent(REPO));
   await server.serve(real);
   await page.reload();
   await started(page);

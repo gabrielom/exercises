@@ -37,6 +37,13 @@ internal class Palette(
     val accentSoft: Color,
     /** A mark of the player's top line that is not lit. */
     val segRest: Color,
+    /** What a figure of the routine stands on, and on that the bar of the série where it is not filled. */
+    val panel: Color,
+    val panelTrack: Color,
+    /** What stands on the panel over the figure: which série, which hold, what is left. */
+    val panelInk: Color,
+    /** A bar and the ring of the routine where they are not filled. */
+    val track: Color,
 ) {
     // The same in both themes, as in the classic app.
     val toastBg = Color(0xFF26271F)
@@ -45,7 +52,10 @@ internal class Palette(
     val tickInk = Color(0xFFF6F6F1)
     val barShadow = Color(0x1F26271F)
 
-    /** The words on the player's large button. */
+    /** The line around the figure that is on, in the routine's row of what comes next. */
+    val nowLine = Color(0xFFCFDCC2)
+
+    /** The words on the player's large button, and the sign on the routine's round one. */
     val doneInk = Color(0xFFF7F8F2)
 
     /** What lies over the screen around the player, where the player is a card in the middle of it, and under the keypad. */
@@ -62,6 +72,7 @@ internal val Light = Palette(
     line = Color(0xFFE3E4D8), lineStrong = Color(0xFFDCDDD0), checkBorder = Color(0xFFCFD1C2),
     accent = Color(0xFF5C7A52), accentDark = Color(0xFF4C6A44), accentSoft = Color(0xFFE8EEE0),
     segRest = Color(0xFFDFE0D3),
+    panel = Color(0xFFEAEEE2), panelTrack = Color(0xFFD6DCC9), panelInk = Color(0xFF7F8A74), track = Color(0xFFECEDDF),
 )
 
 internal val Dark = Palette(
@@ -70,6 +81,7 @@ internal val Dark = Palette(
     line = Color(0xFF303128), lineStrong = Color(0xFF3A3B31), checkBorder = Color(0xFF4A4C41),
     accent = Color(0xFF5C7A52), accentDark = Color(0xFFAEC49F), accentSoft = Color(0xFF2A3124),
     segRest = Color(0xFF34352B),
+    panel = Color(0xFF23261D), panelTrack = Color(0xFF39402F), panelInk = Color(0xFF9FA193), track = Color(0xFF2C2E25),
 )
 
 /**
@@ -101,6 +113,20 @@ internal class Sizes(width: Dp) {
     val tabGap: Dp = if (wide) 3.dp else 2.dp
     val tabIcon: Dp = if (widest) 23.dp else if (wide) 25.dp else 21.dp
     val tabLabel: TextUnit = if (widest) 12.5.sp else if (wide) 13.sp else 11.sp
+
+    // The routine's buttons, which stand in the same bar while a série is live.
+    val roundButton: Dp = if (widest) 40.dp else if (wide) 42.dp else 38.dp
+    val roundIcon: Dp = if (wide) 23.dp else 21.dp
+    val playButton: Dp = if (widest) 48.dp else if (wide) 50.dp else 46.dp
+    val playIcon: Dp = if (wide) 26.dp else 24.dp
+    val endSide: Dp = if (wide) 16.dp else 14.dp
+    val endLabel: TextUnit = if (widest) 14.sp else if (wide) 14.5.sp else 12.5.sp
+
+    // The routine's série in its player: the ring with its clock, and how large the figure gets.
+    val ring: Dp = if (widest) 220.dp else if (wide) 250.dp else 152.dp
+    val ringClock: Dp = if (widest) 58.dp else if (wide) 66.dp else 40.dp
+    val holdName: TextUnit = if (wide) 24.sp else 20.sp
+    val holdFigure: Dp = if (widest) 460.dp else if (wide) 350.dp else 300.dp
 
     /**
      * How far the tab bar floats above the bottom edge. A phone keeps a strip
@@ -177,6 +203,41 @@ internal class Type(family: FontFamily, c: Palette) {
     val nextName = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
     val closingTitle = base.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
     val closingLine = base.copy(color = c.muted2, textAlign = TextAlign.Center)
+
+    // The routine's overview (css/style.css, "routine").
+    val routineName = base.copy(fontSize = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    val routineTotal = base.copy(color = c.muted2, fontSize = 12.sp, fontFeatureSettings = "tnum")
+    val routineLine = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val cycleHolds = base.copy(color = c.accent, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+    val cycleOf = base.copy(color = c.muted2, fontSize = 12.5.sp)
+    val cardName = base.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+    val cardBlocks = base.copy(color = c.muted, fontSize = 11.sp, lineHeight = 1.35.em)
+    val cardMeta = base.copy(color = c.muted2, fontSize = 11.5.sp, fontFeatureSettings = "tnum")
+    val cardStatus = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val cardStatusDone = cardStatus.copy(color = c.accent)
+    val cardAction = base.copy(color = c.accent, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    val cardActionPale = base.copy(color = c.muted, fontSize = 12.5.sp)
+    val routineSource = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 1.6.em)
+
+    // A série in its player, and the page after it.
+    val panelLine = base.copy(color = c.panelInk, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.em, fontFeatureSettings = "tnum")
+    /** As large as the window has it (`Sizes.holdName`), and so is the clock in the ring. */
+    val holdName = base.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
+    val holdSide = base.copy(color = c.accent, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    val holdCue = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 1.5.em, textAlign = TextAlign.Center)
+    val ringClock = base.copy(
+        fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", letterSpacing = (-0.02).em, lineHeight = 1.em, textAlign = TextAlign.Center,
+    )
+    val phase = base.copy(color = c.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.14.em)
+    val phaseRest = phase.copy(color = c.muted2)
+    val railHead = base.copy(color = c.muted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.em)
+    val railLeft = base.copy(color = c.muted, fontSize = 10.5.sp)
+    val railName = base.copy(color = c.muted, fontSize = 9.sp, lineHeight = 1.25.em)
+    val railSide = railName.copy(fontWeight = FontWeight.SemiBold)
+    val railNow = railSide.copy(color = c.accent)
+    val end = base.copy(color = c.accent, fontWeight = FontWeight.SemiBold)
+    /** On the paler of two large buttons. */
+    val donePale = done.copy(color = c.ink)
 
     // The keypad, which is v2's own. Its texts are the player's in kind: the question as the
     // line under a name, the number as a number that counts, OK as the large button.

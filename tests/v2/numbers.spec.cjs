@@ -7,7 +7,7 @@
 // numbers say, and then a change is never drawn: a tile keeps a tick that has
 // gone, or lacks one that was just set. tools/assemble-v2.mjs cures that where
 // the numbers are made ("the numbers Compose tells objects apart by"). What was
-// found, and how, is in docs/rewrite/M4.md, "A change that was taken for none".
+// found, and how, is in docs/rewrite/M3.md, "A change that was taken for none".
 //
 // It hangs on a count, so this test goes through the counts. A set is logged,
 // the date is moved to the next day and back, and before each such change the

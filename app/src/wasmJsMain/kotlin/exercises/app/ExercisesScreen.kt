@@ -205,7 +205,8 @@ private fun ChipRow(
                         chip.label, if (chip.on) styleOn else style,
                         Modifier
                             .drawBehind {
-                                if (chip.on) drawRect(rule, topLeft = Offset(0f, size.height - 2.dp.toPx()), size = Size(size.width, 2.dp.toPx()))
+                                val high = whole(2.dp).toPx()
+                                if (chip.on) drawRect(rule, topLeft = Offset(0f, size.height - high), size = Size(size.width, high))
                             }
                             .padding(bottom = 6.dp),
                         maxLines = 1,
@@ -242,18 +243,14 @@ private fun TileView(
     exercise: String, name: String, logged: Boolean, weight: String?, prescription: String,
     look: Look, thumbs: Thumbs, modifier: Modifier, onOpen: (String) -> Unit, onTick: (String) -> Unit,
 ) {
-    DisposableEffect(exercise) {
-        thumbs.shows(exercise)
-        onDispose { thumbs.hides(exercise) }
-    }
+    DisposableEffect(exercise) { onDispose { thumbs.hides(exercise) } }
     val c = look.c
     Column(
         modifier.fillMaxWidth().clickable(interactionSource = null, indication = TilePressed, role = Role.Button) { onOpen(exercise) },
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(1.2f)) {
-            val picture = thumbs.picture(exercise)
-            if (picture != null) Spacer(Modifier.fillMaxSize().drawBehind { drawPicture(picture) })
+            Thumb(exercise, thumbs, Modifier.fillMaxSize())
             // The round mark is 26 across. What takes the tap is 44, as a finger needs.
             Box(
                 Modifier

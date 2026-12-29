@@ -34,8 +34,11 @@ https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
 - In v2, **‹ Classic** leads back, and **Diagnostics** has a switch, "Open v2
   when the app starts". If v2 ever fails to start, the app opens the classic
   version again by itself.
-- For now v2 is a preview. It works on a copy of your data, which it brings up
-  to date whenever it is opened, and changes nothing of the classic app's.
+- For now v2 has two of the three screens, Exercises with its player and
+  Routine. History and the settings come next. What you log in v2 stays in
+  v2, and what you log in the classic app is taken in at every start of v2.
+  v2 changes none of the classic app's data, and it keeps a copy of it on the
+  device before a new build first runs.
 
 What each milestone found is in [`docs/rewrite/`](docs/rewrite/README.md).
 Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).
@@ -112,10 +115,10 @@ docs/HANDOFF.md       initial reference handoff (from the original build thread)
 
 shell/                v2: hand-written start page, start script, worker, copy of the data, diagnostics
 core/                 v2: the rules of the app in pure Kotlin, checked against the classic's own code
-platform/             v2: the browser's side of what the core asks for, the one module that calls JavaScript
+platform/             v2: the browser's side of the core, the one module that calls JavaScript
 app/                  v2: the screens, drawn with Compose
-spike/logic           v2: a small module without Compose, for comparison on the Diagnostics screen
-img/thumb/            v2: a 320 px copy of each figure, for the grid (tools/thumbnails.mjs makes them)
+spike/logic           v2: milestone 0's module without Compose, which Diagnostics still runs for comparison
+img/thumb/            v2: a 480 px copy of each figure, for the grid (tools/thumbnails.mjs makes them)
 tools/assemble-v2.mjs v2: builds the v2/ folder and its release.json
 tools/budget.mjs      v2: fails a build whose first install or update is over the size limit
 tools/diff-gen.mjs    v2: generates the cases the core is tested with, from the classic's js/

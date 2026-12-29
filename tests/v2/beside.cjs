@@ -100,8 +100,8 @@ const giveWords = () => {
 // What the app tells otherwise than the classic app's page has it, in words.
 // The two round the heights of lines in their own ways, and over a page that
 // comes to less than two points (`off`). From one thing to the next it is less
-// than one, and so are the edges that hold a thing: what stands two points
-// from where it should is noticed.
+// than one, and so are the middles of what stands in the middle. An edge that
+// holds a thing is the same in both but for the pixel that it is rounded to.
 //
 // A page that is longer than the window goes on under its two edges, and the
 // app tells of what shows. What an edge cuts, or nearly does, counts where
@@ -110,7 +110,7 @@ const giveWords = () => {
 // All of that is for a screen with two pixels to a point or more. Where a
 // pixel is as large as a point, letters and lines are rounded to it, and the
 // limits are so many times as wide (`loose`).
-const FROM_THE_ONE_BEFORE = 1, ACROSS = 1, WIDE = 1.25, AT_AN_EDGE = 3;
+const FROM_THE_ONE_BEFORE = 1, AT_ITS_EDGE = 0.5, AT_ITS_MIDDLE = 1, HIGH = 1, WIDE = 1.25, AT_AN_EDGE = 3;
 function toldOtherwise(model, app, off = 2, high = null, loose = 1) {
   const line = thing => `${thing.role} "${thing.says}"${thing.chosen ? (thing.chosen === 'true' ? ', chosen' : ', not chosen') : ''}`;
   if (high !== null) {
@@ -126,17 +126,17 @@ function toldOtherwise(model, app, off = 2, high = null, loose = 1) {
   model.forEach((thing, at) => {
     if (!thing.held) return;
     const [left, top, width, height] = thing.box, [x, y, wide, high] = app[at].box, wrong = [];
-    const [is, should, where] = { left: [x, left, 'left edge'], right: [x + wide, left + width, 'right edge'], middle: [x + wide / 2, left + width / 2, 'middle'] }[thing.held];
+    const [is, should, where, most] = { left: [x, left, 'left edge', AT_ITS_EDGE], right: [x + wide, left + width, 'right edge', AT_ITS_EDGE], middle: [x + wide / 2, left + width / 2, 'middle', AT_ITS_MIDDLE] }[thing.held];
     const lower = y + high / 2 - top - height / 2;
     if (thing.written !== undefined && thing.written !== app[at].written) wrong.push(`is written "${app[at].written}", in the classic app "${thing.written}"`);
-    if (Math.abs(is - should) > ACROSS * loose) wrong.push(`its ${where} is ${r(is)} across, in the classic app ${r(should)}`);
+    if (Math.abs(is - should) > most * loose) wrong.push(`its ${where} is ${r(is)} across, in the classic app ${r(should)}`);
     if (Math.abs(lower) > off) wrong.push(`it stands ${r(y + high / 2)} down, in the classic app ${r(top + height / 2)}`);
     // What floats, or stands at the foot of the screen, stands there by itself. What stands inside a thing is not what the next one follows.
     if (before !== null && !thing.alone && Math.abs(lower - before) > FROM_THE_ONE_BEFORE * loose) wrong.push(`it stands ${r(Math.abs(lower - before))} too ${lower > before ? 'far from' : 'near to'} what is before it`);
     if (!thing.inside) before = lower;
     // Some texts have room of their own around them: one that wraps, and the words under a tile.
     if (!thing.roomy && Math.abs(wide - width) > WIDE * loose) wrong.push(`it is ${r(wide)} wide, in the classic app ${r(width)}`);
-    if (thing.whole && Math.abs(high - height) > ACROSS * loose) wrong.push(`it is ${r(high)} high, in the classic app ${r(height)}`);
+    if (thing.whole && Math.abs(high - height) > HIGH * loose) wrong.push(`it is ${r(high)} high, in the classic app ${r(height)}`);
     if (wrong.length) out.push(`"${thing.says}": ${wrong.join(', ')}`);
   });
   return out;
@@ -234,6 +234,24 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
     await tap(page, locator);
   };
   const to = async ms => go(tapped + ms - await now());
+  // The mouse held down on both, in the middle of what a locator finds in the
+  // classic app's page. It lifts elsewhere, which is no tap.
+  const eachMouse = [[beside, 0], [page, appTop]];
+  const hold = async locator => {
+    const { x, y, width, height } = await locator.boundingBox();
+    for (const [of, down] of eachMouse) {
+      await of.mouse.move(x + width / 2, y + height / 2 + down);
+      await of.mouse.down();
+    }
+    await go(200);
+  };
+  const letGo = async () => {
+    for (const [of, down] of eachMouse) {
+      await of.mouse.move(5, 300 + down);
+      await of.mouse.up();
+    }
+    await go(200);
+  };
   // The classic app looks at the clock every quarter of a second from its
   // first série on, and what ends between two looks ends late there. Where
   // every tap that holds or lets go falls on a look, every end does as well,
@@ -270,7 +288,7 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
   };
   // How far down the classic app's page is.
   const place = () => beside.evaluate(() => scrollY);
-  return { build, beside, appTop, scale, go, to, toALook, now, classicPage, told, same, drawnAlike, neverMeasured, onBoth, show, resize, push, place };
+  return { build, beside, appTop, scale, go, to, toALook, now, classicPage, told, same, drawnAlike, neverMeasured, onBoth, hold, letGo, show, resize, push, place };
 }
 const nothingWentWrong = async (page, seen, shellSays = []) => {
   expect.soft((await kindsOfDrawing(page)).length, 'the app asked the browser for five kinds of drawing in all, as many as without this screen').toBeLessThanOrEqual(5);

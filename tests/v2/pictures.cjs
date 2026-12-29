@@ -15,15 +15,18 @@
 //   faint    it is a field that is nearly the colour of what it lies on
 //   close    others stand right beside it: what is around it is not its own
 //   shade    it throws a shadow, so many points far: what lies in that is not compared
+//   darkens  the same, but what lies in that is compared pixel by pixel. It is not measured, because two ways of mixing a colour twice come to more than one
 //   uneven   it lies on something that shows beside it and is not one even colour
+//   filled   what lies on it comes close to its two ends: its colour is not looked for there, but behind what lies on it
 //   picture  it is a picture
 //   rounded  it is a picture whose size is no whole number of pixels: one renderer makes it a pixel larger than the other, and its thin lines come out otherwise
 //   lines    at which of its sides a field has a line: [left, top, right, bottom]
-//   layers   it is a row of a list: what lies above one another at its upper edge, the lines between it and the row above, is told by its colours
+//   layers   it is a row of a list: what lies above one another at its upper edge, the line between it and the row above, is told by its colours and by how high each is
 //   bar      it is a bar, part of which can be lit
 //   ring     it is the ring around the routine's clock
 //   sign     it is a sign that is drawn, and not letters
 //   over     it floats over the page
+//   shadow   it throws a small one, in which its edges are found: they are held to the classic app's picture
 //   soft     it is not measured: its edges lie in a shadow, or are none of its own
 //   foot     it is the bar at the foot or stands on it
 //   beside   the names of things it belongs to, each of which comes before it
@@ -228,7 +231,8 @@ const nearALimit = counted => counted.filter(found => found.strange > 0.6 * foun
 //   the box that the classic app's page gives it and not to that page's
 //   picture, because a test browser puts the edges of a box on whole points,
 //   whatever the screen's pixels are
-// - a row of a list: the lines between it and the row above, by their colours
+// - a row of a list: the line between it and the row above, by its colour and
+//   by how many pixels high it is
 // - a bar: that, and how much of it is lit
 // - words: how wide they are, where they stand across, how much ink they
 //   hold, which tells a bold letter from a plain one, their colour and the
@@ -250,7 +254,7 @@ const LIMIT = {
   across: 0.95,       // where its middle is
   down: 1.3,          // where its upper and its lower edge are. Down a long page that adds up (`down`)
   round: 1.25,        // the radius of a corner
-  roundOnUneven: 3,   // the same where what is under the field shows beside it, with edges of its own
+  roundOnUneven: 3,   // the same where what is under the field shows beside it, with edges of its own, and in a shadow
   between: 0.15,      // how far from a whole pixel the edge of a small field is drawn, in pixels
   lit: 0.75,          // how long the lit part of a bar or of the ring is
   colour: 1,          // of 255: what two ways of mixing a colour that lets another shine through come to
@@ -264,7 +268,7 @@ const LIMIT = {
   // are softer than that or rougher, by how far a step between two sizes lies
   // from what is drawn.
   hard: { large: [0.7, 1.07], small: [0.45, 1.35] },
-  figure: 1.25,       // how wide and how high what is drawn in a picture is
+  figure: 1.4,        // how wide and how high what is drawn in a picture is, by how far its ink lies apart, in 100 parts of the classic app's
 };
 const LEAST = 9;      // the least step of a colour that is an edge, its three parts together
 const FAINT = 3;      // the same for a field that is nearly the colour of its ground
@@ -338,12 +342,13 @@ function linesAround(picture, edges, lines, scale) {
     return colourAt(picture, x + (step + (scale >= 2 ? 1 : 0)) * dx, y + (step + (scale >= 2 ? 1 : 0)) * dy);
   });
 }
-// The colours that lie above one another at the upper edge of a row, from what is above it to its own ground.
+// The colours that lie above one another at the upper edge of a row, from what is above it to its own ground, and over how many pixels each goes.
 function layersOver(picture, [left, top, wide], scale) {
   const x = Math.round((left + wide / 2) * scale), layers = [];
   for (let y = Math.max(0, Math.round((top - 3) * scale)); y < Math.min(picture.height, (top + 4) * scale); y++) {
     const colour = colourAt(picture, x, y);
-    if (!layers.length || far(colour, layers.at(-1)) > 3) layers.push(colour);
+    if (!layers.length || far(colour, layers.at(-1).is) > 3) layers.push({ is: colour, high: 0 });
+    layers.at(-1).high++;
   }
   return layers;
 }
@@ -352,6 +357,7 @@ function layersOver(picture, [left, top, wide], scale) {
 //   ink           how much of it is covered, in square points
 //   wide, high    from the first to the last column and row that are covered
 //   x, y          the middle of its ink
+//   spread        how far from that its ink lies in the mean, across and down
 function inkIn(picture, owner, at, [left, top, wide, high], scale) {
   const { width, height } = picture, room = Math.ceil(2 * scale), times = new Map();
   const [l, t] = [left, top].map(v => Math.max(0, Math.floor(v * scale) - room)), r = Math.min(width, Math.ceil((left + wide) * scale) + room), b = Math.min(height, Math.ceil((top + high) * scale) + room);
@@ -362,18 +368,21 @@ function inkIn(picture, owner, at, [left, top, wide, high], scale) {
   const ground = colours.reduce((a, b) => (b.times > a.times ? b : a)).is, own = colours.reduce((a, b) => (far(b.is, ground) > far(a.is, ground) ? b : a)).is;
   if (far(own, ground) < LEAST) return { ground, ink: 0 };
   const step = own.map((v, i) => v - ground[i]), whole = step.reduce((sum, v) => sum + v * v, 0), columns = new Float64Array(r - l), rows = new Float64Array(b - t);
-  let ink = 0, sumX = 0, sumY = 0;
+  let ink = 0, sumX = 0, sumY = 0, sumXX = 0, sumYY = 0;
   each((x, y, colour) => {
     const covered = Math.min(1, step.reduce((sum, v, i) => sum + v * (colour[i] - ground[i]), 0) / whole);
     if (covered < 0.06) return;                        // no ink: a ground that is not one even colour
     ink += covered;
     sumX += covered * (x + 0.5);
     sumY += covered * (y + 0.5);
+    sumXX += covered * (x + 0.5) ** 2;
+    sumYY += covered * (y + 0.5) ** 2;
     columns[x - l] = Math.max(columns[x - l], covered);
     rows[y - t] = Math.max(rows[y - t], covered);
   });
   const long = covered => { const [first, last] = [covered.findIndex(v => v >= 0.25), covered.findLastIndex(v => v >= 0.25)]; return (last - first - 1 + covered[first] + covered[last]) / scale; };
-  return { ground, own, ink: ink / scale / scale, wide: long(columns), high: long(rows), x: sumX / ink / scale, y: sumY / ink / scale };
+  const spread = [[sumX, sumXX], [sumY, sumYY]].map(([sum, squares]) => Math.sqrt(squares / ink - (sum / ink) ** 2) / scale);
+  return { ground, own, ink: ink / scale / scale, wide: long(columns), high: long(rows), x: sumX / ink / scale, y: sumY / ink / scale, spread };
 }
 // How hard the lines in a picture are: the squares of the steps from each
 // pixel to the next, across and down, together. A step in one is twice as
@@ -444,7 +453,7 @@ function ringOf(picture, [left, top, side], scale) {
 // the page, is left to another window.
 function measuredOtherwise(classic, app, things, { scale = 2, only = () => true, down = LIMIT.down, measured = new Set() } = {}) {
   const { width, height } = classic, reach = Math.max(2, down), { owner } = belongings(things, width, height, scale, reach), out = [], aside = new Map(), r = v => Math.round(v * 100) / 100;
-  const meets = ([a, b, c, d], [e, f, g, h]) => a < e + g && e < a + c && b < f + h && f < b + d, over = things.filter(thing => thing.over).map(({ box: [left, top, wide, high], shade: room = reach }) => [left - room, top - room, wide + 2 * room, high + 2 * room]);
+  const meets = ([a, b, c, d], [e, f, g, h]) => a < e + g && e < a + c && b < f + h && f < b + d, over = things.filter(thing => thing.over).map(({ box: [left, top, wide, high], shade, darkens }) => { const room = shade ?? darkens ?? reach; return [left - room, top - room, wide + 2 * room, high + 2 * room]; });
   things.forEach((thing, at) => {
     const { box } = thing, [left, top, wide, high] = box, wrong = [], pictures = [classic, movedUp(app, thing.lower, scale)], both = what => pictures.map(what);
     if (left < 0 || top < 0 || (left + wide) * scale > width || (top + high) * scale > height || !thing.over && over.some(other => meets(box, other))) return;
@@ -454,7 +463,11 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
     if (thing.layers && only(thing)) {
       const [there, here] = both(picture => layersOver(picture, box, scale));
       if (there.length !== here.length) wrong.push(`${here.length} colours lie above one another at its upper edge, in the classic app ${there.length}`);
-      else here.forEach((colour, i) => coloured(`of the colours at its upper edge the ${i + 1}. is`, colour, there[i]));
+      else here.forEach((layer, i) => {
+        coloured(`of the colours at its upper edge the ${i + 1}. is`, layer.is, there[i].is);
+        // The first and the last go on.
+        if (i > 0 && i < here.length - 1) holds(`the ${i + 1}. goes over so many pixels:`, layer.high, there[i].high, 0);
+      });
       if (wrong.length) out.push(`${thing.name}: ${wrong.join(', ')}`);
     }
     if (thing.soft || !only(thing)) return;
@@ -463,9 +476,9 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       const [there, here] = both(picture => hardnessOf(picture, box, scale)), hard = here / there, [least, most] = LIMIT.hard[thing.picture];
       if (!(hard >= least && hard <= most)) wrong.push(`its lines are ${r(hard)} times as hard as in the classic app`);
       const [a, b] = both(picture => inkIn(picture, owner, at, box, scale));
-      if (a.ink && b.ink) {
-        holds('what is drawn in it is so wide:', b.wide, a.wide, LIMIT.figure);
-        holds('what is drawn in it is so high:', b.high, a.high, LIMIT.figure);
+      // In a smaller one the classic app's thin lines are gone here and there, and what is left says little about the whole.
+      if (a.ink && b.ink && wide * scale >= 300) {
+        ['wide', 'high'].forEach((what, i) => holds(`what is drawn in it is so ${what}, in 100 parts of the classic app's:`, 100 * b.spread[i] / a.spread[i], 100, LIMIT.figure));
       }
     } else if (thing.ring) {
       const [there, here] = both(picture => ringOf(picture, box, scale));
@@ -474,23 +487,23 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       ['its lit part is', 'the rest of it is'].forEach((what, i) => coloured(what, here.colours[i], there.colours[i]));
       ['near its inner edge', 'in the middle of its line', 'near its outer edge'].forEach((where, i) => lit(`${where} it is lit for`, here.lit && here.lit[i], there.lit && there.lit[i]));
     } else if (thing.corners) {
-      const [there, here] = both(picture => edgesOf(picture, thing, scale)), should = [left, top, left + wide, top + high], EDGES = ['left', 'top', 'right', 'bottom'];
+      const [there, here] = both(picture => edgesOf(picture, thing, scale)), EDGES = ['left', 'top', 'right', 'bottom'], should = [left, top, left + wide, top + high].map((edge, i) => (thing.shadow && there[i]) ?? edge);
       EDGES.forEach((where, i) => { if ((there[i] === null) !== (here[i] === null)) wrong.push(`${there[i] === null ? 'an' : 'no'} edge at its ${where}, unlike in the classic app`); });
       // A button without a field has no edges, and what is as wide as the window has none at its sides.
       const has = (...sides) => sides.every(i => there[i] !== null && here[i] !== null);
       if (thing.square) EDGES.forEach((where, i) => { if (here[i] !== null && Math.abs(here[i] * scale - Math.round(here[i] * scale)) > LIMIT.between) wrong.push(`its ${where} edge is drawn between two pixels, at ${r(here[i] * scale)}`); });
       if (has(0, 2)) {
-        holds('its width is', here[2] - here[0], wide, LIMIT.size);
-        holds('its middle is across at', (here[0] + here[2]) / 2, left + wide / 2, LIMIT.across);
+        holds('its width is', here[2] - here[0], should[2] - should[0], LIMIT.size);
+        holds('its middle is across at', (here[0] + here[2]) / 2, (should[0] + should[2]) / 2, LIMIT.across);
       }
-      if (has(1, 3)) holds('its height is', here[3] - here[1], high, thing.rows || LIMIT.size);
+      if (has(1, 3)) holds('its height is', here[3] - here[1], should[3] - should[1], thing.rows || LIMIT.size);
       for (const i of [1, 3]) if (has(i)) holds(`its ${EDGES[i]} edge is down at`, here[i], should[i], i === 3 && thing.rows || down);
       if (has(0, 1, 2, 3)) {
         const [a, b] = [there, here].map((edges, i) => radiiOf(pictures[i], edges, thing.round || 0, scale));
         // Of a small one the four together: each is a few pixels.
         const mean = of => of.reduce((sum, v) => sum + v, 0) / of.length;
         if (thing.square) holds('its corners are as round as', mean(b), mean(a), LIMIT.round);
-        else ['top left', 'top right', 'bottom left', 'bottom right'].forEach((where, i) => holds(`its ${where} corner is as round as`, b[i], a[i], thing.uneven ? LIMIT.roundOnUneven : LIMIT.round));
+        else ['top left', 'top right', 'bottom left', 'bottom right'].forEach((where, i) => holds(`its ${where} corner is as round as`, b[i], a[i], thing.uneven || thing.shadow ? LIMIT.roundOnUneven : LIMIT.round));
         aside.set(thing.name, [0, 1].map(i => (here[i] + here[i + 2] - should[i] - should[i + 2]) / 2));
       }
       if (thing.lines && !here.includes(null) && !there.includes(null)) {
@@ -499,7 +512,7 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
         const [a, b] = [there, here].map((edges, i) => linesAround(pictures[i], edges, straight, scale));
         EDGES.forEach((where, i) => { if (a[i]) coloured(`the line at its ${where} is`, b[i], a[i]); });
       }
-      if (here.concat(there).some(edge => edge !== null)) {
+      if (!thing.filled && here.concat(there).some(edge => edge !== null)) {
         const [a, b] = [there, here].map((edges, i) => endsOf(pictures[i], edges.map((edge, n) => edge ?? should[n]), scale));
         ['left', 'right'].forEach((where, i) => coloured(`near its ${where} end it is`, b.colours[i], a.colours[i]));
         if (thing.bar) lit('it is lit for', b.lit, a.lit);

@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -38,19 +37,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -62,7 +58,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import exercises.core.ClosingPage
@@ -131,10 +126,9 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
         val frame = if (wide) {
             // A tap beside the card closes the player.
             Spacer(Modifier.fillMaxSize().background(c.dim).pointerInput(player) { detectTapGestures { player.close() } })
-            val below = with(LocalDensity.current) { whole(24.dp) }
             Modifier
                 .align(Alignment.Center).padding(24.dp).width(448.dp)
-                .dropShadow(RoundedCornerShape(28.dp), Shadow(radius = 60.dp, color = c.cardShadow, offset = DpOffset(0.dp, below)))
+                .throwsShadow(c.cardShadow, 70.dp, 24.dp, 28.dp)
                 // The line around the card is part of its size, as a border is in CSS.
                 .lined(c.card, c.line, 1.dp, 28.dp)
                 .pointerInput(Unit) { }

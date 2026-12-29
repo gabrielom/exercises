@@ -128,6 +128,8 @@ internal fun Root(session: Session) {
     // The keypad's state changes at every key. Only the keypad reads all of it.
     val asking = app.keypad.state.collectAsState()
     val keypadOpen by remember { derivedStateOf { asking.value != null } }
+    val question = app.settings.questions.state.collectAsState()
+    val questionOpen by remember { derivedStateOf { question.value != null } }
 
     // "light" and "dark" are choices. Anything else that is stored follows the device.
     val theme = remember(writes) { Js.str(app.theme.current()) }
@@ -186,8 +188,8 @@ internal fun Root(session: Session) {
         // The viewer's window is the app's part of the page, and its places are counted from that part's corner.
         LaunchedEffect(width, height) { app.viewer.window(width.value.toDouble(), height.value.toDouble()) }
 
-        // While the player is open, or the sheet of an exercise, a screen reader is told of that alone.
-        Box(if (playerOpen || sheetOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+        // While the player is open, the sheet of an exercise or a question, a screen reader is told of that alone.
+        Box(if (playerOpen || sheetOpen || questionOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             when (where.tab) {
                 Screens.EXERCISES -> ExercisesScreen(session, where, asked = Triple(revision, writes, session.today), look = look, safeBottom = safeBottom)
                 Screens.ROUTINE -> RoutineScreen(session, routine, look, width = width, height = height, safeBottom = safeBottom)
@@ -196,7 +198,7 @@ internal fun Root(session: Session) {
             BottomBar(bar, session, look, shadow = settled, Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)))
         }
         // While a figure is on a screen of its own, a screen reader is told of that screen alone.
-        Box(if (viewerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+        Box(if (viewerOpen || questionOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             // And while a weight is asked for, of the question alone.
             Box(if (keypadOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
                 // One of the two at a time: "Open exercise" closes the sheet and opens the player.
@@ -215,6 +217,8 @@ internal fun Root(session: Session) {
         }
         // The figure on a screen of its own lies over everything, the message included, as in the classic app.
         ViewerLayer(session, viewing, look, crossRight)
+        // A question that Settings ask is asked with nothing of the above open.
+        QuestionLayer(session, question, look)
     }
 }
 

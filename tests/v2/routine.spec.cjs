@@ -83,7 +83,7 @@ const routinePage = () => {
     for (const act of all('button')) tell(act, 'button', null);
   }
 
-  return withTheBar();
+  return withTheBar({ darkens: 26 });
 };
 // What the classic app's page of a série shows of the time: "0:41 Hold".
 const clockOf = ({ told }) => ['clock', 'phase'].map(is => told.find(thing => thing.is === is)?.says).join(' ');

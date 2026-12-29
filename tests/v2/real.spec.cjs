@@ -230,7 +230,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await expect(page.getByRole('button', { name: /^Today \d+ sets? / }), 'the History screen has what the classic app logged').toHaveCount(1);
   await expect(ticks(page), 'and the grid is not there meanwhile').toHaveCount(0);
   await tap(page, button(page, 'Settings'));
-  await expect(said(page, 'Not in the preview yet. It is in the classic app.'), 'a screen that is not built yet says so').toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true }), 'its gear leads to Settings').toHaveCount(1);
   await tap(page, button(page, 'Back'));
   await expect(page.getByRole('heading', { name: 'History', exact: true })).toHaveCount(1);
   await tap(page, tab(page, 'Exercises'));

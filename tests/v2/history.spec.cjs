@@ -26,6 +26,14 @@ const historyPage = () => {
     return thing;
   };
 
+  // The player, where it lies over all of that. It has its own tests (real.spec.cjs), and here is what its card throws on the page under it.
+  const player = document.querySelector('.player-overlay:not([hidden]) .p-card');
+  if (player) {
+    const [left, top, width, height] = boxOf(player);
+    things.push({ name: 'the shadow of the player\'s card', box: [left - 30, top + height + 2, width + 60, 50], over: true, soft: true });
+    return { told, things };
+  }
+
   // The sheet of an exercise, which lies over all of that: while it is open nothing else is told.
   const sheet = document.getElementById('sheet');
   if (!sheet.hidden) {
@@ -73,6 +81,8 @@ const historyPage = () => {
   // The two signs are small, and in the app a finger has the room around them as well: only the signs are compared.
   for (const [act, name] of [[one('.h-actions .themebtn'), 'the sun'], [one('.h-actions .iconbtn'), 'the gear']]) {
     told.push({ role: 'button', says: act.getAttribute('aria-label'), held: null, box: boxOf(act) });
+    // While a finger rests on it, the gear stands on a round field, and the sun does not.
+    if (act.matches('.iconbtn:active')) field(`the field of ${name}`, act, { filled: true });
     sign(name, act.querySelector('svg'), name === 'the gear' ? ['the sun'] : []);
   }
 
@@ -270,9 +280,14 @@ async function bothHistories(fixtures, { sessions = SESSIONS, changes = CHANGES,
 
 test('the History screen says and draws what the classic app\'s does: three numbers, five weeks of squares, the days, one of them with its exercises, and the weight changes in their place', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { alike, same, go, onBoth, neverMeasured, history, row, weights, push, place } = await bothHistories({ context, page, server, tmp });
+  const { beside, alike, same, go, onBoth, hold, letGo, neverMeasured, history, row, weights, push, place } = await bothHistories({ context, page, server, tmp });
   await history();
   await alike('the page');
+  for (const sign of ['.themebtn', '.iconbtn']) {
+    await hold(beside.locator('.h-actions ' + sign));
+    await alike(`the page with a finger on its ${sign === '.iconbtn' ? 'gear' : 'sun'}`);
+    await letGo();
+  }
   await push(3000);
   expect(await place(), 'thirty days are more than one window shows').toBeGreaterThan(1200);
   await alike('its end');
@@ -913,6 +928,25 @@ test.describe('on other devices', () => {
       await both.push(5000, [8, 200]);
       await both.same(`${where} the page with ${what} ends where it does in the classic app`, listIn(height));
       await both.push(-5000, [8, 200]);
+    }
+    await nothingWentWrong(page, seen);
+  });
+});
+
+test.describe('on a wide screen', () => {
+  // Under the player's card the page has ended, so that nothing but its shadow lies there.
+  test.use({ viewport: { width: 1194, height: 1240 } });
+  test('the player, opened from the sheet of an exercise, is a card that throws the classic app\'s shadow, by day and in the dark', async ({ context, page, server, seen, tmp }) => {
+    const { beside, go, history, row, onBoth, drawnAlike } = await bothHistories({ context, page, server, tmp }, { sessions: [[0, ['push-up', 1, 30]]], changes: [] });
+    await history();
+    await row('Today');
+    await row('Push-up');
+    await onBoth('.sh-open', button(page, 'Open exercise'));
+    await go(600);
+    for (const colorScheme of ['light', 'dark']) {
+      for (const of of [page, beside]) await of.emulateMedia({ colorScheme });
+      await go(450);
+      await drawnAlike(`${colorScheme}, the shadow under the player`, { only: thing => /shadow/.test(thing.name) });
     }
     await nothingWentWrong(page, seen);
   });

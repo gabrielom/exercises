@@ -5,13 +5,16 @@ import androidx.compose.ui.window.ComposeViewport
 import exercises.core.App
 import exercises.core.json.Js
 import exercises.core.orEnglish
+import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.BrowserUserFiles
 import exercises.platform.Shell
 import exercises.platform.every
 import kotlinx.coroutines.MainScope
@@ -31,6 +34,8 @@ fun main() {
         // Days and numbers in the device's own words, where the app's font has the letters for them.
         // It is asked at the first of them, which is on the History screen, long after the font is in.
         language = BrowserLanguage.orEnglish(Letters::has),
+        // Settings: a backup goes out as a file and comes in as one, and the shell knows of builds and leads out of the app.
+        files = BrowserUserFiles, clipboard = BrowserClipboard, host = BrowserHost,
     )
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app, effects, clock)

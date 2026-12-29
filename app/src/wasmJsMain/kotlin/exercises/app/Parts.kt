@@ -1,13 +1,22 @@
 package exercises.app
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -18,6 +27,7 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
@@ -68,6 +78,13 @@ internal fun Modifier.lineOf(height: Dp) = layout { measurable, constraints ->
     val text = measurable.measure(constraints)
     val line = height.roundToPx()
     layout(text.width, line) { text.place(0, (line - text.height) / 2) }
+}
+
+/** Text of one line or more, of which each is so [high] in CSS: together as high as a browser makes them, to the nearest pixel. */
+internal fun Modifier.eachLineOf(high: Dp) = layout { measurable, constraints ->
+    val text = measurable.measure(constraints)
+    val line = high.toPx()
+    layout(text.width, ((text.height / line).roundToInt().coerceAtLeast(1) * line).roundToInt()) { text.place(0, 0) }
 }
 
 /** How high a line of this style is in CSS, which has fractions of a pixel. */
@@ -136,10 +153,30 @@ private class WrittenNumber {
     }
 }
 
-/** Small words that are drawn in capitals. A screen reader is told them as they are written. */
+/**
+ * A sign on a round field that shows while a finger rests on its button. That
+ * can be larger than the field: a finger is given the room around a small
+ * sign as well, and sees which one it has.
+ *
+ * @param across the field's size
+ * @param touched what the button's `clickable` hears of fingers. Null for a sign without a field
+ */
 @Composable
-internal fun Label(words: String, style: TextStyle, modifier: Modifier = Modifier) {
-    Words(words.uppercase(), style, modifier.clearAndSetSemantics { text = AnnotatedString(words) }, maxLines = 1)
+internal fun RoundSign(icon: Icon, across: Dp, touched: InteractionSource?, look: Look) {
+    val pressed = remember(look.c) { Pressed.onRound(look.c.line) }
+    Box(Modifier.size(across).then(if (touched != null) Modifier.indication(touched, pressed) else Modifier), contentAlignment = Alignment.Center) {
+        Spacer(Modifier.size(18.dp).drawBehind { draw(icon, look.c.muted) })
+    }
+}
+
+/** Small words that are drawn in capitals. A screen reader is told them as they are written, and that they are the name of what follows where they are ([heads]). */
+@Composable
+internal fun Label(words: String, style: TextStyle, modifier: Modifier = Modifier, heads: Boolean = false) {
+    val told = Modifier.clearAndSetSemantics {
+        text = AnnotatedString(words)
+        if (heads) heading()
+    }
+    Words(words.uppercase(), style, modifier.then(told), maxLines = 1)
 }
 
 private val Shrunk985 = Pressed.shrunkTo(0.985f)
@@ -170,6 +207,39 @@ internal fun PaleWideButton(words: String, look: Look, onTap: () -> Unit) {
             .padding(15.dp),
         style = look.type.donePale, maxLines = 1,
     )
+}
+
+private val ShrunkAnswer = Pressed.shrunkTo(0.97f)
+
+/**
+ * The two answers to what lies over the screen and waits for one, side by
+ * side: first the one that leaves everything as it is.
+ *
+ * @param takesAway the other one takes something away, and is red
+ */
+@Composable
+internal fun TwoAnswers(no: String, yes: String, look: Look, modifier: Modifier = Modifier, takesAway: Boolean = false, onNo: () -> Unit, onYes: () -> Unit) {
+    val c = look.c
+    Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        BasicText(
+            no,
+            Modifier
+                .weight(1f)
+                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onNo)
+                .lined(c.card, c.lineStrong, 1.5.dp, 14.dp)
+                .padding(vertical = 14.dp),
+            style = look.type.answer, maxLines = 1,
+        )
+        BasicText(
+            yes,
+            Modifier
+                .weight(1f)
+                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onYes)
+                .field(if (takesAway) c.danger else c.accent, 14.dp)
+                .padding(vertical = 14.dp),
+            style = if (takesAway) look.type.answerTakesAway else look.type.answerDoes, maxLines = 1,
+        )
+    }
 }
 
 /**

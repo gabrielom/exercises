@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -26,12 +25,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -43,7 +40,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
 import exercises.core.ExerciseSheet
@@ -85,7 +81,6 @@ internal fun SheetLayer(session: Session, lifted: State<ExerciseSheet?>, look: L
     val history = session.app.history
     val c = look.c
     val place = rememberScrollState()
-    val below = with(LocalDensity.current) { whole(24.dp) }
     Box(
         Modifier
             .fillMaxSize().background(c.dim)
@@ -99,7 +94,7 @@ internal fun SheetLayer(session: Session, lifted: State<ExerciseSheet?>, look: L
                     dialog()
                     contentDescription = sheet.name
                 }
-                .dropShadow(RoundedCornerShape(ROUND), Shadow(radius = 70.dp, color = c.cardShadow, offset = DpOffset(0.dp, below)))
+                .throwsShadow(c.cardShadow, 70.dp, 24.dp, ROUND)
                 .lined(c.card, c.line, 1.dp, ROUND)
                 // A tap on the card that no button of it takes is not beside it.
                 .pointerInput(Unit) { detectTapGestures { } }

@@ -662,7 +662,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Twenty-six more, learned in milestone 5:
+Thirty-nine more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -738,7 +738,8 @@ Twenty-six more, learned in milestone 5:
   `key`, which for a row is made of its `RowId`.
 - Compose makes every line of text a whole number of pixels high, which adds
   up down a list. Two texts under each other go through `TwoTexts`
-  (`Parts.kt`), which makes them together as high as a browser does.
+  (`Parts.kt`), which makes them together as high as a browser does, and a
+  text of several lines through `eachLineOf`.
 - The chips of a day are counted in whole points, as `offsetWidth` counts
   them, and none is handed over wider than the room of them all: that is how
   the first one always shows. `Chips.shown` is right about what it is told.
@@ -838,6 +839,23 @@ Twenty-six more, learned in milestone 5:
   for the end of a look for a newer build by name: a new word goes there and
   into `tests/v2/host.spec.cjs`. Which app opens first is written in one place
   (`opensFirst` in `shell/boot.js`), which tells everyone who shows it.
+- Of sync and of itself v2 says other things than the classic app, and what
+  the classic app has the browser ask, v2 asks by itself. That is no reason to
+  leave it out of the comparison: the test writes v2's words into the classic
+  app's page, in that page's own elements and styles (`dress` in
+  `tests/v2/settings.spec.cjs`), and compares the two whole.
+- A soft shadow is said in the three numbers that CSS has for it
+  (`throwsShadow` in `Kept.kt`) and never handed to Compose as it is: the two
+  mean other things by them. Its radius is a whole number of pixels. Any other
+  is one more kind of drawing, which shows only on a page that is made larger.
+- Compose keeps what was tapped last in sight when the window becomes lower. A
+  test that changes the window pushes both pages to their top before it
+  compares them.
+- What a test finds too small to be missed is measured, and a limit is set
+  between what the two renderers come to by themselves and what the smallest
+  planted mistake does (`LIMIT` in `tests/v2/pictures.cjs`). A new limit is
+  run on all the screens before it is believed: small figures and thin ones
+  vary by more than large ones.
 
 ## Building v2
 
@@ -862,10 +880,10 @@ Where Compose can be built, the app is looked at before it is pushed:
 `node tools/assemble-v2.mjs --out <a folder> --quick`, then
 `node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
-workflow and by nothing else. To run `tests/v2/real.spec.cjs`,
-`tests/v2/routine.spec.cjs` and `tests/v2/history.spec.cjs` on a change before
-it is pushed, assemble into `v2/`, run the tests, and put the folder back
-before committing (`git checkout -- v2 && git clean -fdq v2`).
+workflow and by nothing else. To run the tests of the screens
+(`real`, `routine`, `history` and `settings.spec.cjs` in `tests/v2/`) on a
+change before it is pushed, assemble into `v2/`, run the tests, and put the
+folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A new Gradle module is a new entry in the npm lock file
 (`kotlin-js-store/wasm/package-lock.json`), which names every module and its
@@ -921,11 +939,10 @@ on GitHub:
 playwright test -c tests --project chromium platform network host
 ```
 
-`tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs`,
-`tests/v2/history.spec.cjs` and `tests/v2/numbers.spec.cjs` run the built app
-committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
-milestone 0 shipped it: the tests install it and then update to today's. Do
-not change it.
+The tests of the screens (`real`, `routine`, `history` and `settings.spec.cjs`
+in `tests/v2/`) and `tests/v2/numbers.spec.cjs` run the built app committed in
+`v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as milestone 0
+shipped it: the tests install it and then update to today's. Do not change it.
 
 The classic app, as plain scripts against a server started by hand:
 

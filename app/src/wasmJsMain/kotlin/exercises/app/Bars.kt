@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,20 +24,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import exercises.core.Bar
 import exercises.core.BarTab
@@ -69,12 +64,10 @@ private val TAB_ICONS = mapOf(Screens.EXERCISES to Icons.exercises, Screens.ROUT
 internal fun BottomBar(bar: Bar, session: Session, look: Look, shadow: Boolean, modifier: Modifier) {
     val c = look.c
     val sizes = look.sizes
-    val shape = RoundedCornerShape(sizes.tabsRadius)
-    val below = with(LocalDensity.current) { whole(6.dp) }
     Row(
         modifier
             .semantics { contentDescription = bar.says }
-            .then(if (shadow) Modifier.dropShadow(shape, Shadow(radius = 20.dp, color = c.barShadow, offset = DpOffset(0.dp, below))) else Modifier)
+            .then(if (shadow) Modifier.throwsShadow(c.barShadow, 20.dp, 6.dp, sizes.tabsRadius) else Modifier)
             // The line around the bar is part of its size, as a border is in CSS.
             .lined(c.card, c.line, 1.dp, sizes.tabsRadius)
             // What is under the bar gets none of the taps that land on it.

@@ -124,6 +124,9 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         app.viewer.figure(picture.width.toDouble(), picture.height.toDouble())
     }
 
+    /** What the clock says, for what a screen has to leave alone for a moment. */
+    fun nowMs(): Long = clock.nowMs()
+
     /**
      * Lets time pass in the app when the viewer's wait after a single tap is
      * over. The wait is the core's, and so is the moment: this only comes

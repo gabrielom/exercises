@@ -77,6 +77,9 @@ internal class Palette(
     val dim = Color(0x80181914)
     val cardShadow = Color(0x6B000000)
 
+    /** Under the theme that is chosen, which stands out of its field a little. */
+    val segShadow = Color(0x1426271F)
+
     /** What stands on a key of the keypad that would not be taken as things are. */
     val keyDim = ink.copy(alpha = 0.26f)
 }
@@ -186,8 +189,6 @@ internal class Type(family: FontFamily, c: Palette) {
     val tabOn = base.copy(fontWeight = FontWeight.SemiBold)
     val toast = base.copy(color = c.toastInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     val toastUndo = toast.copy(color = c.toastUndo)
-    val placeholderTitle = base.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-    val placeholderText = base.copy(color = c.muted2)
 
     // The player (css/style.css, "fullscreen player").
     val playerCount = base.copy(color = c.muted2, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
@@ -298,6 +299,24 @@ internal class Type(family: FontFamily, c: Palette) {
     val sheetBarMonth = base.copy(color = c.muted, fontSize = 9.sp)
     val sheetOpen = base.copy(color = c.doneInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
 
+    // Settings (css/style.css, "settings").
+    val settingsName = base.copy(fontSize = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    val settingsPart = base.copy(color = c.muted, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.12.em)
+    val settingsRow = base.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val settingsRowDanger = settingsRow.copy(color = c.danger)
+    val settingsVersion = settingsRow.copy(fontFeatureSettings = "tnum")
+    val settingsHelp = base.copy(color = c.muted, fontSize = 10.5.sp, lineHeight = 1.35.em)
+    val settingsValue = base.copy(color = c.muted, fontSize = 11.5.sp, fontFeatureSettings = "tnum")
+    val settingsTheme = base.copy(color = c.muted2, fontSize = 12.sp, textAlign = TextAlign.Center)
+    val settingsThemeOn = settingsTheme.copy(color = c.ink, fontWeight = FontWeight.SemiBold)
+    val settingsNote = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 1.5.em)
+    val pill = base.copy(color = c.muted2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    val pillOn = pill.copy(color = c.accent)
+
+    // A question that Settings ask, which is v2's own: what is asked, and what there is to know.
+    val questionAsks = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.35.em)
+    val questionSays = base.copy(color = c.muted2, fontSize = 13.sp)
+
     // The keypad, which is v2's own. Its texts are the player's in kind: the question as the
     // line under a name, the number as a number that counts, OK as the large button.
     val keypadTitle = base.copy(color = c.muted2, fontSize = 13.sp, lineHeight = 1.35.em, textAlign = TextAlign.Center)
@@ -307,8 +326,11 @@ internal class Type(family: FontFamily, c: Palette) {
     val keypadUnit = base.copy(color = c.muted2, fontWeight = FontWeight.SemiBold)
     val keypadKey = base.copy(fontSize = 23.sp, fontFeatureSettings = "tnum", lineHeight = 1.2.em, textAlign = TextAlign.Center)
     val keypadKeyDim = keypadKey.copy(color = c.keyDim)
-    val keypadCancel = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-    val keypadOk = keypadCancel.copy(color = c.doneInk)
+
+    // The two answers under a question: the one that leaves everything as it is, the one that does it, and that where it takes something away.
+    val answer = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    val answerDoes = answer.copy(color = c.doneInk)
+    val answerTakesAway = answer.copy(color = c.dangerInk)
 }
 
 /** Everything a composable needs to draw itself in the theme and at the width of the moment. */

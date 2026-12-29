@@ -66,6 +66,12 @@ internal object Icons {
     val chevronDown = Icon("M19 9l-7 7-7-7", lineWidth = 2.2f)
     val bin = Icon("M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6")
 
+    // Settings': the way back, whose line is thinner here, a backup that goes out and one that comes in, and v2 itself, as the classic app has it.
+    val backThin = Icon("M15 5l-7 7 7 7")
+    val export = Icon("M12 4v11m0 0l-4.5-4.5M12 15l4.5-4.5M5 20h14")
+    val import = Icon("M12 20V9m0 0l-4.5 4.5M12 9l4.5 4.5M5 4h14")
+    val spark = Icon("M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9z")
+
     /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
     val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 

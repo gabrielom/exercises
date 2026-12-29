@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.defaultMinSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -288,18 +287,3 @@ private val TilePressed = Pressed.shrunkTo(0.97f)
 
 /** Which of the tick's drawings: logged or not, in which theme. */
 private data class TickMark(val logged: Boolean, val c: Palette)
-
-/** A screen that is not built yet: its name, and where it can be had meanwhile. */
-@Composable
-internal fun ComingScreen(title: String, look: Look) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = look.sizes.side + look.sizes.edge),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BasicText(title, Modifier.semantics { heading() }, style = look.type.placeholderTitle)
-        Spacer(Modifier.height(6.dp))
-        BasicText("Not in the preview yet. It is in the classic app.", style = look.type.placeholderText)
-        Spacer(Modifier.fillMaxHeight(0.2f).width(1.dp))
-    }
-}

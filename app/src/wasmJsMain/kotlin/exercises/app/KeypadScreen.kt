@@ -1,7 +1,6 @@
 package exercises.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -290,27 +289,5 @@ private fun Key(say: String, taken: Boolean, keypad: Keypad, look: Look, height:
 /** Cancel and OK: the two ways out. They are taken as a finger lifts on them, as every button of the player is. */
 @Composable
 private fun Answers(keypad: Keypad, look: Look) {
-    val c = look.c
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        BasicText(
-            KeypadWords.CANCEL,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button) { keypad.cancel() }
-                .lined(c.card, c.lineStrong, 1.5.dp, 14.dp)
-                .padding(vertical = 14.dp),
-            style = look.type.keypadCancel, maxLines = 1,
-        )
-        BasicText(
-            KeypadWords.OK,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button) { keypad.enter() }
-                .field(c.accent, 14.dp)
-                .padding(vertical = 14.dp),
-            style = look.type.keypadOk, maxLines = 1,
-        )
-    }
+    TwoAnswers(KeypadWords.CANCEL, KeypadWords.OK, look, onNo = { keypad.cancel() }, onYes = { keypad.enter() })
 }
-
-private val ShrunkAnswer = Pressed.shrunkTo(0.97f)

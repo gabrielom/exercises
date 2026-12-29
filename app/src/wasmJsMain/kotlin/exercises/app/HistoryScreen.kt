@@ -7,9 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -90,8 +90,8 @@ import kotlin.math.roundToInt
 // the classic app's (css/style.css, "history") and hands taps and pulls on.
 // The calendar is in CalendarCard.kt, the sheet of an exercise in SheetScreen.kt.
 
-/** The page is no wider than this, its edges included. */
-private val MOST_WIDE = 560.dp
+/** The page is no wider than this, its edges included, and Settings are no wider either. */
+internal val MOST_WIDE = 560.dp
 
 /** The corners of the cards. */
 private val ROUND = 14.dp
@@ -110,8 +110,8 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
     val page = showing.value ?: return
     val history = session.app.history
     val place = session.historyPlace
-    if (page === SettingsPage) {
-        ComingSettings(look) { if (history.closeSettings()) place.requestScrollToItem(0) }
+    if (page is SettingsPage) {
+        SettingsScreen(session.app.settings, page, look, safeBottom) { history.closeSettings() }
         return
     }
     val swipe = history.swipe
@@ -276,23 +276,23 @@ private fun Head(look: Look, modifier: Modifier, onTheme: () -> Unit, onSettings
     Row(modifier.height(44.dp).padding(start = look.sizes.edge), verticalAlignment = Alignment.CenterVertically) {
         BasicText(HistoryWords.TITLE, Modifier.semantics { heading() }, style = look.type.historyName, maxLines = 1)
         Spacer(Modifier.weight(1f))
-        Sign(Icons.sun, HistoryWords.SAY_THEME, look, end = 9.5.dp, onTheme)
-        Sign(Icons.gear, HistoryWords.SAY_SETTINGS, look, end = look.sizes.edge + 2.dp, onSettings)
+        Sign(Icons.sun, HistoryWords.SAY_THEME, look, field = false, end = 7.5.dp, onTheme)
+        Sign(Icons.gear, HistoryWords.SAY_SETTINGS, look, field = true, end = look.sizes.edge, onSettings)
     }
 }
 
+/** @param field it stands on a round field while a finger rests on it. The gear does and the sun does not, as in the classic app */
 @Composable
-private fun Sign(icon: Icon, say: String, look: Look, end: Dp, onTap: () -> Unit) {
+private fun Sign(icon: Icon, say: String, look: Look, field: Boolean, end: Dp, onTap: () -> Unit) {
+    val touched = remember { MutableInteractionSource() }
     Box(
         Modifier
             .fillMaxHeight()
-            .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onTap)
+            .clickable(touched, indication = null, role = Role.Button, onClick = onTap)
             .semantics { contentDescription = say }
-            .padding(start = 9.5.dp, end = end),
+            .padding(start = 7.5.dp, end = end),
         contentAlignment = Alignment.Center,
-    ) {
-        Spacer(Modifier.size(18.dp).drawBehind { draw(icon, look.c.muted) })
-    }
+    ) { RoundSign(icon, 22.dp, if (field) touched else null, look) }
 }
 
 /** The three tiles. The first is a button: while it is on, the calendar and the list are about weight changes. */
@@ -355,22 +355,6 @@ private fun NothingYet(page: HistoryPage, look: Look, modifier: Modifier) {
     // The room around the words is not part of what a screen reader is told. Over them the head of the screen has left four of its points already.
     Box(modifier.padding(start = 20.dp, end = 20.dp, top = if (whole) 44.dp else 22.dp, bottom = if (whole) 48.dp else 22.dp), contentAlignment = Alignment.TopCenter) {
         BasicText(words, style = if (whole) look.type.nothing else look.type.nothingSmall)
-    }
-}
-
-/** Settings, which are not drawn yet: their name, the way back, and where they can be had meanwhile. */
-@Composable
-private fun ComingSettings(look: Look, onBack: () -> Unit) {
-    Box(Modifier.fillMaxSize()) {
-        ComingScreen("Settings", look)
-        Box(
-            Modifier
-                .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onBack)
-                .semantics { contentDescription = "Back" }
-                .padding(start = look.sizes.edge, end = 18.dp, top = 22.dp, bottom = 18.dp),
-        ) {
-            Spacer(Modifier.size(18.dp).drawBehind { draw(Icons.back, look.c.muted) })
-        }
     }
 }
 

@@ -117,7 +117,8 @@ class Preview(private val storage: Storage, private val store: Store, private va
      */
     private class Note(val at: Long?, val seen: Map<String, Print>, val given: Map<String, String>)
 
-    private val troubles = ArrayList<String>()
+    private val intake = Intake(store, "the classic app's", "the preview's")
+    private val troubles get() = intake.troubles
 
     /** What kept the last [follow] from taking everything in, in a few words, or null. */
     val trouble: String? get() = troubles.joinToString("; ").ifEmpty { null }
@@ -149,9 +150,9 @@ class Preview(private val storage: Storage, private val store: Store, private va
             brought = true
         }
         // A deletion says which sets are gone, so the two are one piece of work.
-        if (moved("log", "deleted") && part { mergeLog(theirs["log"], theirs["deleted"]) }) took("log", "deleted")
-        if (moved("prefs") && part { mergePrefs(theirs["prefs"]) }) took("prefs")
-        if (moved("wlog") && part { mergeWeights(theirs["wlog"]) }) took("wlog")
+        if (moved("log", "deleted") && intake.log(theirs["log"], theirs["deleted"])) took("log", "deleted")
+        if (moved("prefs") && intake.prefs(theirs["prefs"])) took("prefs")
+        if (moved("wlog") && intake.weights(theirs["wlog"])) took("wlog")
 
         if (copy(listOf("settings"), given)) brought = true
         if (routineToo && copy(listOf("routine", "routineDone"), given)) brought = true
@@ -166,7 +167,7 @@ class Preview(private val storage: Storage, private val store: Store, private va
      * to join it ([Settings.join]), and nothing of it is taken before that:
      * [follow] leaves the connection alone.
      */
-    fun setupCode(): String? = Sync.setupCode(theirs(classic("sync")))
+    fun setupCode(): String? = Sync.setupCode(Intake.read(classic("sync")))
 
     /**
      * The button: the classic app's data in place of the preview's. Whatever
@@ -189,77 +190,7 @@ class Preview(private val storage: Storage, private val store: Store, private va
 
     private fun classic(k: String): String? = try { storage.read(Store.CLASSIC_PREFIX + k) } catch (e: StorageException) { null }
 
-    /** A text of the classic app as a value. One that is not JSON counts as none, as it does in the classic app. */
-    private fun theirs(text: String?): JsonValue? = if (text == null) null else try { Json.parse(text) } catch (e: JsonParseException) { null }
-
-    /** The classic app's list under a key, empty if there is none. Null, with the trouble noted, if what is there is no list. */
-    private fun theirList(k: String, text: String?): List<JsonValue>? = when (val v = theirs(text)) {
-        null -> emptyList()
-        is JsonArray -> v.items
-        else -> null.also { troubles += "the classic app's \"$k\" is not a list" }
-    }
-
     // ————— the preview's side —————
-
-    private fun mine(k: String): List<JsonValue> = when (val v = store.get(k)) {
-        null -> emptyList()
-        is JsonArray -> v.items
-        else -> throw StoreFormatException(k, "the preview's \"$k\" is not a list")
-    }
-
-    /**
-     * One piece of the merge. Where a key holds what the merge cannot work
-     * with, nothing of that piece is written, and it is tried again at the
-     * next start.
-     */
-    private inline fun part(merge: () -> Boolean): Boolean = try {
-        merge()
-    } catch (e: StoreFormatException) {
-        troubles += e.message ?: "the preview's \"${e.key}\" is not what it should be"
-        false
-    } catch (e: JsTypeError) {
-        // A list that holds something which is no record, such as null. The classic app stops at the same place.
-        troubles += "a record could not be read: " + (e.message ?: "no reason given")
-        false
-    }
-
-    private fun put(k: String, value: JsonValue): Boolean {
-        store.set(k, value)
-        if (k !in store.failedWrites.value) return true
-        troubles += "the preview's \"$k\" could not be stored"
-        return false
-    }
-
-    /** The union of the two logs, without what either side has deleted: what a sync does. */
-    private fun mergeLog(logText: String?, deletedText: String?): Boolean {
-        val theirLog = theirList("log", logText) ?: return false
-        val theirDeleted = theirList("deleted", deletedText) ?: return false
-        if (theirLog.isEmpty() && theirDeleted.isEmpty()) return true
-        val deleted = LinkedHashMap<Any?, JsonValue>()
-        for (key in mine("deleted") + theirDeleted) Js.identity(key).let { if (it !in deleted) deleted[it] = key }
-        val log = Merge.logs(mine("log"), theirLog).filter { Store.logKey(it) !in deleted }
-        return put("log", JsonArray(log)) && put("deleted", JsonArray(deleted.values.toList()))
-    }
-
-    private fun mergePrefs(text: String?): Boolean {
-        val their = when (val v = theirs(text)) {
-            null -> return true
-            is JsonObject -> v
-            else -> { troubles += "the classic app's \"prefs\" is not an object"; return false }
-        }
-        val mine = when (val v = store.get("prefs")) {
-            null -> JsonObject.EMPTY
-            is JsonObject -> v
-            else -> throw StoreFormatException("prefs", "the preview's \"prefs\" is not an object")
-        }
-        return put("prefs", Merge.prefs(mine, their))
-    }
-
-    private fun mergeWeights(text: String?): Boolean {
-        val their = theirList("wlog", text) ?: return false
-        if (their.isEmpty()) return true
-        return put("wlog", JsonArray(Merge.weights(mine("wlog"), their)))
-    }
 
     /**
      * Keys that go together, taken over to the character, for as long as the
@@ -270,7 +201,7 @@ class Preview(private val storage: Storage, private val store: Store, private va
     private fun copy(keys: List<String>, given: HashMap<String, String>): Boolean {
         val theirs = keys.associateWith(::classic)
         val mine = keys.associateWith(store::text)
-        if (keys.any { mine[it] != theirs[it] && mine[it] != given[it] }) return false
+        if (ownWay(keys, given)) return false
         var wrote = false
         for (k in keys) {
             val text = theirs[k]
@@ -285,6 +216,16 @@ class Preview(private val storage: Storage, private val store: Store, private va
         }
         return wrote
     }
+
+    /** Under one of these keys the preview holds something else than the classic app does and than it was last given: it was changed here. */
+    private fun ownWay(keys: List<String>, given: Map<String, String>): Boolean =
+        keys.any { k -> store.text(k).let { it != classic(k) && it != given[k] } }
+
+    /** The same for whoever ends the preview ([Takeover]). */
+    internal fun ownWay(keys: List<String>): Boolean = ownWay(keys, readNote().given)
+
+    /** Under one of these keys the classic app holds something else than the preview was last given. */
+    internal fun theirsMoved(keys: List<String>): Boolean = readNote().given.let { given -> keys.any { classic(it) != given[it] } }
 
     // ————— the note —————
 

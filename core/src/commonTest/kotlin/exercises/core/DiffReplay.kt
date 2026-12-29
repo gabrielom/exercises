@@ -949,45 +949,44 @@ internal class DiffReplay(line: String) {
         else -> a === JsonNull && b === JsonNull
     }
 
+    /**
+     * A page is opened. For a case on the whole app that is the app itself,
+     * as it is after the cutover: on the classic app's own keys, and with
+     * everything put together as it is there.
+     */
     private fun load() {
-        store = Store(storage, clock, device)
-        store.init()
+        if (!wholeApp) {
+            store = Store(storage, clock, device)
+            store.init()
+            sync = Sync(store, clock)
+            return
+        }
+        // A page that is opened again says nothing of what the page before had to say, and hears no answer to what that page has asked.
+        if (network.leave()) reached += "a page opened again while GitHub is asked"
+        val app = App(storage, clock, device, fx.effects, fx.effects, trail, files = files, clipboard = clipboard, network = network, stage = Stage.LIVE)
+        app.toast.heard = { said += it.text; undo = it.undo }
+        store = app.store
         sync = Sync(store, clock)
-        if (wholeApp) {
-            // A page that is opened again says nothing of what the page before had to say.
-            val toast = Toast()
-            toast.heard = { said += it.text; undo = it.undo }
-            rules = Rules(store, fx, toast)
-            player = PlayerEngine(store, rules, clock, fx.effects, toast)
-            player.viewer.window(windowW, windowH)
-            routine = RoutineEngine(store, clock, fx.effects, toast)
-            theme = Theme(store, toast)
-            if (network.leave()) reached += "a page opened again while GitHub is asked"
-            gist = GistSync(store, clock, network)
-            settings = Settings(store, clock, English, toast, theme, files, clipboard, gist)
-            history = HistoryEngine(store, clock, English, fx, toast, settings)
-            // As the app does it (App.kt).
-            player.closed = history::redraw
-            // A page that is opened again remembers nothing of where it was. As the app does it: the routine and the History screen hear when theirs comes on.
-            screens = Screens(routine, history)
-            scroll = ScrollMemory(screens, 0.0)
-            grid = Grid(screens, store, rules, player)
-            // As the app does it (App.kt): the trail hears of what comes on and goes, and of a browser that has walked.
-            wayBack = WayBack(trail, clock, ::over)
-            player.comeOrGone = wayBack::settle
-            history.comeOrGone = wayBack::settle
-            settings.questions.comeOrGone = wayBack::settle
-            history.openPlayer = player::open
-            if (syncCase) {
-                store.onChange = {
-                    gist.changed()
-                    dueAfter = "a change"
-                }
-                gist.started()
-                dueAfter = "a start"
+        rules = app.rules
+        player = app.player
+        player.viewer.window(windowW, windowH)
+        routine = app.routine
+        theme = app.theme
+        gist = app.sync
+        settings = app.settings
+        history = app.history
+        screens = app.screens
+        scroll = ScrollMemory(screens, 0.0)
+        grid = app.grid
+        wayBack = app.wayBack
+        trail.went = { wayBack.went() }
+        if (syncCase) {
+            val changed = store.onChange
+            store.onChange = {
+                changed()
+                dueAfter = "a change"
             }
-            trail.went = { wayBack.went() }
-            wayBack.settle()
+            dueAfter = "a start"
         }
     }
 

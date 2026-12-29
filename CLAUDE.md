@@ -757,6 +757,35 @@ Twenty-nine more, learned in milestone 5:
   into `tests/v2/host.spec.cjs`. Which app opens first is written in one place
   (`opensFirst` in `shell/boot.js`), which tells everyone who shows it.
 
+Five more, learned in milestone 6:
+
+- `App` is started for one of two stages. The preview (`Stage.PREVIEW`) works
+  on a copy of the data under `exv2.data.`. After the cutover (`Stage.LIVE`)
+  the app works on the classic app's own keys, and `App.preview` is null.
+  Nothing outside `App` asks which of the two it is. No build is started with
+  `LIVE` before the owner has said so.
+- The generated cases that work the whole app run `App(stage = Stage.LIVE)`
+  itself. A part of the app that needs another is given it in `App` and
+  nowhere else, and the replay (`DiffReplay.kt`) puts nothing together by its
+  own hand.
+- What the preview still holds is taken in piece by piece (`Takeover`). A
+  piece is deleted from the preview's keys once storage has taken it in its
+  new place, and not before, so that a start which is cut short goes on at
+  the next one. The connection to the gist goes last, because it says whether
+  what was deleted in the preview was deleted everywhere. A key that the
+  preview comes to keep gets its piece there, and until then `Preview.COPIED`
+  or `Preview.MERGED` names it, or it is deleted with the rest.
+- After the cutover the classic app is another page that writes the same
+  data. `Store` knows the text under every key it has read or written
+  (`known`) and tells by that what somebody else wrote
+  (`Store.changedOutside`). A new way of writing in `Store` notes its text
+  there, and gets its line in the test that goes through all of them
+  (`whatAnotherPageHasWrittenIsNewsOnceAndWhatIsWrittenHereIsNone`).
+- What a part of the app reads at the start and keeps in mind is read again
+  when another page has written (`RoutineEngine.reread`). Better is to keep
+  nothing: the store hands out a parsed value for as long as its text is the
+  same.
+
 ## Building v2
 
 ```

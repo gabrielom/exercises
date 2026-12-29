@@ -148,7 +148,7 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
      */
     fun reportData() {
         val trouble = app.trouble()?.let { JsonString(it).toString() } ?: "null"
-        val now = "{\"followedAt\":${app.preview.followedAt() ?: "null"},\"trouble\":$trouble," +
+        val now = "{\"followedAt\":${app.preview?.followedAt() ?: "null"},\"trouble\":$trouble," +
             "\"failedWrites\":${app.store.failedWrites.value.size}}"
         if (now == dataReported) return
         dataReported = now

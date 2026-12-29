@@ -1,5 +1,5 @@
 // Cache-first app-shell service worker. Bump VERSION on every deploy.
-const VERSION = "exercises-v100";
+const VERSION = "exercises-v101";
 
 // Every cache this app has ever made is named "exercises-v<number>". The name
 // matters twice over: Cache Storage is shared by every site on this origin

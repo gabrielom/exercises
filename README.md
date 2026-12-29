@@ -11,6 +11,7 @@ hamstrings · front split · pancake & glutes) — built from the
 **Live:** https://gabrielom.github.io/exercises/ · **Plan:** [PLAN.html](https://gabrielom.github.io/exercises/PLAN.html)
 
 - All data stays on your device (`localStorage`), with JSON export/import backup.
+  An import adds to what is there and never takes anything away.
 - **Cross-device sync (optional):** History → Sync. Create a **classic** GitHub
   personal access token with only the `gist` scope and paste it once per device;
   the app stores your history in a private gist and union-merges on every sync
@@ -22,7 +23,7 @@ hamstrings · front split · pancake & glutes) — built from the
 ## Two versions: classic 1.99 and the v2 preview
 
 The app described above is the **classic** version. It used to count builds
-(v99); it is now **1.99**, build 100, and stays the app in daily use.
+(v99); it is now **1.99**, build 101, and stays the app in daily use.
 
 **v2** is a rewrite in Kotlin Multiplatform and WebAssembly, built milestone by
 milestone from the roadmap. It lives beside the classic app at

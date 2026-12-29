@@ -84,8 +84,9 @@ async function next(context, server) {
 }
 const update = page => page.evaluate(() => globalThis.__exv2.update);
 // WebKit writes to the console what it did not hand to a page, as an error of the page's script
-// (WebCore, ThreadableLoader.cpp, logError). It is the same thing that the page was told.
-const own = (seen, ...hosts) => seen.errors.filter(text => !hosts.some(host => text.startsWith(`Fetch API cannot load ${host.origin}`.replace(':', ': '))));
+// (WebCore, ThreadableLoader.cpp, logError). It is the same thing that the page was told. The test
+// runner takes what stands before the first colon for the error's name, and a slash gets lost by it.
+const own = (seen, ...hosts) => seen.errors.filter(text => !hosts.some(host => text.startsWith('Fetch API cannot load ' + host.origin.replace('://', ': /') + '/')));
 
 test('the app\'s own address is gone: the next build comes from another one, and starts with no network at all', async ({ context, page, server, mirror, lists, seen }) => {
   const key = newKey(), silent = await mirror(), good = await mirror();

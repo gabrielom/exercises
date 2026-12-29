@@ -47,7 +47,7 @@ const WORDS = {
 
 test('every word the shell has for what came of a look is one the app knows, and a word it does not know is no answer', async ({ page, server, seen }) => {
   const shell = fs.readFileSync(path.join(REPO, 'shell', 'boot.js'), 'utf8');
-  const looking = /\nasync function lookForUpdate\(\) \{[\s\S]*?\n\}\n/.exec(shell)[0];
+  const looking = /\nasync function lookForUpdate\([^)]*\) \{[\s\S]*?\n\}\n/.exec(shell)[0];
   expect(new Set([...looking.matchAll(/\b(?:return |done\()"(\w+)"/g)].map(m => m[1])), 'the words in shell/boot.js').toEqual(new Set(Object.keys(WORDS)));
 
   await open(page, server);

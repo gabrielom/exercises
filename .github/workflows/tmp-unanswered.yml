@@ -1,0 +1,32 @@
+name: an experiment
+
+# Gone again after it: how often does WebKit's test browser leave a question
+# to a cache unanswered (tests/v2/unanswered.tmp.cjs)?
+
+on:
+  push:
+    paths:
+      - '.github/workflows/tmp-unanswered.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  ask:
+    name: Ask WebKit many times
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the test runner and the browser
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit
+      - name: Ask
+        working-directory: tests
+        run: npx playwright test -c unanswered.config.cjs --project webkit --repeat-each 12 --workers 2

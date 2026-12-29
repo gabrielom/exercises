@@ -22,7 +22,7 @@ installed app, and a switch leads from one to the other.
 | M5 | History, settings, sync | The History screen is drawn in Compose: the three numbers, the calendar with its own scroll, the days with their chips, the day that is open with its exercises, the weight changes, the sheet of an exercise, and the row that is pulled aside to delete, with its Undo. In the built app it is compared with the classic app's own page thing by thing, in windows of many sizes, in light and in dark, in English, Portuguese and German, and under real fingers. It stands on rules in the core that agree with the classic app on 1,000 generated cases and on the real page in Chromium, and the days and numbers are written in the device's own language. Settings are drawn and compared in the same way: export and import, the two resets with a question of the app's own before each, the themes, and what the app says of itself, with the look for a newer build and the way to the classic app. Sync through the gist asks GitHub what the classic app asks, to the character, and has its card in Settings. The preview joins the classic app's gist at one tap there, and never by itself. No device has run any of it yet. | [M5.md](M5.md) |
 | M6 | Cutover | The rules for the data are written in the core: what was logged in the preview gets into the classic app's data and nothing that is there is lost by it, and the two apps live on one set of data from then on. No build does it yet: it waits for two weeks of daily use on the devices, and for the owner's word on how the switch is made. | [M6.md](M6.md) |
 | M7 | Feel | The rules are written, in the core and for the browser: what to train today, the summary at the end of a list, the weeks in a row, the keyboard, a palette to find anything by typing, links to an exercise or a day, and a note at Done. The Diagnostics screen has the haptics experiment, which waits for an iPhone. No screen draws the new things yet. The motion pass belongs to the screens and is open. | [M7.md](M7.md) |
-| M8 | Portable, content-addressed | Not started | |
+| M8 | Portable, content-addressed | Everything that needs no account and no wallet is written and tested: a release out of a tag, with the whole site as one zip that runs from any host for plain files or from Python's own server with no internet, the same folder as one IPFS file with its address, the source with its history, and their hashes. Nothing has been released yet. Pins, an extra mirror and a copy on Nostr wait for the owner's decisions. | [M8.md](M8.md) |
 | M9 | Names, signed updates | Not started | |
 | M10 | Sync without a vendor | Not started | |
 | M11 | Native targets | Optional | |
@@ -75,6 +75,8 @@ Also decided on 17 December 2026:
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |
 | `tools/budget.mjs` | Holds a build to the roadmap's size budget. |
 | `tools/glyphs.mjs` | Holds every text the app can show to the font the app brings along. |
+| `tools/release.mjs`, `tools/cid.mjs` | Make a release: the site as a folder that runs anywhere, and that folder's address on IPFS. |
+| `THIRD-PARTY.txt` | Whose work is in v2, and their licences. |
 | `tools/thumbnails.mjs`, `img/thumb/` | The small copy of each figure that the grid shows, and what makes it. |
 | `tools/diff-gen.mjs`, `tools/diff/` | Run the classic app's own code on generated cases and write down what it does, for the core's tests. |
 | `tools/gen-catalog.mjs` | Writes the core's catalog from the classic app's `js/data.js`. |

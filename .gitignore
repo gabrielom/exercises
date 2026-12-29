@@ -13,3 +13,6 @@ build/
 # What the browser tests leave behind (tests/playwright.config.cjs).
 tests/test-results/
 tests/playwright-report/
+
+# What tools/release.mjs makes when it is not told where to.
+release/

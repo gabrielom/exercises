@@ -43,6 +43,10 @@ on:
       # The texts the app writes, and what holds them to its font.
       - 'tools/glyphs.mjs'
       - 'js/data.js'
+      # What a release is made with: a browser runs the app from one (tests/v2/release.spec.cjs).
+      - 'tools/cid.mjs'
+      - 'tools/release.mjs'
+      - 'THIRD-PARTY.txt'
       - '.github/workflows/v2-build.yml'
   workflow_dispatch:
 

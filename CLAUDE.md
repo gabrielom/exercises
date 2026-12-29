@@ -974,6 +974,35 @@ Ten more, learned in milestone 7:
   written (`probe.import-object.mjs`). A mistake can be planted there without
   building anything, and the browser tests then take ten seconds.
 
+Eight more, learned in milestone 8:
+
+- A tag that begins with `v` publishes a release, and a release is public. No
+  tag is pushed before the owner has said so.
+- A release holds what the two apps ask their host for (`site` in
+  `tools/release.mjs`): the list in the classic app's worker (`SHELL`) and what
+  `v2/release.json` lists. A file that an app starts to ask for goes on one of
+  the two lists. The browser test of the release fails at a request that finds
+  nothing (`tests/v2/release.spec.cjs`).
+- The folder of a release has one address, whoever makes it and whenever. So
+  nothing goes into it that is not the site's: no date, no commit, not the
+  address itself. `README.txt` in it is the same in every release.
+- How a folder gets its address is a format of others (`unixfs-v1-2025`), and
+  `tools/cid.mjs` keeps to it. The addresses in `tests/release.test.mjs` were
+  said by another program: a change that moves one of them is wrong.
+- New drawing code (`v2/app/skiko.*.wasm`, with a new Compose) can bring other
+  people's work along. `THIRD-PARTY.txt` names the one it was written for, and
+  there is no release with another until somebody has looked
+  (`docs/rewrite/M8.md`, "Whose work is in v2").
+- v2 gets its modules from its own worker, which says what kind of file each
+  is. That is why it starts from a host that knows no `.mjs` and no `.wasm`.
+  Nothing of the app is loaded before the worker answers for the page.
+- Two lists of files with their bytes are not compared with `deepEqual`: when
+  they differ, the test runner writes out megabytes and runs out of memory.
+  Compare a line for each file, with its length and its hash (`listed`).
+- Headless Chromium calls every page fit to be installed
+  (`Page.getInstallabilityErrors`), also one without a manifest. A test asks for
+  the manifest and for the real sizes of the icons.
+
 ## Building v2
 
 ```
@@ -1001,6 +1030,14 @@ workflow and by nothing else. To run the tests of the screens
 (`real`, `routine`, `history`, `settings` and `sync.spec.cjs` in `tests/v2/`) on a
 change before it is pushed, assemble into `v2/`, run the tests, and put the
 folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
+
+A release, from a checkout with nothing changed in it and with its whole
+history (`docs/rewrite/M8.md`):
+
+```
+node tools/release.mjs            # writes release/: the zip, the IPFS file, the source, their hashes and the notes
+node tools/cid.mjs <a folder>     # the address of a folder, a file, or what is in a .car file
+```
 
 A new Gradle module is a new entry in the npm lock file
 (`kotlin-js-store/wasm/package-lock.json`), which names every module and its
@@ -1056,11 +1093,17 @@ on GitHub:
 playwright test -c tests --project chromium platform network host fields
 ```
 
-The tests of the screens (`real`, `routine`, `history`, `settings` and
-`sync.spec.cjs` in `tests/v2/`) and `tests/v2/numbers.spec.cjs` run the built
-app committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
-milestone 0 shipped it: the tests install it and then update to today's. Do
-not change it.
+The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`
+and `keys.spec.cjs` in `tests/v2/`), `numbers.spec.cjs` and
+`release.spec.cjs` run the built app committed in `v2/`, in Chromium only.
+`tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests install
+it and then update to today's. Do not change it.
+
+What a release is made with, without a browser (Node, git and Python 3):
+
+```
+node --test tests/release.test.mjs
+```
 
 The classic app, as plain scripts against a server started by hand:
 

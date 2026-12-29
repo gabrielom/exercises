@@ -37,7 +37,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, mute = false, talks = [], closed = false, slow = 0, slowed = '', tamper = '', drop = '', refuse = '', connect = '', untyped = false;
+let dead = false, mute = false, closed = false, slow = 0, slowed = '', tamper = '', drop = '', refuse = '', connect = '', untyped = false;
 const log = [];
 // For a test that failed: what arrived last and when, whoever has read the log since.
 const recent = [];
@@ -95,7 +95,6 @@ const server = http.createServer((req, res) => {
   }
   if (u.pathname === '/__mute') {
     mute = q('on') === '1';
-    talks = q('but').split(',').filter(Boolean);      // for one experiment: these are answered all the same
     if (!mute) for (const socket of waiting.splice(0)) socket.destroy();
     res.end(String(mute));
     return;
@@ -109,7 +108,7 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__connect') { connect = q('to'); res.end(connect); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
   if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
-  if (mute && !talks.some(end => u.pathname.endsWith(end))) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); waiting.push(req.socket); return; }
+  if (mute) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); waiting.push(req.socket); return; }
   if (!closed) res.setHeader('access-control-allow-origin', '*');
   if (refuse && u.pathname.endsWith(refuse)) {
     // An answer, and the connection stays as it is. To cut it for this one

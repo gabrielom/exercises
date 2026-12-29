@@ -75,10 +75,12 @@ async function running(page, server, A) {
   await started(page);
   await settled(page);
 }
-// The next launch, in a window of its own, with the app's own address gone.
+// The next launch, in a window of its own, with the app's own address gone. What is waited for is the
+// app, and not the word of the browser that the page has loaded: where that address takes a request
+// and never answers, WebKit holds that word back for as long as the manifest does not come.
 async function next(context, server) {
   const page = await context.newPage();
-  await page.goto(server.v2);
+  await page.goto(server.v2, { waitUntil: 'commit' });
   await started(page);
   return page;
 }

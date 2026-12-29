@@ -863,7 +863,7 @@ Eight more, learned in milestone 8:
   (`Page.getInstallabilityErrors`), also one without a manifest. A test asks for
   the manifest and for the real sizes of the icons.
 
-Eight more, learned in milestone 9:
+Ten more, learned in milestone 9:
 
 - What a build trusts comes with it: the keys and the other addresses in
   `shell/elsewhere.js`. A device takes the next build on the word of a key that
@@ -892,6 +892,11 @@ Eight more, learned in milestone 9:
   `tests/v2/elsewhere.spec.cjs`, each a server of its own on a free port, and
   builds that know them from a copy of `shell/` with the lists filled in
   (`shellWith` in `tests/signing.cjs`).
+- A test that opens a page while the app's own address is silent (`/__mute`)
+  waits for the app and not for the page's `load` (`waitUntil: 'commit'`, then
+  `started`). WebKit holds `load` back until the manifest has come.
+- A change to `shell/boot.js` is tried with the platform module's tests as
+  well (`host.spec.cjs`): one of them reads a function out of that file.
 
 ## Building v2
 

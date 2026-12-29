@@ -857,7 +857,9 @@ Forty-five more, learned in milestone 5:
   policy names it for as long as the test runs (`/__connect` in
   `tests/server.mjs`). The test runner's `bypassCSP` does not put a policy
   aside in WebKit, where the network's process asks it again. That the policy
-  decides has its own test.
+  decides has its own test. What one page stores reaches another page of the
+  same browser a moment later, in WebKit: a test reads it in the page that has
+  written it, or waits until the two say the same.
 - What stands under "About" is asked of what the app runs in (`Host`, which
   `BrowserHost` asks of the shell), and is the one part of Settings that is
   never out of date (`Settings.about`). `BrowserHost` knows the shell's words

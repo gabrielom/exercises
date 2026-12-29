@@ -177,6 +177,9 @@ const js_code = {
             d.setFullYear(year, month - 1, day);
             return d.getTime();
         })(),
+    'exercises.platform.jsNewId' : () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    'exercises.platform.jsUserAgent' : () => String(globalThis.navigator.userAgent || ''),
+    'exercises.platform.jsMaxTouchPoints' : () => (globalThis.navigator.maxTouchPoints | 0),
     'exercises.platform.jsEvery' : (ms, block) => setInterval(() => { block(); }, ms),
     'exercises.platform.jsStop' : (id) => clearInterval(id),
     'exercises.platform.jsNewContext' : () => (() => {

@@ -33,8 +33,6 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.Placeholder
@@ -48,7 +46,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.unit.toSize
 import exercises.core.NoSync
 import exercises.core.Settings
 import exercises.core.SettingsWords
@@ -211,7 +208,7 @@ private fun TokenAndConnect(session: Session, connecting: Boolean, look: Look, f
                     style = look.type.syncAsks, softWrap = false, maxLines = 1,
                 )
             }
-            Laid(token.field, session, Modifier.fillMaxSize())
+            LaidInSettings(token.field, session, Modifier.fillMaxSize())
         }
         Pill(if (connecting) SettingsWords.CONNECTING else SettingsWords.CONNECT, look, PillOn.TINT, Modifier.fillMaxHeight(), idle = connecting) {
             session.app.settings.connect(token.field.text)
@@ -286,7 +283,7 @@ private fun SetupCode(session: Session, settings: Settings, code: String, look: 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Fine(SettingsWords.CODE_HELP, look)
         // As high as the browser needs it for the code, in letters that only the browser has.
-        Laid(
+        LaidInSettings(
             text, session,
             Modifier
                 .lined(c.bg, c.lineStrong, 1.dp, 10.dp)
@@ -302,56 +299,15 @@ private fun SetupCode(session: Session, settings: Settings, code: String, look: 
     }
 }
 
-// ————— the browser's own —————
-
-/** The element of the page that the app draws in, by its name. */
-internal const val PAGE = "app"
-
 /**
- * Keeps the place of an element of the page that lies over the canvas, and
- * keeps the element there while the page is scrolled. What is drawn over it,
- * which is the bar at the foot and the message, is cut out of it, and while a
- * question lies over the screen it is not there. It goes when this does.
+ * An element of the page over what Settings draw. The bar at the foot and the
+ * message are drawn over it, and while a question or the list to find things
+ * in lies over the screen it is not there.
  */
 @Composable
-private fun Laid(element: OverTheCanvas, session: Session, modifier: Modifier) {
-    val density = LocalDensity.current.density
+private fun LaidInSettings(element: OverTheCanvas, session: Session, modifier: Modifier) {
     val asked by session.app.settings.questions.state.collectAsState()
+    val finding by session.app.palette.state.collectAsState()
     val message by session.app.toast.state.collectAsState()
-    val hidden = asked != null
-    val covers = listOfNotNull(session.barAt, session.messageAt.takeIf { message != null })
-    val place = remember(element) { Place(element) }
-    SideEffect { place.put(hidden, covers, density) }
-    DisposableEffect(element) { onDispose { element.remove() } }
-    // Told in the frame that moves it, so that the element moves with what is drawn around it.
-    Spacer(modifier.onGloballyPositioned { place.moved(Rect(it.positionInRoot(), it.size.toSize())) })
-}
-
-private class Place(private val element: OverTheCanvas) {
-    private var at: Rect? = null
-    private var hidden = false
-    private var covers = emptyList<Rect>()
-    private var density = 1f
-
-    fun put(hidden: Boolean, covers: List<Rect>, density: Float) {
-        this.hidden = hidden
-        this.covers = covers
-        this.density = density
-        put()
-    }
-
-    fun moved(to: Rect) {
-        at = to
-        put()
-    }
-
-    private fun put() {
-        val at = at
-        if (at == null || hidden) return element.hide()
-        fun points(pixels: Float) = pixels / density.toDouble()
-        element.place(
-            points(at.left), points(at.top), points(at.width), points(at.height),
-            covers.map { OverTheCanvas.Cover(points(it.left), points(it.top), points(it.right), points(it.bottom)) },
-        )
-    }
+    Laid(element, modifier, hidden = asked != null || finding != null, covers = listOfNotNull(session.barAt, session.messageAt.takeIf { message != null }))
 }

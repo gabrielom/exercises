@@ -197,6 +197,14 @@ internal class Type(family: FontFamily, c: Palette) {
     val upName = base.copy(fontSize = 12.5.sp, lineHeight = 21.sp)
     val upChange = upName.copy(color = c.accentDark, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
 
+    // The list to find things in, which is v2's own as well (PaletteScreen.kt). The field's letters are the browser's, as large as what it asks for.
+    val findAsks = base.copy(color = c.muted, fontSize = 16.sp, lineHeight = 24.sp)
+    val findName = base.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+    val findAbout = base.copy(color = c.muted2, fontSize = 12.sp, lineHeight = 16.sp)
+    val findNothing = base.copy(color = c.muted2, fontSize = 14.sp, lineHeight = 20.sp)
+    val keyCap = base.copy(color = c.muted2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, lineHeight = 15.sp)
+    val keySays = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 17.sp)
+
     val tab = base.copy(color = c.muted2)
     val tabOn = base.copy(fontWeight = FontWeight.SemiBold)
     val toast = base.copy(color = c.toastInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

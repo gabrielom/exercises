@@ -634,8 +634,10 @@ Nineteen more, learned in milestone 4:
   tested at three and on a page that is shown a tenth larger as well.
 - The Routine screen's tests (`tests/v2/routine.spec.cjs`) have the classic
   app's page write in the app's own font (`inTheAppsFont`), and then compare
-  every line whole. So does what the app has the browser write over its canvas:
-  a machine can have that typeface among its own, and GitHub's has not. Chromium is started for that with letters as the font has
+  every line whole. What the app has the browser write over its canvas is in
+  that font by itself (`BrowserField`). A machine can have the typeface among
+  its own, as the cloud sandbox has, and GitHub's has not. Chromium is started
+  for that with letters as the font has
   them (`tests/playwright.config.cjs`): by itself it makes each as wide as a
   whole number of pixels, and on GitHub's machine draws it with coloured
   edges. The two pages are read just before half a second and just

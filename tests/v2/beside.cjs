@@ -174,7 +174,6 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
   const { beside, appTop } = await classicBeside(context, page, server);
   if (dark) await beside.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await inTheAppsFont(beside, build);
-  await inTheAppsFont(page, build, '#app input');
   await beside.evaluate(giveWords);
   await stopTheClock(context, page);
   const go = ms => context.clock.runFor(ms), classicPage = () => beside.evaluate(read);

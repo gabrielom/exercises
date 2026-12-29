@@ -28,7 +28,8 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * The small pictures of the grid, and of the row of what comes next.
+ * The small pictures of the grid, of the row of what comes next, and of the
+ * list to find things in.
  *
  * Each is decoded exactly as large as its place on the screen. So a pixel of
  * the picture is a pixel of the screen, and none is passed over or stretched
@@ -44,6 +45,10 @@ import kotlin.math.roundToInt
  * frames, and the scrolling does not wait for them. The files themselves are
  * small and are kept as they came (0.8 MB for all of them), so a picture that
  * was let go is not fetched again.
+ *
+ * A picture goes by the name of its exercise. One that is on the screen a
+ * second time and much smaller, in the list that lies over the grid, is a
+ * picture of its own, by the name that [inAList] gives it.
  */
 internal class Thumbs {
     private val base = Shell.thumbBase()
@@ -51,7 +56,7 @@ internal class Thumbs {
     private val figureBase = Shell.figureBase()
     private val figures = Shell.figures()
 
-    /** Decoded pictures by exercise. A tile reads its own entry and is drawn again when that changes. */
+    /** Decoded pictures by their names. A tile reads its own entry and is drawn again when that changes. */
     private val pictures = mutableStateMapOf<String, ImageBitmap>()
 
     /** The files as they came, by exercise. */
@@ -61,10 +66,10 @@ internal class Thumbs {
     /** How large the file of an exercise holds its picture, for those that were decoded. */
     private val whole = HashMap<String, Int>()
 
-    /** The exercises whose tiles are on the screen now, or about to be, each with how large the tile draws it: pixels a side. */
+    /** The pictures that are on the screen now, or about to be, each with how large it is drawn: pixels a side. */
     private val showing = HashMap<String, Int>()
 
-    /** Every exercise that was ever shown, the one shown last at the end. */
+    /** Every picture that was ever shown, the one shown last at the end. */
     private val order = LinkedHashSet<String>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
 
@@ -73,28 +78,28 @@ internal class Thumbs {
     private var missing = 0
     private var reported = ""
 
-    /** The picture of an exercise, or null while there is none to draw. It can be of another size for a moment, when the tile has just changed its own. */
-    fun picture(exercise: String): ImageBitmap? = pictures[exercise]
+    /** The picture of this name, or null while there is none to draw. It can be of another size for a moment, when the tile has just changed its own. */
+    fun picture(name: String): ImageBitmap? = pictures[name]
 
-    /** A tile of this exercise is on the screen, or the grid is getting it ready, and its figure is to be [side] pixels large there. */
-    fun shows(exercise: String, side: Int) {
+    /** A tile with this picture is on the screen, or the grid is getting it ready, and it is to be [side] pixels large there. */
+    fun shows(name: String, side: Int) {
         if (side <= 0) return
-        showing[exercise] = side
-        order.remove(exercise)
-        order += exercise
-        if (!fits(exercise)) wake.trySend(Unit)
+        showing[name] = side
+        order.remove(name)
+        order += name
+        if (!fits(name)) wake.trySend(Unit)
     }
 
     /** Whether the picture that is held is the one to draw: as large as its place, or as large as the file has it. */
-    private fun fits(exercise: String): Boolean {
-        val held = pictures[exercise]?.width ?: return false
-        val side = showing[exercise] ?: return true
-        return held == side || held < side && held == whole[exercise]
+    private fun fits(name: String): Boolean {
+        val held = pictures[name]?.width ?: return false
+        val side = showing[name] ?: return true
+        return held == side || held < side && held == whole[exerciseOf(name)]
     }
 
     /** The tile has left the screen. Its picture stays for a while, in case it comes back. */
-    fun hides(exercise: String) {
-        showing -= exercise
+    fun hides(name: String) {
+        showing -= name
     }
 
     /** Where the picture of an exercise is, or null if this build has none. */
@@ -115,7 +120,8 @@ internal class Thumbs {
      */
     suspend fun serve(): Unit = coroutineScope {
         while (true) {
-            for (exercise in showing.keys) {
+            for (name in showing.keys) {
+                val exercise = exerciseOf(name)
                 if (exercise in files || exercise in fetching) continue
                 val address = address(exercise) ?: continue
                 fetching += exercise
@@ -124,11 +130,11 @@ internal class Thumbs {
                     fetching -= exercise
                     if (bytes == null) missing++ else files[exercise] = bytes
                     // A file that could not be had is asked for again when its tile next comes into view.
-                    if (bytes == null) showing -= exercise
+                    if (bytes == null) showing.keys.removeAll { exerciseOf(it) == exercise }
                     wake.trySend(Unit)
                 }
             }
-            val next = order.lastOrNull { it in showing && it in files && !fits(it) }
+            val next = order.lastOrNull { it in showing && exerciseOf(it) in files && !fits(it) }
             if (next == null) {
                 if (fetching.isEmpty()) report()
                 wake.receive()
@@ -140,12 +146,13 @@ internal class Thumbs {
         }
     }
 
-    private fun decode(exercise: String) {
+    private fun decode(name: String) {
+        val exercise = exerciseOf(name)
         val bytes = files[exercise] ?: return
-        val side = showing[exercise] ?: return
+        val side = showing[name] ?: return
         val before = Shell.sinceStartMs()
         try {
-            pictures[exercise] = Data.makeFromBytes(bytes).use { data ->
+            pictures[name] = Data.makeFromBytes(bytes).use { data ->
                 Codec.makeFromData(data).use { file ->
                     whole[exercise] = file.size.x
                     file.square(min(side, file.size.x))
@@ -157,7 +164,7 @@ internal class Thumbs {
         } catch (e: Throwable) {
             // Not a picture: without this the same bytes would be tried at every frame.
             files.remove(exercise)
-            showing -= exercise
+            showing -= name
             missing++
         }
         decodeMs += Shell.sinceStartMs() - before
@@ -182,8 +189,8 @@ internal class Thumbs {
         var pixels = pictures.values.sumOf { it.width * it.height }
         val oldest = order.iterator()
         while (pixels > MOST_PIXELS && oldest.hasNext()) {
-            val exercise = oldest.next()
-            if (exercise !in showing) pictures.remove(exercise)?.let { pixels -= it.width * it.height }
+            val name = oldest.next()
+            if (name !in showing) pictures.remove(name)?.let { pixels -= it.width * it.height }
         }
     }
 
@@ -201,6 +208,12 @@ internal class Thumbs {
     companion object {
         /** 32 MB of decoded pictures are kept: five screens of a phone, three of a tablet. */
         const val MOST_PIXELS = 8_000_000
+
+        /** No exercise is called that. */
+        private const val LISTED = " listed"
+
+        fun inAList(exercise: String): String = exercise + LISTED
+        private fun exerciseOf(name: String): String = name.removeSuffix(LISTED)
     }
 }
 
@@ -209,12 +222,14 @@ internal class Thumbs {
  * decoded for. Whoever shows it says when it has gone ([Thumbs.hides]). It
  * says nothing that the name under it does not say, so a screen reader is not
  * told of it.
+ *
+ * @param name the exercise, or what [Thumbs.inAList] makes of it
  */
 @Composable
-internal fun Thumb(exercise: String, thumbs: Thumbs, modifier: Modifier) {
+internal fun Thumb(name: String, thumbs: Thumbs, modifier: Modifier) {
     Spacer(
         modifier
-            .onSizeChanged { thumbs.shows(exercise, min(it.width, it.height)) }
-            .drawBehind { thumbs.picture(exercise)?.let { drawPicture(it) } },
+            .onSizeChanged { thumbs.shows(name, min(it.width, it.height)) }
+            .drawBehind { thumbs.picture(name)?.let { drawPicture(it) } },
     )
 }

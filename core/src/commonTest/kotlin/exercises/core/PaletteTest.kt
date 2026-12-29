@@ -266,11 +266,15 @@ class PaletteTest {
 
     // ————— going there —————
 
-    /** Chooses the line of this name, as a tap on it does. */
+    /** Chooses the line of this name, as a tap on it does. It leads to the screen whose sign it has. */
     private fun go(name: String, about: String? = null) {
         assertTrue(app.palette.open(), "it does not come on for \"$name\"")
-        palette.choose(now.items.indexOfFirst { it.name == name && (about == null || it.about == about) }.also { assertTrue(it >= 0, name) })
+        val at = now.items.indexOfFirst { it.name == name && (about == null || it.about == about) }.also { assertTrue(it >= 0, name) }
+        val line = now.items[at]
+        palette.choose(at)
         assertNull(palette.state.value, "it goes")
+        val shows = if (app.history.page.value is SettingsPage) Places.SETTINGS else app.screens.state.value.tab
+        assertEquals(line.screen, if (line.exercise == null) shows else Screens.EXERCISES, name)
     }
 
     @Test fun everyLineLeadsWhereItSays() {

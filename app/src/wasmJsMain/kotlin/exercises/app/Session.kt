@@ -11,6 +11,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Rect
 import exercises.core.App
 import exercises.core.Clock
+import exercises.core.KeyPress
+import exercises.core.Keys
 import exercises.core.RoutineEngine
 import exercises.core.Screens
 import exercises.core.ScrollMemory
@@ -88,6 +90,20 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         if (measuring) return
         effects.sound.prime()
         app.today.startCorpo()
+    }
+
+    /** A tap on a line of the list to find things in. It can lead to an exercise, and so to a chime, like a tap on a tile ([open]). */
+    fun goTo(line: Int) {
+        if (measuring) return
+        effects.sound.prime()
+        app.palette.choose(line)
+    }
+
+    /** A key of a keyboard, which is a touch to a browser as well: the Enter that leads from the list to find things in to an exercise is what [goTo] is. */
+    fun key(press: KeyPress): Boolean {
+        if (measuring) return false
+        if (press.key == Keys.ENTER && app.palette.state.value != null) effects.sound.prime()
+        return app.keyboard(press)
     }
 
     /** How far the Routine screen is scrolled. Its three pages have one place between them, as in the classic app. */

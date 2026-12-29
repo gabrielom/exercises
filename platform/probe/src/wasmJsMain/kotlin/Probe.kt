@@ -356,8 +356,19 @@ fun main() {
                 "tick.count" -> ticks.toString()
 
                 // An element over what the app draws, in the element of the page that `b` names: a field, one for a secret, or the text behind that name.
-                "over.field" -> { laid[a] = BrowserField(b, "The name of $a", secret = false, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
-                "over.secret" -> { laid[a] = BrowserField(b, "The name of $a", secret = true, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
+                // Behind the element's name a field can be given the keys that the app takes of what is typed there.
+                "over.field", "over.secret" -> {
+                    val (within, takes) = b.split(' ').let { it[0] to it.drop(1) }
+                    laid[a] = BrowserField(
+                        within, "The name of $a", secret = what == "over.secret", STYLE,
+                        onText = { fieldsSaid.add("$a: text") },
+                        onKeyboard = { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") },
+                        onKey = { key, held -> (key in takes).also { if (takes.isNotEmpty()) fieldsSaid.add("$a: $key" + (if (held) ", held" else "") + if (it) ", taken" else "") } },
+                    )
+                    ""
+                }
+                "over.write" -> { (laid[a] as BrowserField).text = b; "" }
+                "over.focus" -> { (laid[a] as BrowserField).focus(); "" }
                 "over.text" -> { laid[a] = BrowserText(b.substringBefore(' '), b.substringAfter(' '), STYLE); "" }
                 // `b` holds four numbers, left, top, width and height, and then four for each thing that lies over it, left, top, right and bottom.
                 "over.place" -> {

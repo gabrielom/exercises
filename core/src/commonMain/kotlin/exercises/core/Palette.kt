@@ -21,6 +21,8 @@ class PaletteItem internal constructor(
     val about: String,
     /** The exercise it is, whose figure can stand beside it, or null for everything else. */
     val exercise: Exercise?,
+    /** Where it leads to, for the sign that stands beside what has no figure: one of [Screens.TABS], or [Places.SETTINGS]. */
+    val screen: String,
     /** What it can be found by besides these: its name in Portuguese. */
     also: String = "",
     internal val go: () -> Unit,
@@ -99,23 +101,23 @@ class Palette internal constructor(private val places: Places, private val today
 
     private val fixed: List<PaletteItem> by lazy {
         val screens = Screens.TABS.map { tab ->
-            if (tab == Screens.EXERCISES) PaletteItem(PaletteWords.EVERYTHING, PaletteWords.SCREEN, null, Screens.TAB_NAMES.getValue(tab)) { places.category(Screens.ALL) }
-            else PaletteItem(Screens.TAB_NAMES.getValue(tab), PaletteWords.SCREEN, null) { places.screen(tab) }
-        } + PaletteItem(PaletteWords.SETTINGS, PaletteWords.SCREEN, null) { places.settings() }
+            if (tab == Screens.EXERCISES) PaletteItem(PaletteWords.EVERYTHING, PaletteWords.SCREEN, null, tab, Screens.TAB_NAMES.getValue(tab)) { places.category(Screens.ALL) }
+            else PaletteItem(Screens.TAB_NAMES.getValue(tab), PaletteWords.SCREEN, null, tab) { places.screen(tab) }
+        } + PaletteItem(PaletteWords.SETTINGS, PaletteWords.SCREEN, null, Places.SETTINGS) { places.settings() }
         val groups = Catalog.categories.flatMap { (category, name) ->
-            listOf(PaletteItem(name, PaletteWords.SCREEN, null) { places.category(category) }) +
+            listOf(PaletteItem(name, PaletteWords.SCREEN, null, Screens.EXERCISES) { places.category(category) }) +
                 Catalog.groupsOf(category).orEmpty().map { (group, label) ->
                     val about = if (category == "gym") "$name · ${Catalog.groupFocus[group].orEmpty()}" else name
-                    PaletteItem(label, about, null) { places.group(category, group) }
+                    PaletteItem(label, about, null, Screens.EXERCISES) { places.group(category, group) }
                 }
         }
         val corpo = Catalog.routine.series.map { series ->
             val (title, blocks) = series.name.split(" · ", limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-            PaletteItem("${Catalog.routine.name} · $title", blocks, null) { places.corpo(series.id) }
+            PaletteItem("${Catalog.routine.name} · $title", blocks, null, Screens.ROUTINE) { places.corpo(series.id) }
         }
         val exercises = Catalog.exercises.map { ex ->
             val group = Catalog.groupsOf(ex.cat)?.get(ex.group)
-            PaletteItem(ex.name, listOfNotNull(Catalog.categories[ex.cat], group).joinToString(" · "), ex, ex.pt.orEmpty()) { places.exercise(ex.id) }
+            PaletteItem(ex.name, listOfNotNull(Catalog.categories[ex.cat], group).joinToString(" · "), ex, Screens.EXERCISES, ex.pt.orEmpty()) { places.exercise(ex.id) }
         }
         screens + groups + corpo + exercises
     }
@@ -127,7 +129,7 @@ class Palette internal constructor(private val places: Places, private val today
     fun open(): Boolean {
         if (!free()) return false
         val plan = today.plan()
-        all = listOfNotNull(plan?.let { PaletteItem(TodayWords.TODAY, it.title, null) { places.today() } }) + fixed
+        all = listOfNotNull(plan?.let { PaletteItem(TodayWords.TODAY, it.title, null, Screens.EXERCISES) { places.today() } }) + fixed
         show("")
         comeOrGone()
         return true

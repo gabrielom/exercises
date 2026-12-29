@@ -2,6 +2,7 @@ package exercises.app
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -86,6 +87,19 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         if (measuring) return
         effects.sound.prime()
         app.routine.tap()
+    }
+
+    /** Where the History screen is scrolled to. */
+    val historyPlace = LazyListState()
+
+    /**
+     * "Open exercise" on the sheet of one: the player takes its place, with
+     * what was trained that day as its list. This is a touch that leads to a
+     * chime, like a tap on a tile ([open]).
+     */
+    fun openFromSheet() {
+        effects.sound.prime()
+        app.history.openExercise()
     }
 
     /**

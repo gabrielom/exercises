@@ -372,7 +372,7 @@ Sixty more, learned in milestone 3:
 - The same commit is the same build on every machine, when it is built from
   nothing: a release's id is made from its files. Kotlin writes the place of
   a source file into the code, as a whole path unless it is told where to
-  count from, which `app/build.gradle.kts` does
+  count from, which the root `build.gradle.kts` does for every module
   (`-Xklib-relative-path-base`). `tools/assemble-v2.mjs` stops at a built
   file that holds the path of the checkout, and says so. A build that
   follows an edit can come out a few hundred bytes different from the same
@@ -475,8 +475,9 @@ Sixty more, learned in milestone 3:
   The keypad is a dialog that is named by its question, and while it, the
   player or the figure's screen is open, nothing under it is told
   (`Root.kt`).
-- A cell of the grid is told to a screen reader only while the grid shows
-  it (`toldOnScreen` in `ExercisesScreen.kt`). Compose 1.13 tells of the
+- A cell of the grid, or a line of the History screen's list, is told to a
+  screen reader only while it is on the screen (`toldOnScreen` in
+  `Told.kt`). Compose 1.13 tells of the
   cells that a grid keeps ready beside the screen as well, each where
   another last stood. 1.14 does not: take `toldOnScreen` out with it.
 - From the player on, a test of the real app has the classic app's own page
@@ -648,15 +649,18 @@ Nineteen more, learned in milestone 4:
   A comparison that fails goes on to the next and writes down what differs as
   two pictures in base64 (`pictures.txt` in the test's folder), which the
   workflow puts into its log. Look at them before a limit is touched.
-- What the tests of the real app share is in `tests/v2/app.cjs`.
+- What the tests of the real app share is in `tests/v2/app.cjs`, and what
+  those share that hold a screen to the classic app's page on one clock and in
+  one font is in `tests/v2/beside.cjs`.
 - Mistakes in `app/` are planted all in one build, each as
   `m(<number>, <right>, <mistake>)` with the number handed over by the test
   (`docs/rewrite/M4.md`, "Would the screen's tests notice a mistake"). A
   build for each takes several times as long. One that nothing notices is
   looked into before a step is written for it: it can be what the app does
-  already.
+  already. Both values are worked out whichever is taken, so a call that is
+  to be left out stands behind `if (m(<number>, true, false))`.
 
-Fourteen more, learned in milestone 5:
+Twenty more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -725,6 +729,31 @@ Fourteen more, learned in milestone 5:
   tap out while the classic app shows the grid under the History tab and the
   core still its page (`covered` in `DiffReplay.kt`). A new kind of tap needs
   that condition too.
+- The History screen in `app/` is a list of lines (`linesOf`), of which only
+  those on the screen are made: two years of weight changes are several
+  hundred. No card of it is ever drawn whole. Each row draws its part of the
+  card (`partOfCard`), and a line is known from one drawing to the next by its
+  `key`, which for a row is made of its `RowId`.
+- Compose makes every line of text a whole number of pixels high, which adds
+  up down a list. Two texts under each other go through `TwoTexts`
+  (`Parts.kt`), which makes them together as high as a browser does.
+- The chips of a day are counted in whole points, as `offsetWidth` counts
+  them, and none is handed over wider than the room of them all: that is how
+  the first one always shows. `Chips.shown` is right about what it is told.
+- Down a list the app may stand up to three points higher than the classic
+  app, and nowhere else. So a test reads the picture of a row, and of all that
+  lies in it, where the app says that the row stands (`within` of a thing,
+  `inItsRow` in `tests/v2/beside.cjs`). A new thing in a row is handed over
+  with the row it is in (`its` in `tests/v2/history.spec.cjs`), or it is
+  looked for in the wrong place.
+- The classic app measures its calendar when it draws the page and at no other
+  moment. After a change of the window a test has its page drawn anew before
+  it compares, by a tap on its own History tab (`drawnAnew`), and does not
+  tap the app, which sees to that by itself.
+- After a finger's pull the classic app takes nothing of the next tap, so a
+  test with real fingers (`fingersOn`) taps the classic app once more than the
+  app. Chromium keeps the first 15 points of a finger's scroll to itself and
+  Compose the first 8: how far a page went is compared with that much room.
 
 ## Building v2
 
@@ -749,9 +778,10 @@ Where Compose can be built, the app is looked at before it is pushed:
 `node tools/assemble-v2.mjs --out <a folder> --quick`, then
 `node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
-workflow and by nothing else. To run `tests/v2/real.spec.cjs` and
-`tests/v2/routine.spec.cjs` on a change before it is pushed, assemble into
-`v2/`, run the tests, and put the folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
+workflow and by nothing else. To run `tests/v2/real.spec.cjs`,
+`tests/v2/routine.spec.cjs` and `tests/v2/history.spec.cjs` on a change before
+it is pushed, assemble into `v2/`, run the tests, and put the folder back
+before committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A new Gradle module is a new entry in the npm lock file
 (`kotlin-js-store/wasm/package-lock.json`), which names every module and its
@@ -807,9 +837,9 @@ on GitHub:
 playwright test -c tests --project chromium platform
 ```
 
-`tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs` and
-`tests/v2/numbers.spec.cjs` run the built app committed in `v2/`, in Chromium
-only. `tests/fixtures/m0/` is the shell as
+`tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs`,
+`tests/v2/history.spec.cjs` and `tests/v2/numbers.spec.cjs` run the built app
+committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
 milestone 0 shipped it: the tests install it and then update to today's. Do
 not change it.
 

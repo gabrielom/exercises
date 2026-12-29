@@ -359,6 +359,35 @@ async function heard(of, send) {
   await send();
   await until(of, count => globalThis.__touchesHeard > count, before, 10000);
 }
+// Fingers on several pages at once, as a touch screen sends them, through the
+// browser's own input. The pages are given with how far down each begins.
+//
+// Every touch tells the browser a time of its own, a second after the one
+// before: a swipe that ended fast would be a flick to Chromium, and it gives
+// no click to the tap after one (tests/chromium-touch.cjs), which the classic
+// app waits for.
+//
+// And every touch is heard by its page before the next thing happens. The
+// browser does not wait for a page to take a move of a finger where the page
+// has no say in what the browser does with it, and the classic app's viewer
+// asks the browser to do nothing with a finger: such a move is handed to the
+// page at the browser's next frame. On a slow machine the viewer was read
+// before that frame, and was as the move before had left it
+// (docs/rewrite/M3.md, "A finger's move that the page had not heard").
+async function fingersOn(context, pages) {
+  const devtools = await Promise.all(pages.map(async ([of, top]) => [await context.newCDPSession(of), top, of]));
+  for (const [of] of pages) await hearsTouches(of);
+  const fingers = new Map();
+  let stamp = Date.now() / 1000;
+  const touch = async (type, points) => {
+    stamp += 1;
+    for (const [session, top, of] of devtools) await heard(of, () => session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y: y + top })), timestamp: stamp }));
+  };
+  const down = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchStart', [...fingers]); };
+  const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
+  const lift = async finger => { const at = fingers.get(finger); fingers.delete(finger); await touch('touchEnd', [[finger, at]]); };
+  return { fingers, devtools, down, move, lift };
+}
 // The classic app's page, written in the font that the app brings along (its
 // two files, and which of them stands for which weight, as the app has it).
 // The classic app writes with the device's own font, which is another one on
@@ -377,8 +406,8 @@ async function inTheAppsFont(beside, build) {
   if (loaded.some(faces => faces !== 1)) throw new Error('the classic app\'s page has not taken the app\'s font: ' + loaded);
 }
 // Everything the app tells a screen reader, in its order: as what, in which
-// words, what is written there, whether it is chosen, and where it stands,
-// from the top of the app's own part of the page.
+// words, what is written there, whether it is chosen or on, and where it
+// stands, from the top of the app's own part of the page.
 const everythingTold = (page, appTop) => page.evaluate(top => {
   const told = [], root = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot).shadowRoot;
   const read = parent => {
@@ -388,8 +417,8 @@ const everythingTold = (page, appTop) => page.evaluate(top => {
       if (written || named) {
         const box = element.getBoundingClientRect();
         told.push({
-          role: element.getAttribute('role') || (element.children.length ? 'group' : 'text'), says: named || written, written,
-          chosen: element.getAttribute('aria-selected'), live: element.getAttribute('aria-live'), box: [box.left, box.top - top, box.width, box.height],
+          role: element.getAttribute('role') || (element.children.length ? 'group' : 'text'), says: (named || written).replace(/\s+/g, ' '), written,
+          chosen: element.getAttribute('aria-selected') ?? element.getAttribute('aria-checked'), live: element.getAttribute('aria-live'), box: [box.left, box.top - top, box.width, box.height],
         });
       }
       read(element);
@@ -411,6 +440,6 @@ module.exports = {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
-  classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, hearsTouches, heard,
+  classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, hearsTouches, heard, fingersOn,
   classicColour, inTheAppsFont, everythingTold, stopTheClock,
 };

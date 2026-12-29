@@ -18,6 +18,9 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.Typeface
 
 // The app draws its text with the font it brings along (shell/fonts/), and
 // asks the device for no other: a font to fall back on is megabytes, from an
@@ -39,6 +42,23 @@ private val drawn: Map<String, Icon> = mapOf(
     "⇄" to Icons.toAndFro,
     "💪" to Icons.flexedArm,
 )
+
+/**
+ * Which characters the app's two font files hold. What the app says itself
+ * is looked at when it is built (tools/glyphs.mjs). What a device writes, a
+ * day or a number in its own language, is looked at here, and is written in
+ * English where the font lacks a letter of it (`orEnglish` in core/).
+ */
+internal object Letters {
+    private var fonts: List<Typeface> = emptyList()
+
+    /** The files as they came. Without them the app can write nothing, and what it is told here makes no difference. */
+    fun areIn(vararg files: ByteArray) {
+        fonts = files.mapNotNull { FontMgr.default.makeFromData(Data.makeFromBytes(it)) }
+    }
+
+    fun has(letter: Char): Boolean = fonts.isNotEmpty() && fonts.all { it.getUTF32Glyph(letter.code).toInt() != 0 }
+}
 
 /** The first `Char` of each character that is drawn: a text that holds none of these is written as it is. */
 private val firsts: Set<Char> = drawn.keys.mapTo(HashSet()) { it[0] }

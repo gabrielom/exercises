@@ -35,7 +35,7 @@ const {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn, LIGHT, DARK, near, rgb,
   pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
-  countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, hearsTouches, heard, classicColour, stopTheClock,
+  countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
 } = require('./app.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
@@ -226,9 +226,13 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   expect.soft(await settledTiles(page), 'and all sub-groups where they were scrolled to').toEqual(left);
   await tap(page, tab(page, 'History'));
   await expect(tab(page, 'History')).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('heading', { name: 'History', exact: true }), 'a screen that is not built yet says so').toHaveCount(1);
-  await expect(said(page, 'Not in the preview yet. It is in the classic app.')).toHaveCount(1);
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('button', { name: /^Today \d+ sets? / }), 'the History screen has what the classic app logged').toHaveCount(1);
   await expect(ticks(page), 'and the grid is not there meanwhile').toHaveCount(0);
+  await tap(page, button(page, 'Settings'));
+  await expect(said(page, 'Not in the preview yet. It is in the classic app.'), 'a screen that is not built yet says so').toHaveCount(1);
+  await tap(page, button(page, 'Back'));
+  await expect(page.getByRole('heading', { name: 'History', exact: true })).toHaveCount(1);
   await tap(page, tab(page, 'Exercises'));
   await expect(tab(page, 'Gym'), 'back on the Exercises screen, on the category it was left on').toHaveAttribute('aria-selected', 'true');
   expect.soft(await settledTiles(page), 'and at the same place').toEqual(left);
@@ -1463,30 +1467,7 @@ async function twoViewers(context, page, server) {
       if (ctrl) await of.keyboard.up('Control');
     }
   };
-  // A finger, as a touch screen sends it, through the browser's own input.
-  // Every touch tells the browser a time of its own, a second after the
-  // one before: a swipe that ended fast would be a flick to Chromium, and
-  // it gives no click to the tap after one (tests/chromium-touch.cjs),
-  // which the classic app's cross and figure wait for.
-  //
-  // And every touch is heard by its page before the next thing happens. The
-  // browser does not wait for a page to take a move of a finger where the
-  // page has no say in what the browser does with it, and the classic app's
-  // viewer asks the browser to do nothing with a finger: such a move is
-  // handed to the page at the browser's next frame. On a slow machine the
-  // viewer was read before that frame, and was as the move before had left
-  // it (docs/rewrite/M3.md, "A finger's move that the page had not heard").
-  const devtools = [[await context.newCDPSession(page), appTop, page], [await context.newCDPSession(beside), 0, beside]];
-  for (const of of [page, beside]) await hearsTouches(of);
-  const fingers = new Map();
-  let stamp = Date.now() / 1000;
-  const touch = async (type, points) => {
-    stamp += 1;
-    for (const [session, top, of] of devtools) await heard(of, () => session.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, [x, y]]) => ({ id, x, y: y + top })), timestamp: stamp }));
-  };
-  const down = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchStart', [...fingers]); };
-  const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
-  const lift = async finger => { const at = fingers.get(finger); fingers.delete(finger); await touch('touchEnd', [[finger, at]]); };
+  const { fingers, devtools, down, move, lift } = await fingersOn(context, [[page, appTop], [beside, 0]]);
   const fingerTap = async (x, y) => { await down(1, x, y); await lift(1); };
   // A finger that presses harder where it is. A phone tells a page of that
   // as a move of no length. Chromium tells a page nothing of it through its

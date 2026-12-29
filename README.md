@@ -34,8 +34,8 @@ https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
 - In v2, **‹ Classic** leads back, and **Diagnostics** has a switch, "Open v2
   when the app starts". If v2 ever fails to start, the app opens the classic
   version again by itself.
-- For now v2 has two of the three screens, Exercises with its player and
-  Routine. History and the settings come next. What you log in v2 stays in
+- For now v2 has the three screens, Exercises with its player, Routine and
+  History. The settings and the sync come next. What you log in v2 stays in
   v2, and what you log in the classic app is taken in at every start of v2.
   v2 changes none of the classic app's data, and it keeps a copy of it on the
   device before a new build first runs.

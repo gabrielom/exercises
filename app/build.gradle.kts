@@ -12,14 +12,6 @@ plugins {
 }
 
 kotlin {
-    // The compiler writes the place of a source file into the app wherever a
-    // property of a private class is handed to a delegate. Without this the
-    // place is the whole path of the checkout, and the same commit is another
-    // build on every machine.
-    compilerOptions {
-        freeCompilerArgs.add("-Xklib-relative-path-base=${rootDir.absolutePath}")
-    }
-
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         outputModuleName = "app"

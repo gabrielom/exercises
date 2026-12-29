@@ -52,6 +52,20 @@ internal object Icons {
     val pause = Icon("", filled = "M7 5h3.6v14H7zM13.4 5H17v14h-3.6z")
     val play = Icon("", filled = "M8 5.5v13l11-6.5z")
 
+    // The History screen's: the gear that opens Settings, the sign at the end of a row, to the right and, where the row is open, down, and the bin.
+    val gear = Icon(
+        circle(12f, 12f, 3.2f) +
+            "M19.4 15a1.6 1.6 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.6 1.6 0 0 0-1.8-.3 1.6 1.6 0 0 0-1 1.5V21" +
+            "a2 2 0 1 1-4 0v-.1A1.6 1.6 0 0 0 9 19.4a1.6 1.6 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1" +
+            "a1.6 1.6 0 0 0 .3-1.8 1.6 1.6 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.6 1.6 0 0 0 4.6 9a1.6 1.6 0 0 0-.3-1.8l-.1-.1" +
+            "a2 2 0 1 1 2.8-2.8l.1.1a1.6 1.6 0 0 0 1.8.3H9a1.6 1.6 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1" +
+            "a1.6 1.6 0 0 0 1 1.5 1.6 1.6 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.6 1.6 0 0 0-.3 1.8V9" +
+            "a1.6 1.6 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.6 1.6 0 0 0-1.5 1z",
+    )
+    val chevron = Icon("M9 5l7 7-7 7", lineWidth = 2.2f)
+    val chevronDown = Icon("M19 9l-7 7-7-7", lineWidth = 2.2f)
+    val bin = Icon("M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v6M14 11v6")
+
     /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
     val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 

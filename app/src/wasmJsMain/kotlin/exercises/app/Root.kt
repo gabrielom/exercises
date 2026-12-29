@@ -57,6 +57,7 @@ private suspend fun loadFonts(): FontFamily {
         Shell.report("app.fontError", "\"${(Files.lastFailure ?: "the build names no font").replace('"', '\'')}\"")
         return FontFamily.Default
     }
+    Letters.areIn(regular, semiBold)
     val family = FontFamily(
         Font("Inter-Regular", regular, FontWeight.Normal),
         Font("Inter-SemiBold", semiBold, FontWeight.SemiBold),
@@ -86,7 +87,7 @@ private class StartMarks {
     }
 }
 
-/** Everything on the app's part of the page: the screen that shows, over it the bar at the foot, the player and the message. */
+/** Everything on the app's part of the page: the screen that shows, over it the bar at the foot, the sheet of an exercise or the player, and the message. */
 @Composable
 internal fun Root(session: Session) {
     // Nothing is drawn until the font is in. The shell's splash is on the screen meanwhile.
@@ -118,6 +119,9 @@ internal fun Root(session: Session) {
     val counting by remember { derivedStateOf { playing.value?.timer?.running == true || live.value?.running == true } }
     // What the bar at the foot holds follows from the screen that shows and from the série that is live, if one is.
     val bar by remember { derivedStateOf { barOf(app, shown.value, live.value) } }
+    val history = app.history.page.collectAsState()
+    val sheet = app.history.sheet.collectAsState()
+    val sheetOpen by remember { derivedStateOf { sheet.value != null } }
     // The viewer's state changes at every frame while a finger moves the figure. Only the viewer reads all of it.
     val viewing = app.viewer.state.collectAsState()
     val viewerOpen by remember { derivedStateOf { viewing.value != null } }
@@ -182,12 +186,12 @@ internal fun Root(session: Session) {
         // The viewer's window is the app's part of the page, and its places are counted from that part's corner.
         LaunchedEffect(width, height) { app.viewer.window(width.value.toDouble(), height.value.toDouble()) }
 
-        // While the player is open, a screen reader is told of the player alone.
-        Box(if (playerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+        // While the player is open, or the sheet of an exercise, a screen reader is told of that alone.
+        Box(if (playerOpen || sheetOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             when (where.tab) {
                 Screens.EXERCISES -> ExercisesScreen(session, where, asked = Triple(revision, writes, session.today), look = look, safeBottom = safeBottom)
                 Screens.ROUTINE -> RoutineScreen(session, routine, look, width = width, height = height, safeBottom = safeBottom)
-                else -> ComingScreen("History", look)
+                else -> HistoryScreen(session, history, look, width = width, safeBottom = safeBottom)
             }
             BottomBar(bar, session, look, shadow = settled, Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)))
         }
@@ -195,8 +199,10 @@ internal fun Root(session: Session) {
         Box(if (viewerOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
             // And while a weight is asked for, of the question alone.
             Box(if (keypadOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
+                // One of the two at a time: "Open exercise" closes the sheet and opens the player.
+                SheetLayer(session, sheet, look, height = height)
                 PlayerLayer(session, playing, look, width = width, height = height, safeBottom = safeBottom)
-                // The message stands over the player as well, as in the classic app.
+                // The message stands over them as well, as in the classic app.
                 ToastView(
                     message, look, still = look.calm || counting,
                     Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),

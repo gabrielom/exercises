@@ -47,7 +47,6 @@ import exercises.core.Keypad
 import exercises.core.KeypadState
 import exercises.core.KeypadWords
 import exercises.core.PlayerWords
-import kotlin.math.floor
 
 // The keypad for a weight that is typed in full: v2's own, where the classic
 // app has the browser ask (`prompt` in js/app.js). What it asks, what its
@@ -276,7 +275,7 @@ private fun Key(say: String, taken: Boolean, keypad: Keypad, look: Look, height:
             }
             .drawBehind {
                 // A line around it, drawn as two fields, one in the other (Kept.kt, `lined`).
-                val line = floor(1.dp.toPx()).coerceAtLeast(1f)
+                val line = border(1.dp)
                 val radius = 14.dp.toPx()
                 drawField(c.line, radius)
                 drawField(

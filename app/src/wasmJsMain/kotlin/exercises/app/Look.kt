@@ -42,8 +42,19 @@ internal class Palette(
     val panelTrack: Color,
     /** What stands on the panel over the figure: which série, which hold, what is left. */
     val panelInk: Color,
-    /** A bar and the ring of the routine where they are not filled. */
+    /** A bar and the ring of the routine where they are not filled, a square of the heat map with nothing on its day, and the line between two rows of History. */
     val track: Color,
+    /** The tint again, where it has to show on the tint: the line around a tile that is on, a weight that went up. */
+    val accentSoft2: Color,
+    /** The two lighter colours of the heat map. The strongest is the accent. */
+    val heat1: Color,
+    val heat2: Color,
+    /** The head of a day that is open, what stands under it, and the line above each of its exercises. */
+    val dayHead: Color,
+    val dayBody: Color,
+    val dayLine: Color,
+    /** Behind a weight that went down. */
+    val dangerSoft: Color,
 ) {
     // The same in both themes, as in the classic app.
     val toastBg = Color(0xFF26271F)
@@ -57,6 +68,10 @@ internal class Palette(
 
     /** The words on the player's large button, and the sign on the routine's round one. */
     val doneInk = Color(0xFFF7F8F2)
+
+    /** What takes something away: the button behind a row that lies aside, with its sign, and the sign alone on a sheet. */
+    val danger = Color(0xFFA8574A)
+    val dangerInk = Color(0xFFF7F2F0)
 
     /** What lies over the screen around the player, where the player is a card in the middle of it, and under the keypad. */
     val dim = Color(0x80181914)
@@ -73,6 +88,8 @@ internal val Light = Palette(
     accent = Color(0xFF5C7A52), accentDark = Color(0xFF4C6A44), accentSoft = Color(0xFFE8EEE0),
     segRest = Color(0xFFDFE0D3),
     panel = Color(0xFFEAEEE2), panelTrack = Color(0xFFD6DCC9), panelInk = Color(0xFF7F8A74), track = Color(0xFFECEDDF),
+    accentSoft2 = Color(0xFFE2EAD8), heat1 = Color(0xFFD5E0C9), heat2 = Color(0xFF9DBA8E),
+    dayHead = Color(0xFFF2F5EC), dayBody = Color(0xFFF8F9F3), dayLine = Color(0xFFE7EBDD), dangerSoft = Color(0xFFF6E7E3),
 )
 
 internal val Dark = Palette(
@@ -82,6 +99,8 @@ internal val Dark = Palette(
     accent = Color(0xFF5C7A52), accentDark = Color(0xFFAEC49F), accentSoft = Color(0xFF2A3124),
     segRest = Color(0xFF34352B),
     panel = Color(0xFF23261D), panelTrack = Color(0xFF39402F), panelInk = Color(0xFF9FA193), track = Color(0xFF2C2E25),
+    accentSoft2 = Color(0xFF313A28), heat1 = Color(0xFF3C4A32), heat2 = Color(0xFF6D8A5E),
+    dayHead = Color(0xFF23261D), dayBody = Color(0xFF1F221A), dayLine = Color(0xFF33372B), dangerSoft = Color(0xFF3A2622),
 )
 
 /**
@@ -238,6 +257,46 @@ internal class Type(family: FontFamily, c: Palette) {
     val end = base.copy(color = c.accent, fontWeight = FontWeight.SemiBold)
     /** On the paler of two large buttons. */
     val donePale = done.copy(color = c.ink)
+
+    // The History screen (css/style.css, "history").
+    val historyName = base.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    /** The number of one of the three tiles stands in a line of 1.1 times its size, which is less than its letters need (`lineOf`). */
+    val tileNumber = base.copy(fontSize = 22.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", lineHeight = 1.1.em)
+    val tileNumberLit = tileNumber.copy(color = c.accent)
+    val tileSays = base.copy(color = c.muted, fontSize = 10.5.sp, lineHeight = 1.3.em)
+    val heatSince = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val heatSmall = base.copy(color = c.muted, fontSize = 9.5.sp)
+    val heatWeekday = heatSmall.copy(textAlign = TextAlign.Center)
+    val heatMonth = base.copy(color = c.muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+    val listName = base.copy(color = c.muted2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    val monthName = base.copy(color = c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+    val dayName = base.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val dayMeta = base.copy(color = c.muted, fontSize = 11.sp)
+    val dayChip = base.copy(color = c.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+    val sectionName = base.copy(color = c.muted, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.02.em)
+    val rowName = base.copy(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+    val rowDetail = base.copy(color = c.muted, fontSize = 10.5.sp)
+    val rowWeight = rowName.copy(fontFeatureSettings = "tnum", textAlign = TextAlign.End)
+    private val delta = base.copy(fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+    val deltaUp = delta.copy(color = c.accent)
+    val deltaDown = delta.copy(color = c.danger)
+    val deltaFlat = delta.copy(color = c.muted)
+    val nothing = base.copy(color = c.muted2, fontSize = 14.sp, textAlign = TextAlign.Center)
+    val nothingSmall = nothing.copy(fontSize = 12.5.sp)
+    val strong = SpanStyle(fontWeight = FontWeight.SemiBold)
+
+    // The sheet of an exercise.
+    val sheetChip = base.copy(color = c.accentDark, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+    val sheetName = base.copy(fontSize = 19.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
+    val sheetAbout = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val sheetTotal = base.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum", textAlign = TextAlign.Center)
+    val sheetTotalSays = base.copy(color = c.muted, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.1.em, textAlign = TextAlign.Center)
+    val sheetSets = base.copy(color = c.muted2, fontSize = 11.sp, fontFeatureSettings = "tnum")
+    val sheetSetsStrong = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
+    val sheetBarSays = base.copy(color = c.muted, fontSize = 9.5.sp, fontFeatureSettings = "tnum")
+    val sheetBarSaysNow = sheetBarSays.copy(color = c.accentDark, fontWeight = FontWeight.SemiBold)
+    val sheetBarMonth = base.copy(color = c.muted, fontSize = 9.sp)
+    val sheetOpen = base.copy(color = c.doneInk, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
 
     // The keypad, which is v2's own. Its texts are the player's in kind: the question as the
     // line under a name, the number as a number that counts, OK as the large button.

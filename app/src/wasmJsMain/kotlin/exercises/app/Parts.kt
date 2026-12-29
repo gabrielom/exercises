@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -24,9 +25,12 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.constrainHeight
+import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
-// What the player and the Routine screen are both made of.
+// What several of the screens are made of.
 
 /**
  * What stands at the top, what stands at the foot, and between the two the
@@ -64,6 +68,32 @@ internal fun Modifier.lineOf(height: Dp) = layout { measurable, constraints ->
     val text = measurable.measure(constraints)
     val line = height.roundToPx()
     layout(text.width, line) { text.place(0, (line - text.height) / 2) }
+}
+
+/** How high a line of this style is in CSS, which has fractions of a pixel. */
+internal val TextStyle.line: Dp get() = (fontSize.value * lineHeight.value).dp
+
+/**
+ * One text under another, [gap] apart, which together are as high as a
+ * browser makes them, to the nearest pixel. Compose makes every line a whole
+ * number of pixels high, and down a list of rows with two lines each that
+ * adds up to several points.
+ *
+ * @param content the two, each of any number of lines
+ * @param upper how high a line of the one is, and [lower] of the other
+ */
+@Composable
+internal fun TwoTexts(upper: Dp, lower: Dp, gap: Dp, modifier: Modifier = Modifier, end: Boolean = false, content: @Composable () -> Unit) {
+    Layout(content, modifier) { texts, constraints ->
+        val (first, second) = texts.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+        fun high(text: Placeable, line: Float) = (text.height / line).roundToInt().coerceAtLeast(1) * line
+        val under = high(first, upper.toPx()) + gap.toPx()
+        val width = constraints.constrainWidth(maxOf(first.width, second.width))
+        layout(width, constraints.constrainHeight((under + high(second, lower.toPx())).roundToInt())) {
+            first.place(if (end) width - first.width else 0, 0)
+            second.place(if (end) width - second.width else 0, under.roundToInt())
+        }
+    }
 }
 
 /**

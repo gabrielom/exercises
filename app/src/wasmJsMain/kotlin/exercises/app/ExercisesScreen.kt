@@ -41,14 +41,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.inset
-import androidx.compose.ui.node.ModifierNodeElement
-import androidx.compose.ui.node.ObserverModifierNode
-import androidx.compose.ui.node.SemanticsModifierNode
-import androidx.compose.ui.node.invalidateSemantics
-import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -59,7 +53,6 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastAny
 import exercises.core.Cell
 import exercises.core.Chip
 import exercises.core.GroupHead
@@ -139,6 +132,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
         }
 
         key(view) {
+            val onScreen = remember(grid) { OnScreen.Grid(grid) }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(sizes.columns),
                 modifier = Modifier.fillMaxSize(),
@@ -158,7 +152,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
                 ) { index ->
                     val cell = cells[index]
                     val tile = cell.tile
-                    val told = Modifier.toldOnScreen(grid, cell.key)
+                    val told = Modifier.toldOnScreen(onScreen, cell.key)
                     if (tile == null) {
                         // Drawn in capitals, and told to a screen reader as it is written.
                         val head = cell.head.orEmpty()
@@ -291,50 +285,6 @@ private fun TileView(
 }
 
 private val TilePressed = Pressed.shrunkTo(0.97f)
-
-/**
- * A cell of the grid is told to a screen reader only while the grid has it on
- * the screen.
- *
- * A grid holds more cells than it shows: the row that comes next, made ready
- * ahead of the finger, and rows that have just left, in case they come back.
- * Compose 1.13 tells a screen reader of those as well, each where it or the
- * cell before it in its place last stood, which is anywhere (its
- * ComposeWebSemanticsListener asks only the root whether it has a place; 1.14
- * asks every cell). Until the app is built with 1.14 a cell asks the grid
- * itself, and says nothing while the grid does not count it among what it
- * shows. Nothing is composed anew for it: the grid's list is read where the
- * answer is used (docs/rewrite/M3.md, "What a screen reader is told of a grid").
- */
-private fun Modifier.toldOnScreen(grid: LazyGridState, key: String): Modifier = this then ToldOnScreen(grid, key)
-
-private data class ToldOnScreen(val grid: LazyGridState, val key: String) : ModifierNodeElement<ToldOnScreenNode>() {
-    override fun create() = ToldOnScreenNode(grid, key)
-    override fun update(node: ToldOnScreenNode) {
-        node.grid = grid
-        node.key = key
-        node.look()
-    }
-}
-
-private class ToldOnScreenNode(var grid: LazyGridState, var key: String) : Modifier.Node(), SemanticsModifierNode, ObserverModifierNode {
-    private var onScreen = false
-
-    // What stands after this in the cell's own row of modifiers, and everything inside the cell, is left out while this is true.
-    override val shouldClearDescendantSemantics: Boolean get() = !onScreen
-    override fun SemanticsPropertyReceiver.applySemantics() {}
-    override fun onAttach() = look()
-    override fun onObservedReadsChanged() = look()
-
-    fun look() {
-        var now = false
-        observeReads { now = grid.layoutInfo.visibleItemsInfo.fastAny { it.key == key } }
-        if (now != onScreen) {
-            onScreen = now
-            invalidateSemantics()
-        }
-    }
-}
 
 /** Which of the tick's drawings: logged or not, in which theme. */
 private data class TickMark(val logged: Boolean, val c: Palette)

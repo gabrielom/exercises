@@ -4,10 +4,12 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import exercises.core.App
 import exercises.core.json.Js
+import exercises.core.orEnglish
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.Shell
@@ -24,7 +26,12 @@ fun main() {
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
     val clock = BrowserClock()
-    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory)
+    val app = App(
+        BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory,
+        // Days and numbers in the device's own words, where the app's font has the letters for them.
+        // It is asked at the first of them, which is on the History screen, long after the font is in.
+        language = BrowserLanguage.orEnglish(Letters::has),
+    )
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app, effects, clock)
     session.reportData()

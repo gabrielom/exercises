@@ -165,6 +165,13 @@ internal fun DrawScope.drawKept(what: Any, drawing: DrawScope.() -> Unit) {
  */
 internal fun Density.whole(points: Dp): Dp = points.roundToPx().toDp()
 
+/**
+ * How many pixels wide a browser draws a line of this width, around a box or
+ * between two: a whole number of them, the next lower one where the width
+ * lies between two, and one at least.
+ */
+internal fun Density.border(width: Dp): Float = floor(width.toPx()).coerceAtLeast(1f)
+
 /** A field with round corners. A radius larger than half the field makes its ends round. */
 internal fun DrawScope.drawField(color: Color, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
     val round = min(radius, min(size.width, size.height) / 2).coerceAtLeast(0f)
@@ -177,11 +184,10 @@ internal fun Modifier.field(color: Color, radius: Dp): Modifier = drawBehind { d
 /**
  * A field with round corners and a line around it, drawn as two fields, one
  * in the other. The line is part of the size, as a border is in CSS, and as
- * wide as a browser draws it: a whole number of the screen's pixels, the
- * next lower one where the width asked for lies between two.
+ * wide as a browser draws it ([border]).
  */
 internal fun Modifier.lined(field: Color, line: Color, width: Dp, radius: Dp): Modifier = drawBehind {
-    val w = floor(width.toPx()).coerceAtLeast(1f)
+    val w = border(width)
     val r = min(radius.toPx(), size.minDimension / 2)
     drawField(line, r)
     drawField(field, r - w, Offset(w, w), Size(size.width - 2 * w, size.height - 2 * w))

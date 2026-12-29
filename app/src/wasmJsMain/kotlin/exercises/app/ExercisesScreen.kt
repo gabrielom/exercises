@@ -134,7 +134,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
                     // The sun beside the words is 32 high with the room under it, and the
                     // words stand in the middle of that.
                     // With one word more than the classic app's they stand a little closer on a phone, where all of them have room then.
-                    gap = if (chip != null && !sizes.wide) 15.dp else 18.dp, start = sizes.edge, end = 0.dp, top = 8.125.dp, bottom = 14.125.dp,
+                    gap = if (chip != null && !sizes.wide) 14.dp else 18.dp, start = sizes.edge, end = 0.dp, top = 8.125.dp, bottom = 14.125.dp,
                     modifier = Modifier.weight(1f).fadesOut(session.categoryBar, look.c.bg),
                 ) {
                     if (session.measuring) Unit

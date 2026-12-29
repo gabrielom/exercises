@@ -27,21 +27,21 @@ const styles = line => `
   .td-part + .td-part { border-top: 1px solid var(--line); }
   .td-top { display: flex; align-items: center; }
   .td-words { flex: 1; min-width: 0; padding: 12px 0 10px 14px; }
-  .td-label { font-size: 10.5px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+  .td-label { font-size: 10.5px; line-height: 15px; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
   .td-label.lit { color: var(--accent-dark); }
   .td-line { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; margin-top: 2px; }
-  .td-name { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; line-height: 1.3; }
-  .td-status, .td-about { font-size: 12px; color: var(--muted2); font-variant-numeric: tabular-nums; }
+  .td-name { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; line-height: 21px; }
+  .td-status, .td-about { font-size: 12px; line-height: 17px; color: var(--muted2); font-variant-numeric: tabular-nums; }
   .td-status.done { color: var(--accent-dark); }
   .td-about { margin-top: 1px; }
   .td-go { flex: 0 0 auto; padding: 12px 14px 10px 10px; }
-  .td-go span { display: block; font-size: 13px; font-weight: 650; padding: 8px 17px; border-radius: 99px; background: var(--accent); color: #f7f8f2; }
+  .td-go span { display: block; font-size: 13px; line-height: 19px; font-weight: 650; padding: 8px 17px; border-radius: 99px; background: var(--accent); color: #f7f8f2; }
   .td-go.soft span { background: var(--accent-soft); color: var(--accent-dark); }
   .td .qlog { position: static; flex: 0 0 auto; width: 26px; height: 26px; padding: 0; margin: 2px 14px 0 10px; }
   .td-bar { height: 3px; margin: 0 14px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .td-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
   .td-up { margin: 12px 14px 0; }
-  .td-up p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; line-height: 1.7; }
+  .td-up p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; line-height: 21px; }
   .td-up p:nth-child(2) { margin-top: 3px; }
   .td-up b { font-weight: 600; color: var(--accent-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .td-part.opens:active:not(:has(.td-go:active)) { transform: scale(0.985); }
@@ -49,7 +49,7 @@ const styles = line => `
   .topbar > .chips:not(.sub) { height: 50px; margin-right: calc(var(--edge) + 34px); padding-right: 0; }
   .topbar > .themebtn { position: absolute; top: 6px; right: var(--edge); }
   .topbar > .fades { position: absolute; top: 0; height: 50px; width: 20px; right: calc(var(--edge) + 34px); background: linear-gradient(to right, transparent, var(--bg)); }
-  @media (max-width: 767.9px) { .topbar > .chips.more:not(.sub) { gap: 15px; } }
+  @media (max-width: 767.9px) { .topbar > .chips.more:not(.sub) { gap: 14px; } }
   @media (min-width: 768px) {
     .td { display: flex; }
     .td-part { flex: 1 1 0; }
@@ -131,18 +131,20 @@ const exercisesPage = () => {
   const inWords = elements => elements.map(element => words(element.textContent)).filter(Boolean);
 
   // The two bars. A word is told with all the room that takes the tap for it, so only what it says is compared here. Where it stands is seen in the picture.
-  const chips = bar => {
+  // One that goes in under the fade at the end of the bar is not measured.
+  const chips = (bar, fades) => {
+    const fadesFrom = fades && !fades.hidden ? boxOf(fades)[0] : Infinity;
     for (const [after, chip] of bar.querySelectorAll('.chip').entries()) {
       const says = words(chip.textContent), on = chip.classList.contains('on'), box = boxOf(chip);
       told.push({ role: 'tab', says, chosen: String(on), box, alone: true });
-      write(`"${says}" in the bar`, chip.firstChild, { over: true, after });
+      write(`"${says}" in the bar`, chip.firstChild, { over: true, after, ...(box[0] + box[2] > fadesFrom ? { soft: true } : {}) });
       if (!on) continue;
       // From where the first letter begins to where the last one ends.
       const line = getComputedStyle(chip, '::after'), [from, to] = [parseFloat(line.left), parseFloat(line.right)];
       field(`the line under "${says}"`, chip, { box: [box[0] + from, box[1] + box[3] - 2, box[2] - from - to, 2], lines: null, over: true, after });
     }
   };
-  chips(one('.topbar > .chips:not(.sub)'));
+  chips(one('.topbar > .chips:not(.sub)'), one('.fades'));
   const sun = one('.themebtn svg');
   told.push({ role: 'button', says: 'Toggle theme', box: boxOf(sun), alone: true });
   things.push({ name: 'the sun', box: boxOf(sun), sign: true, over: true });
@@ -174,7 +176,11 @@ const exercisesPage = () => {
         told.push({ role: 'button', says, written: word, held: 'right', whole: true, inside: true, box: boxOf(go) });
         field(`the field of "${says}"`, go.firstChild);
         write(`the word on "${says}"`, go.firstChild, { beside: [things.at(-1).name] });
-      } else things.push({ name: 'the tick of ' + title, box: boxOf(of('.qlog i')), sign: true });
+      } else {
+        const tick = of('.qlog i');
+        field('the tick of ' + title, tick);
+        things.push({ name: 'the sign on the tick of ' + title, box: boxOf(tick.firstElementChild), sign: true, beside: ['the tick of ' + title] });
+      }
       field('the bar of ' + title, of('.td-bar'), { bar: true });
       if (!up.length) continue;
       const head = of('.td-up .td-label');
@@ -202,7 +208,8 @@ const exercisesPage = () => {
     if (box[1] > innerHeight || box[1] + box[3] < 0) continue;
     const inIt = { within: itself };
     figure('the figure of ' + name, of('img'), 'small', { rounded: true, ...inIt });
-    things.push({ name: 'the tick on ' + name, box: boxOf(tick.firstElementChild), sign: true, beside: ['the figure of ' + name], ...inIt });
+    // On the smallest phone it lies on the figure, whose colours are in it then: there it is compared and not measured.
+    things.push({ name: 'the tick on ' + name, box: boxOf(tick.firstElementChild), sign: true, beside: ['the figure of ' + name], ...(innerWidth < 340 ? { soft: true } : {}), ...inIt });
     write(`"${name}"`, of('.g-name'), inIt);
     for (const line of lines) write(`"${words(line.textContent)}" under ${name}`, line, inIt);
   }

@@ -110,7 +110,7 @@ private fun PlanOf(plan: TodayPlan, opens: Boolean, session: Session, look: Look
     val type = look.type
     val finished = plan.action == null
     Part(
-        TodayWords.TODAY, type.todayLabel, plan.title, plan.status, if (finished) type.todayStatusDone else type.todayStatus,
+        TodayWords.TODAY, type.todayLabelLit, plan.title, plan.status, if (finished) type.todayStatusDone else type.todayStatus,
         about = plan.summary?.takeIf { finished }?.inOneLine() ?: plan.about,
         filled = plan.done.toDouble() / plan.of, look = look,
         modifier = if (opens) Modifier.opens { if (!session.measuring) session.app.today.open() } else Modifier,
@@ -130,7 +130,7 @@ private fun PlanOf(plan: TodayPlan, opens: Boolean, session: Session, look: Look
 @Composable
 private fun RoutineOf(card: SeriesCard, session: Session, look: Look) {
     Part(
-        Screens.TAB_NAMES.getValue(Screens.ROUTINE), look.type.groupHead, card.title, if (card.resumes) card.status else card.meta, look.type.todayStatus,
+        Screens.TAB_NAMES.getValue(Screens.ROUTINE), look.type.todayLabel, card.title, if (card.resumes) card.status else card.meta, look.type.todayStatus,
         about = card.blocks, filled = Drawn.filled(card.bar), look = look,
         modifier = Modifier.opens { if (!session.measuring) session.app.screens.show(Screens.ROUTINE) },
         end = { Go(card.action, card.title, soft = true, look) { session.startCorpo() } },
@@ -157,14 +157,14 @@ private fun Part(
     Column(modifier.fillMaxWidth().padding(bottom = 13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, bottom = 10.dp)) {
-                Label(label, labelled, Modifier.lineOf(labelled.line))
+                Label(label, labelled)
                 Spacer(Modifier.height(2.dp))
                 GoesOn(8.dp) {
                     BasicText(title, style = type.todayName)
                     BasicText(status, style = stated)
                 }
                 Spacer(Modifier.height(1.dp))
-                BasicText(about.brokenAtItsDots(), Modifier.eachLineOf(type.todayStatus.line), style = type.todayStatus)
+                BasicText(about.brokenAtItsDots(), style = type.todayStatus)
             }
             end()
         }
@@ -197,8 +197,7 @@ private fun Go(words: String, of: String, soft: Boolean, look: Look, onTap: () -
             Modifier
                 .indication(touched, PressedGo)
                 .field(if (soft) look.c.accentSoft else look.c.accent, 999.dp)
-                .padding(horizontal = 17.dp, vertical = 8.dp)
-                .lineOf(style.line),
+                .padding(horizontal = 17.dp, vertical = 8.dp),
             style = style, maxLines = 1,
         )
     }
@@ -250,7 +249,7 @@ internal fun String.brokenAtItsDots(): String = split(" · ").joinToString("\u00
 internal fun WentUp(up: List<WeightUp>, look: Look, modifier: Modifier = Modifier) {
     val type = look.type
     Column(modifier.fillMaxWidth()) {
-        Label(TodayWords.WENT_UP, type.groupHead, Modifier.lineOf(type.groupHead.line))
+        Label(TodayWords.WENT_UP, type.todayLabel)
         Spacer(Modifier.height(3.dp))
         for (weight in up) {
             Row(Modifier.fillMaxWidth().clearAndSetSemantics { text = AnnotatedString("${weight.name} ${weight.change}") }) {

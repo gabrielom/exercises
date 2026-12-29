@@ -23,6 +23,9 @@ async function open(page, server) {
 // One call into the probe. An answer that starts with "!" is a refusal.
 const run = (page, what, a = '', b = '') => page.evaluate(([what, a, b]) => globalThis.__probe.run(what, a, b), [what, a, b]);
 
+// Several calls in one step of the page, so that nothing the browser answers comes in between.
+const atOnce = (page, ...calls) => page.evaluate(calls => calls.map(([what, a = '', b = '']) => globalThis.__probe.run(what, a, b)), calls);
+
 // What the module has said since the last asking of what is answered later, once it has said something.
 async function toldSoon(page) {
   let told = '';
@@ -46,4 +49,4 @@ async function loaded(page, label) {
   await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
 }
 
-module.exports = { SKIP, address, open, run, toldSoon, probeApp, loaded };
+module.exports = { SKIP, address, open, run, atOnce, toldSoon, probeApp, loaded };

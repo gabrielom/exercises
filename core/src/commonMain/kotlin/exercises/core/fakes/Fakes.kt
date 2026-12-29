@@ -9,6 +9,8 @@ import exercises.core.DeviceIdentity
 import exercises.core.Effects
 import exercises.core.GistSync
 import exercises.core.Haptics
+import exercises.core.Host
+import exercises.core.Look
 import exercises.core.Network
 import exercises.core.Note
 import exercises.core.PageHistory
@@ -465,4 +467,60 @@ class FakeHistory : PageHistory {
         at = to
         went()
     }
+}
+
+/**
+ * What the app runs in, for tests. A look for a newer build ends when the
+ * test says so ([end]), and what the app has it do is written down ([done]).
+ */
+class FakeHost(override val version: String = "2.0.0", override val build: String = "c2abc9bddfe7") : Host {
+    private var last: Pair<Look, Long>? = null
+    private var fetched: String? = null
+    private var there: String? = null
+    private var heard: () -> Unit = {}
+    private val looking = ArrayList<(Look) -> Unit>()
+
+    /** What the app has had it do, in order: "look", "start", "classic", "diagnostics". */
+    val done = ArrayList<String>()
+
+    override fun looked(): Look? = last?.first
+    override fun lookedAt(): Long? = last?.second
+    override fun coming(): String? = fetched
+    override fun ready(): String? = there
+
+    override fun look(done: (Look) -> Unit) {
+        this.done += "look"
+        looking += done
+    }
+
+    /** There is a newer build, and it is on its way. */
+    fun fetch(build: String) {
+        fetched = build
+        heard()
+    }
+
+    /** A look has ended at this moment, one that the app asked for or one of its own. */
+    fun end(came: Look, at: Long, build: String? = null) {
+        last = came to at
+        fetched = null
+        if (build != null) there = build
+        heard()
+        val waited = looking.toList()
+        looking.clear()
+        for (done in waited) done(came)
+    }
+
+    /** Nobody could be asked, and no look was made. */
+    fun refuse() {
+        val waited = looking.toList()
+        looking.clear()
+        for (done in waited) done(Look.NO_ANSWER)
+    }
+
+    override fun startReady() { done += "start" }
+    override fun openClassic() { done += "classic" }
+    override fun openDiagnostics() { done += "diagnostics" }
+    override var opensFirst = false
+
+    override fun listen(heard: () -> Unit) { this.heard = heard }
 }

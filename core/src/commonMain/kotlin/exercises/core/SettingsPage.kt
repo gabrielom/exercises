@@ -65,6 +65,17 @@ object SettingsWords {
     const val SAY_THEMES = "Theme"
     /** The three, each with its name on the button. */
     val THEMES = listOf(Theme.AUTO to "Auto", Theme.LIGHT to "Light", Theme.DARK to "Dark")
+
+    // About ([About]). Here v2 speaks of itself.
+    /** In front of the release's name. */
+    const val VERSION = "Version "
+    /** On the button beside it, which looks for a newer build, and in its place once one lies ready. */
+    const val CHECK = "Check"
+    const val UPDATE = "Update"
+    val CLASSIC = SettingsRow("Open the classic version", "Both versions stay on this device")
+    /** Beside a switch. */
+    val OPENS_FIRST = SettingsRow("Open v2 when the app starts", "The classic version opens otherwise")
+    val DIAGNOSTICS = SettingsRow("Diagnostics", "What this build does on this device, and a report to copy")
 }
 
 /** One row of a card in Settings: what it is, and a line below that says more. */
@@ -76,10 +87,11 @@ class SettingsRow(
 )
 
 /**
- * Settings, which are a page of the History screen: sync, the user's data,
- * the theme, and what the app says of itself. What its buttons do is in
- * [Settings]. Like the other pages it is drawn when the classic app draws
- * it, so "just now" stays until it is drawn again.
+ * Settings, which are a page of the History screen: sync, the user's data
+ * and the theme. What the app says of itself under them is [Settings.about].
+ * What the buttons do is in [Settings]. Like the other pages this one is
+ * drawn when the classic app draws it, so "just now" stays until it is drawn
+ * again.
  */
 class SettingsPage(
     val sync: SyncCard,
@@ -88,6 +100,24 @@ class SettingsPage(
     /** The theme that is chosen, one of [SettingsWords.THEMES], or null where a file that was edited by hand has brought in another. */
     val theme: String?,
 ) : HistoryPage
+
+/**
+ * What stands under "About" in Settings ([Settings.about]). Unlike the page it
+ * stands on it is never out of date: a look for a newer build ends when it
+ * ends, and the card says so then.
+ */
+data class About(
+    /** The release's name, behind [SettingsWords.VERSION]. */
+    val version: String,
+    /** The line under it: which build this is, and what is known of a newer one. */
+    val says: String,
+    /** A newer build lies ready, and the button is [SettingsWords.UPDATE]. */
+    val ready: Boolean,
+    /** A look for one is under way, and the button takes no tap. */
+    val looking: Boolean,
+    /** The switch beside [SettingsWords.OPENS_FIRST] is on. */
+    val opensFirst: Boolean,
+)
 
 /** What Settings say of sync. */
 sealed interface SyncCard

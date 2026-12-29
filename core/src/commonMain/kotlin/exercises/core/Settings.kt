@@ -36,6 +36,9 @@ class Settings(
     private val resetNote: String? = null,
     /** The setup code of the classic app on this device, or null where that does not sync ([Preview.setupCode]). */
     private val classicCode: () -> String? = { null },
+    private val host: Host = NoHost,
+    /** Nothing is going on that a new start would take away ([App.quiet]). */
+    private val quiet: () -> Boolean = { true },
 ) {
     /** What is being asked before something is taken away. It lies over everything else. */
     val questions = Questions()
@@ -267,6 +270,103 @@ class Settings(
         }
     }
 
+    // ————— about —————
+
+    /** A look for a newer build that a tap has begun is under way. */
+    private var looking = false
+
+    private val itself = MutableStateFlow(aboutNow())
+
+    /** What stands under "About". */
+    val about: StateFlow<About> get() = itself
+
+    init {
+        host.listen(::tellAbout)
+    }
+
+    private fun tellAbout() {
+        itself.value = aboutNow()
+    }
+
+    private fun aboutNow(): About {
+        val ready = host.ready()
+        val coming = host.coming()
+        val checked = host.lookedAt()?.let { " · checked " + clock.localTime(it) } ?: ""
+        return About(
+            version = host.version.ifEmpty { "…" },
+            says = when {
+                ready != null -> "Build ${short(ready)} is ready" + checked
+                coming != null -> "Downloading build ${short(coming)}…"
+                looking -> CHECKING
+                else -> "Preview · build ${short(host.build)}" + when (host.looked()) {
+                    Look.CURRENT -> " · up to date$checked"
+                    Look.CUT_SHORT -> " · a newer one did not come whole"
+                    Look.NO_ANSWER, Look.READY, null -> ""
+                }
+            },
+            ready = ready != null,
+            looking = looking,
+            opensFirst = host.opensFirst,
+        )
+    }
+
+    /** Enough of a build's name to know it by. */
+    private fun short(build: String) = build.take(7)
+
+    /**
+     * "Check": looks for a newer build. One that is found is fetched and
+     * then started at once, as in the classic app, because the user has
+     * asked for it. "Update" starts the one that lies ready. Neither is done
+     * while something is going on that would end with it. The classic app
+     * starts anew whatever is going on.
+     */
+    fun check() {
+        if (page() == null || looking) return
+        if (host.ready() != null) {
+            update()
+            return
+        }
+        looking = true
+        toast.say(CHECKING)
+        tellAbout()
+        host.look { came ->
+            looking = false
+            when (came) {
+                Look.CURRENT -> toast.say("Up to date · ${host.version}")
+                Look.READY -> update()
+                Look.NO_ANSWER -> toast.say("Could not check — no connection?")
+                Look.CUT_SHORT -> toast.say("The download did not finish")
+            }
+            tellAbout()
+        }
+    }
+
+    private fun update() {
+        if (quiet()) {
+            toast.say("Updating…")
+            host.startReady()
+        } else {
+            toast.say("Update ready — it starts when nothing is running")
+        }
+    }
+
+    /** "Open the classic version". */
+    fun openClassic() {
+        if (page() != null) host.openClassic()
+    }
+
+    /** The switch "Open v2 when the app starts". */
+    fun openFirst(on: Boolean) {
+        if (page() == null) return
+        host.opensFirst = on
+        tellAbout()
+    }
+
+    /** "Diagnostics". */
+    fun openDiagnostics() {
+        if (page() != null) host.openDiagnostics()
+    }
+
     // ————— the page —————
 
     /** The History screen draws another page. The setup code never waits on this one behind the user's back. */
@@ -321,5 +421,6 @@ class Settings(
         const val DELETE_ALL = "Delete all logged sets and preferences on this device?"
         const val DISCONNECT = "Disconnect sync on this device? The gist and other devices keep their data."
         const val CLASSIC_LEFT = "The classic app does not sync any more"
+        const val CHECKING = "Checking…"
     }
 }

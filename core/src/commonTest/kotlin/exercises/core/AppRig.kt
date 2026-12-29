@@ -76,10 +76,13 @@ internal class AppRig(name: String = "Mac", id: String = "dev-1") {
     /** The way to GitHub. */
     var network: Network = NoNetwork
 
+    /** What the app runs in. */
+    var host: Host = NoHost
+
     /** The classic app's own store on this device: how its data comes to be what it is. */
     val classic = Store(under, clock, device).also { it.init() }
 
-    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, network = network).also { app ->
+    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, network = network, host = host).also { app ->
         // As a page does: the browser's word that it has walked goes to the app that is running now.
         history.went = { app.wayBack.went() }
     }

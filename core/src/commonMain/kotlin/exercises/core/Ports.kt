@@ -230,3 +230,82 @@ object NoPageHistory : PageHistory {
     override fun mark(depth: Int): Boolean = false
     override fun go(by: Int): Boolean = false
 }
+
+/** What came of a look for a newer build ([Host.look]). */
+enum class Look {
+    /** There is none: the running one is the newest. */
+    CURRENT,
+
+    /** There is one, and it lies ready on the device. */
+    READY,
+
+    /** Nobody could be asked. */
+    NO_ANSWER,
+
+    /** There is one, and it did not come whole. The next look goes on from what has come. */
+    CUT_SHORT,
+}
+
+/**
+ * What the app runs in. On the web that is the page around it, the shell: it
+ * knows which build runs, fetches a newer one beside it and starts that, and
+ * it leads to the classic app and to the Diagnostics screen.
+ *
+ * It looks for a newer build by itself as well, after each start. Whoever
+ * shows what it knows hears of a change by [listen].
+ */
+interface Host {
+    /** What the running release is called: "2.0.0". Empty where nobody says so. */
+    val version: String
+
+    /** What tells the running build from every other: "c2abc9bddfe7". Empty where nobody says so. */
+    val build: String
+
+    /** What came of the last look for a newer build, or null: there was none since the start. */
+    fun looked(): Look?
+
+    /** When that was, in milliseconds since 1970, or null. */
+    fun lookedAt(): Long?
+
+    /** The newer build that is being fetched, or null. */
+    fun coming(): String?
+
+    /** The newer build that lies ready on the device, or null. */
+    fun ready(): String?
+
+    /** Looks for a newer build, and fetches it if there is one. [done] is called once. */
+    fun look(done: (Look) -> Unit)
+
+    /** Starts the build that lies ready, in the place of the running one. Whatever is going on in the app ends. */
+    fun startReady()
+
+    /** Opens the classic app in the place of this one. */
+    fun openClassic()
+
+    /** Opens the Diagnostics screen over the app. */
+    fun openDiagnostics()
+
+    /** Whether v2 opens when the app is started, and not the classic app. */
+    var opensFirst: Boolean
+
+    /** [heard] is called whenever something of the above may have become otherwise. There is one listener. */
+    fun listen(heard: () -> Unit)
+}
+
+/** For an app that runs in nothing that it knows of, such as a test. */
+object NoHost : Host {
+    override val version = ""
+    override val build = ""
+    override fun looked(): Look? = null
+    override fun lookedAt(): Long? = null
+    override fun coming(): String? = null
+    override fun ready(): String? = null
+    override fun look(done: (Look) -> Unit) = done(Look.NO_ANSWER)
+    override fun startReady() {}
+    override fun openClassic() {}
+    override fun openDiagnostics() {}
+    override var opensFirst: Boolean
+        get() = false
+        set(_) {}
+    override fun listen(heard: () -> Unit) {}
+}

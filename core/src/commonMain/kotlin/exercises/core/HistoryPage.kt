@@ -297,8 +297,10 @@ object Chips {
      * How many chips show, from the first. If that is not all of them,
      * [MORE] stands behind them.
      *
-     * @param widths how wide each chip is
-     * @param more how wide the chip with [MORE] is
+     * @param widths how wide each chip is, as a browser measures it for the
+     *   classic app (`offsetWidth`): in whole pixels, and none wider than
+     *   [room], because a chip that is too long for the row is cut short
+     * @param more how wide the chip with [MORE] is, measured in the same way
      * @param room how wide the row lets them all be together. Nothing is
      *   dropped where that is nothing, which is a row that is not laid out.
      * @param gap the space between two chips

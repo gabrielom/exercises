@@ -28,6 +28,8 @@ package exercises.core
  * @param network the way to GitHub, through which devices sync ([GistSync]).
  *   Without one there is no connection to be had, and Settings say so
  *   ([NoSync]).
+ * @param host what the app runs in: which build this is, a newer one, and
+ *   the ways out of the app ([Settings.about]).
  */
 class App(
     storage: Storage,
@@ -40,6 +42,7 @@ class App(
     files: UserFiles = NoUserFiles,
     clipboard: Clipboard = NoClipboard,
     network: Network = NoNetwork,
+    host: Host = NoHost,
 ) {
     val toast = Toast()
     val store = Store(storage, clock, PreviewDevice(device), Preview.DATA_PREFIX)
@@ -72,7 +75,7 @@ class App(
     val sync = GistSync(store, clock, network)
 
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
-    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, Preview.ON_RESET, preview::setupCode)
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, Preview.ON_RESET, preview::setupCode, host, ::quiet)
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
     val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)

@@ -38,8 +38,6 @@ const HAD_WORKER = "serviceWorker" in navigator
 // This script's own name, as the release lists it. It carries the start of the
 // script's hash, so it says exactly which start script this page is running.
 const ME = decodeURIComponent(new URL(import.meta.url).pathname.slice(SCOPE.pathname.length));
-// A name that carries its content: "app.3f9a1c0d2e4b5a67.wasm".
-const NAMED = /\.[0-9a-f]{16}\.[a-z0-9]+$/;
 
 const TYPES = {
   html: "text/html; charset=utf-8", js: "text/javascript; charset=utf-8", mjs: "text/javascript; charset=utf-8",
@@ -182,7 +180,7 @@ const shell = globalThis.__exv2 = {
   // answers with one word (see lookForUpdate) and is never thrown at the app.
   // Whether something is running that a new start would take along, the app
   // knows and asks itself before it asks for one.
-  newer() { return checkForUpdate().catch(() => (this.update ? this.update.result : "unreachable")); },
+  newer() { return checkForUpdate(true).catch(() => (this.update ? this.update.result : "unreachable")); },
   startNewer() { if (this.waiting) restart(); },
   openDiagnostics() { openPanel(); },
   openClassic() { location.href = "../?classic=1"; },
@@ -374,7 +372,7 @@ function fail(title, detail) {
   // A build that cannot start here must not be the last word: fetch a newer
   // one if there is one, so that "Try again" starts it.
   if (shell.release) {
-    checkForUpdate().then(result => {
+    checkForUpdate(true).then(result => {
       if (result === "waiting") $("detail").textContent = "A newer build has been downloaded. Try again to start it.";
     }).catch(() => {});
   }
@@ -561,12 +559,47 @@ async function writeMeta(name, release) {
     new Response(JSON.stringify(release), { headers: { "content-type": "application/json" } })));
 }
 
-async function fetchRelease() {
-  // no-store: GitHub Pages lets browsers keep everything for ten minutes, and
-  // this is the one file that says what is current.
-  const res = await fetch(new URL("release.json", SCOPE), { cache: "no-store" });
-  if (!res.ok) throw new Error("release.json: HTTP " + res.status);
-  const release = await res.json();
+// Everything that an address hands out, never from the browser's own cache.
+// `name` is what an error calls it. `opened` gets the answer before its body
+// is read, and `came` the length of every piece of that body. A host that is
+// asked with `patience` is given up once it has been silent for that many
+// milliseconds, and one that sends more than `most` bytes at that point.
+async function read(address, name, { patience = 0, most = Infinity, opened = () => {}, came = () => {} } = {}) {
+  const stop = new AbortController();
+  let timer = 0, silent = false;
+  const listen = () => {
+    clearTimeout(timer);
+    if (patience) timer = setTimeout(() => { silent = true; stop.abort(); }, patience);
+  };
+  try {
+    listen();
+    const res = await fetch(address, { cache: "no-store", signal: stop.signal });
+    if (!res.ok) throw new Error(name + ": HTTP " + res.status);
+    opened(res);
+    const chunks = [], reader = res.body.getReader();
+    let got = 0;
+    for (;;) {
+      listen();
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      got += value.length;
+      if (got > most) { stop.abort(); throw new Error(name + " is longer than it can be"); }
+      came(value.length);
+    }
+    const bytes = new Uint8Array(got);
+    let at = 0;
+    for (const c of chunks) { bytes.set(c, at); at += c.length; }
+    return bytes;
+  } catch (e) {
+    throw silent ? new Error(name + ": no answer for " + patience / 1000 + " seconds") : e;
+  } finally { clearTimeout(timer); }
+}
+
+async function fetchRelease(patience = 0) {
+  // Not from the browser's cache: GitHub Pages lets browsers keep everything
+  // for ten minutes, and this is the one file that says what is current.
+  const release = JSON.parse(new TextDecoder().decode(await read(new URL("release.json", SCOPE), "release.json", { patience })));
   if (release.format !== 1 || !release.files || !release.entry) throw new Error("release.json: unknown format");
   return release;
 }
@@ -589,6 +622,17 @@ const pictureFiles = r => Object.entries(r)
 // browsers gain nothing from that copy and do not get it.
 const KEEPS_COMPILED = !!navigator.userAgentData && (navigator.userAgentData.brands || []).some(b => b.brand === "Chromium");
 
+// Where files come from: this app's own address, and after it any other that
+// this build knows, because a file is held to the hash that the list of its
+// build has for it. Which others there are is in elsewhere.js. It is null here
+// while there are none.
+const HERE = { patience: 0, url: f => f.url };
+const otherHosts = () => import("./elsewhere.eaec7d436c3b6e62.js").then(m => m.others(SCOPE.href, read)).catch(() => null);
+const anywhere = async () => {
+  const others = await otherHosts();
+  return others ? [{ ...HERE, patience: others.patience }, ...others.places] : [HERE];
+};
+
 // Download what the store does not have yet, check each file against its hash,
 // and keep it under that hash. Files already present are skipped, which is what
 // makes an update small: the Skia runtime is two thirds of the download and
@@ -596,7 +640,7 @@ const KEEPS_COMPILED = !!navigator.userAgentData && (navigator.userAgentData.bra
 //
 // Sizes are the files' real sizes. onProgress also gets the encoding the server
 // used ("gzip", "br" or ""), so the caller can say how much crosses the network.
-async function download(files, onProgress = () => {}, parallel = 4) {
+async function download(files, onProgress = () => {}, parallel = 4, from = [HERE]) {
   // One question at a time, each with its own time limit: a store that is
   // asked for a few hundred files is busy, not silent.
   const store = await asked(STORE, cache => cache);
@@ -650,7 +694,7 @@ async function download(files, onProgress = () => {}, parallel = 4) {
     } catch { return null; }
   }
 
-  async function fromNetwork(f) {
+  async function fromNetwork(f, host) {
     // A name that carries its content is asked for as it is: it cannot mean an
     // older file anywhere between here and the server.
     //
@@ -659,35 +703,46 @@ async function download(files, onProgress = () => {}, parallel = 4) {
     // answering with the running release's file of the same name. And the
     // address is new whenever the content is, so no cache on the way can answer
     // with the previous build's file.
-    const named = NAMED.test(f.path);
-    const res = await fetch(named ? f.url : f.url + "?sha=" + f.sha256.slice(0, 16), { cache: "no-store" });
-    if (!res.ok) throw new Error(f.path + ": HTTP " + res.status);
-    encoding = res.headers.get("content-encoding") || encoding;
-    // The response itself, for Chrome's compiled code. Only a response that
-    // could be handed to the compiler as it is: the server's, with the right type.
-    const keep = named && KEEPS_COMPILED && f.path.endsWith(".wasm") && res.type === "basic"
-      && /^application\/wasm\b/.test(res.headers.get("content-type") || "") ? res.clone() : null;
+    const url = host.url(f), start = f.sha256.slice(0, 16), named = url.includes(start);
+    let keep = null;
     try {
-      const chunks = [];
-      let got = 0;
-      const reader = res.body.getReader();
-      for (;;) {
-        const { done: end, value } = await reader.read();
-        if (end) break;
-        chunks.push(value);
-        got += value.length;
-        done += value.length;
-        onProgress(Math.min(done, total), total, encoding);
-      }
-      const bytes = new Uint8Array(got);
-      let at = 0;
-      for (const c of chunks) { bytes.set(c, at); at += c.length; }
+      const bytes = await read(named ? url : url + "?sha=" + start, f.path, {
+        patience: host.patience,
+        most: f.size,
+        opened: res => {
+          encoding = res.headers.get("content-encoding") || encoding;
+          // The response itself, for Chrome's compiled code. Only a response that
+          // could be handed to the compiler as it is: the server's, with the right type.
+          keep = named && KEEPS_COMPILED && f.path.endsWith(".wasm") && res.type === "basic"
+            && /^application\/wasm\b/.test(res.headers.get("content-type") || "") ? res.clone() : null;
+        },
+        came: n => {
+          done += n;
+          onProgress(Math.min(done, total), total, encoding);
+        },
+      });
       if (!(await right(f, bytes))) throw new Error(f.path + " is not the file this release lists");
       return { bytes, keep };
     } catch (e) {
       if (keep) keep.body.cancel().catch(() => {});
       throw e;
     }
+  }
+
+  // From the first host that has it. One that did not is asked last for the
+  // files after it.
+  const hosts = [...from];
+  async function fetched(f) {
+    let why;
+    for (const host of [...hosts]) {
+      try {
+        return await fromNetwork(f, host);
+      } catch (e) {
+        why = e;
+        hosts.push(...hosts.splice(hosts.indexOf(host), 1));
+      }
+    }
+    throw why;
   }
 
   async function one(f) {
@@ -697,7 +752,7 @@ async function download(files, onProgress = () => {}, parallel = 4) {
       done += f.size;
       onProgress(Math.min(done, total), total, encoding);
     } else {
-      ({ bytes, keep } = await fromNetwork(f));
+      ({ bytes, keep } = await fetched(f));
     }
     await within(STORE, () => store.put(storeKey(f.sha256), new Response(bytes, {
       headers: { "content-type": typeOf(f.path), "content-length": String(bytes.length) },
@@ -938,7 +993,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.b0cab515cfad3fcd.js");
+const panel = () => import("./diagnostics.8183eae3e3b3b607.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));
@@ -947,12 +1002,12 @@ async function afterStart(release) {
     // A file this build starts from that has gone missing from the store is
     // fetched again now, while there is a network: the next start may have
     // none. On every other start this finds everything and fetches nothing.
-    const again = await download(startFiles(release), () => {}, 3);
+    const again = await download(startFiles(release), () => {}, 3, await anywhere());
     if (again.files) { shell.repaired = again.files; shell.changed(); }
-  } catch { /* the server no longer has this build: the look for a newer one, below, is what helps */ }
+  } catch { /* nobody has this build any more: the look for a newer one, below, is what helps */ }
   try {
     // The pictures, so that the next start needs no network at all.
-    const got = await download(pictureFiles(release), () => {}, 3);
+    const got = await download(pictureFiles(release), () => {}, 3, await anywhere());
     shell.figuresStored = { ...got, at: Math.round(performance.now()) };
     shell.changed();
   } catch (e) {
@@ -976,36 +1031,59 @@ async function whole(release) {
 // waiting. The worker switches to it when the app is next opened. A download
 // that fails leaves nothing behind that anything refers to: the files that did
 // arrive stay in the store, and the next attempt fetches only the rest.
+//
+// The app's own address is asked first, and what it has needs no signature:
+// it hands out the worker as well, which the browser takes from there by
+// itself. When it does not answer, the other addresses that this build knows
+// are asked, and what they have needs one (elsewhere.js). So are they when
+// somebody has asked for a newer build (`everywhere`) and the app's own
+// address has none: it may be one that nobody looks after any more.
 let checking = null;
-function checkForUpdate() {
-  if (!checking) checking = lookForUpdate().finally(() => { checking = null; });
-  return checking;
+function checkForUpdate(everywhere = false) {
+  if (!checking) {
+    const look = checking = { everywhere };
+    look.end = lookForUpdate(look).finally(() => { checking = null; });
+  }
+  checking.everywhere ||= everywhere;               // also of a look that is under way
+  return checking.end;
 }
-async function lookForUpdate() {
+async function lookForUpdate(look) {
   const running = shell.release;
   if (!running) return "none";
   if (navigator.onLine === false) return "offline";
   const update = { at: Date.now(), result: "", error: null };
   const done = result => { update.result = result; shell.update = update; shell.coming = null; shell.changed(); return result; };
-  let latest;
+  const others = await otherHosts();
+  let latest = null, from = await anywhere(), lost = null;
   try {
-    latest = await fetchRelease();
-  } catch (e) {
-    // Not an error of the app: no connection, or the site is mid-deploy.
-    update.error = say(e);
-    done("unreachable");
-    throw e;
-  }
+    latest = await fetchRelease(others ? others.patience : 0);
+  } catch (e) { lost = e; }
   // Another window may have fetched one already. Its note counts only if the
   // release can start: the worker starts none that has a file missing.
   const noted = await readMeta("next").catch(() => null);
   const next = noted && noted.seq > running.seq && await whole(noted).catch(() => false) ? noted : null;
   if (next) shell.waiting = next;
   $("updateDot").hidden = !shell.waiting;
-  if (latest.id === running.id) return done("current");
   // Never backwards: not behind the running release, and not behind one that
   // is already waiting.
-  if (latest.seq < Math.max(running.seq, next ? next.seq : 0)) return done("older");
+  const newest = Math.max(running.seq, next ? next.seq : 0);
+  if (others && (lost || (look.everywhere && !(latest.seq > newest)))) {
+    const found = await others.newest(running.name, newest);
+    update.elsewhere = found.said;
+    if (found.release) {
+      ({ release: latest, from } = found);
+      update.from = from[0].at;
+      lost = null;
+    }
+  }
+  if (lost) {
+    // Not an error of the app: no connection, or the site is mid-deploy.
+    update.error = say(lost);
+    done("unreachable");
+    throw lost;
+  }
+  if (latest.id === running.id) return done("current");
+  if (latest.seq < newest) return done("older");
   shell.coming = latest;
   shell.changed();
   try {
@@ -1015,7 +1093,7 @@ async function lookForUpdate() {
     // Until a pass finds nothing missing: another window that starts a release
     // in the meantime clears out files nothing refers to yet.
     for (let pass = 0; ; pass++) {
-      const got = await download([...startFiles(latest), ...pictureFiles(latest)], () => {}, 3);   // skips what the store has
+      const got = await download([...startFiles(latest), ...pictureFiles(latest)], () => {}, 3, from);   // skips what the store has
       if (!got.files) break;
       if (pass === 3) throw new Error("files keep disappearing from the store");
     }

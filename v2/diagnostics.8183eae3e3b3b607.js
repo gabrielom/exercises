@@ -775,9 +775,11 @@ function note(text) {
 }
 
 // The last look for a newer build, in a few words.
+const host = address => new URL(address).host;
 function updateLine() {
   const u = shell.update;
-  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded. It starts the next time the app is opened.`, "good"];
+  const from = u && u.from ? ` from ${host(u.from)}, because the app's own address does not have it` : "";
+  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded${from}. It starts the next time the app is opened.`, "good"];
   if (!u) return ["not checked yet", ""];
   if (u.result === "unreachable") return [`The server did not answer · ${clock(u.at)}`, ""];
   if (u.result === "failed") return [`The download did not finish (${u.error}) · ${clock(u.at)}. It is tried again at the next check.`, "bad"];
@@ -843,6 +845,7 @@ function render() {
       ${shell.repaired ? row("Files of this build", `${count(shell.repaired, "file")} had gone missing from this device and ${shell.repaired === 1 ? "was" : "were"} fetched again`, "bad") : ""}
       ${k && k.before ? row("Before it", `${k.before.version} · ${k.before.id}`) : ""}
       ${row("Newer build", updateText, updateClass)}
+      ${((shell.update && shell.update.elsewhere) || []).map(other => row("Asked at " + host(other.at), other.said)).join("")}
     </div>
     <div class="actions">
       <button class="btn" id="checkUpdate" type="button">Check for an update</button>
@@ -971,7 +974,7 @@ function render() {
   $("checkUpdate").onclick = async () => {
     note("Checking…");
     let result;
-    try { result = await tools.checkForUpdate(); } catch { result = shell.update ? shell.update.result : "unreachable"; }
+    try { result = await tools.checkForUpdate(true); } catch { result = shell.update ? shell.update.result : "unreachable"; }
     note({
       current: "Up to date", waiting: "Update downloaded", older: "Up to date", offline: "No connection", none: "Nothing is installed yet",
       unreachable: "The server did not answer", failed: "The download did not finish",

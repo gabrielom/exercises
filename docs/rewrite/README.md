@@ -55,6 +55,14 @@ Also decided on 17 December 2026:
   now. A later release should lean on what each platform already has built in.
 - The first install shows a progress bar.
 
+And on 29 December 2026:
+
+- v2 joins the gist that the classic app syncs with by one tap in its own
+  Settings, and never by itself ([M5.md](M5.md#how-the-preview-joins)).
+- An import adds a backup to what is stored, in both apps, where it took the
+  place of it before ([M5.md](M5.md#an-import-adds)). The classic app has it
+  from build 101 on.
+
 ## Where the build departs from the roadmap
 
 | | The roadmap | What was done | Why |

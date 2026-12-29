@@ -343,27 +343,40 @@ class DiffCasesFileTest {
     private fun assertSettingsWereUsed(name: String, tally: Tally, ownData: Boolean = true) {
         // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
         val taps = mapOf(
-            "h export" to 3.35, "h import" to 5.3, "h reset-weights" to 3.4, "h reset" to 1.48, "h theme-set" to 5.4,
-            "h gear" to 3.7, "h back" to 1.5, "tab" to 5.9, "sleep" to 2.4, "load" to 1.8, "scroll" to 0.98, "quickLog" to 0.95,
-            "a tap on what is not there" to 1.05,
-            "a case with a backup that came in" to 0.965, "a case with a file that is no JSON" to 0.40, "a case with a file that is no backup" to 0.36,
-            "a case with a list of files that was closed" to 0.39, "a case with a question answered no" to 0.82, "a case with all data reset" to 0.61,
+            "h export" to 3.38, "h import" to 5.4, "h reset-weights" to 3.37, "h reset" to 1.52, "h theme-set" to 5.35,
+            "h gear" to 3.69, "h back" to 1.59, "tab" to 5.73, "sleep" to 2.44, "load" to 1.77, "scroll" to 0.97, "quickLog" to 0.92,
+            "a tap on what is not there" to 1.1,
+            "a case with a backup that brought sets" to 0.857, "a case with a backup that brought no set" to 0.78, "a case with a damaged backup" to 0.42,
+            "a case with a file that is no JSON" to 0.244, "a case with a file that is no backup" to 0.213,
+            "a case with a list of files that was closed" to 0.402, "a case with a question answered no" to 0.835, "a case with all data reset" to 0.618,
         )
         val data = mapOf(
-            "a case with weight changes that were cleared" to 0.35, "a case with no weight change to clear" to 0.54,
-            "h sync-code" to 2.0, "h sync-code-copy" to 0.71,
-            "a case with a setup code that was copied" to 0.545, "a case with a setup code that could not be copied" to 0.29, "a case with the setup code" to 0.575,
-            "a case with Settings of a device that syncs" to 0.68, "a case with Settings of a device that does not sync" to 0.73,
-            "a case with Settings with a single set logged" to 0.395, "a case with Settings with no set logged" to 0.735,
-            "a case with a device that syncs with no other" to 0.21, "a case with three devices and more" to 0.295, "a case with two devices of one name" to 0.26,
-            "a case with a list of devices without this one" to 0.14,
-            "a case with synced or seen: just now" to 0.385, "a case with synced or seen: min ago" to 0.455, "a case with synced or seen: h ago" to 0.485,
-            "a case with synced or seen on a day in figures" to 0.49, "a case with synced or seen: never" to 0.165,
+            "a case with weight changes that were cleared" to 0.399, "a case with no weight change to clear" to 0.503,
+            "h sync-code" to 2.0, "h sync-code-copy" to 0.744,
+            "a case with a setup code that was copied" to 0.536, "a case with a setup code that could not be copied" to 0.306, "a case with the setup code" to 0.566,
+            "a case with Settings of a device that syncs" to 0.676, "a case with Settings of a device that does not sync" to 0.742,
+            "a case with Settings with a single set logged" to 0.333, "a case with Settings with no set logged" to 0.701,
+            "a case with a device that syncs with no other" to 0.212, "a case with three devices and more" to 0.286, "a case with two devices of one name" to 0.254,
+            "a case with a list of devices without this one" to 0.138,
+            "a case with synced or seen: just now" to 0.38, "a case with synced or seen: min ago" to 0.457, "a case with synced or seen: h ago" to 0.494,
+            "a case with synced or seen on a day in figures" to 0.467, "a case with synced or seen: never" to 0.164,
             // A case counts here once for each of these that it comes to.
             "what is rare" to 0.115,
         )
+        // Whose the files were that were taken in, and which of the rules of an import they have met.
+        val imports = mapOf(
+            "a file that was made a while ago" to 0.195, "a file that shares no set with what is here" to 0.504, "a file that leaves a part out" to 0.331,
+            "a set that both have" to 0.753, "a set that is here and was deleted there" to 0.584, "a set that was deleted here" to 0.331,
+            "a set that the file itself has deleted" to 0.349, "a deletion that comes along" to 0.724,
+            "a newer weight change for a weight change" to 0.296, "an older weight change for a weight change" to 0.29, "an equally old weight change for a weight change" to 0.4,
+            "a newer deletion for a weight change" to 0.189, "an older deletion for a weight change" to 0.198, "an equally old deletion for a weight change" to 0.19,
+            "a newer weight change for a deletion" to 0.185, "an older weight change for a deletion" to 0.241, "an equally old weight change for a deletion" to 0.201,
+            "a newer deletion for a deletion" to 0.24,
+            "newer preferences" to 0.461, "older preferences" to 0.55, "equally old preferences" to 0.526,
+            "a theme for a gap" to 0.15, "a theme that is here already" to 0.644, "a place in the routine for a gap" to 0.541, "a place in the routine that is here already" to 0.446,
+        ).mapKeys { (what, _) -> "a case with an import with $what" }
         assertItsShare(
-            name, tally, if (ownData) taps + data else taps,
+            name, tally, if (ownData) taps + data + imports else taps,
             together = "what is rare" to { kind -> kind in rareInSettings },
             look = "The cases may have stopped reaching Settings: look at what a case does (node tools/diff-gen.mjs --explain D00000).",
             alsoTogether = "a tap on what is not there" to { kind -> kind.startsWith("h ") && kind.endsWith(" absent") },

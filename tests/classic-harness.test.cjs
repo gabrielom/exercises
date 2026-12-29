@@ -721,10 +721,8 @@ async function doStep({ op, index, restore, grid }) {
       case 'device': out.ret = JSON.stringify(store.device()); break;
       case 'export': out.ret = store.exportData(); break;
       case 'import':
-        try { store.importData(op.text); } catch (e) {
-          if (e.name !== 'SyntaxError' && e.message !== 'Not an Exercises backup file') throw e;
-          out.err = e.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
-        }
+        // Whatever it throws is compared: with a case that throws nothing as well.
+        try { out.ret = String(store.importData(op.text)); } catch (e) { out.err = e.name === 'SyntaxError' ? 'SyntaxError' : e.message; }
         break;
       case 'resetAll': store.resetAll(); break;
       case 'sync':
@@ -2271,7 +2269,7 @@ async function replay(browser, c, INSIDE, read) {
         if (op.off) github.off++;
         if (out.mouse) settings.mouse++;
         if (op.act === 'export') settings.out++;
-        if (op.act === 'import') settings[op.file === null ? 'closed' : (op.say || []).includes('Backup imported') ? 'in' : 'odd']++;
+        if (op.act === 'import') settings[op.file === null ? 'closed' : (op.say || []).some(words => words.startsWith('Backup imported')) ? 'in' : 'odd']++;
         if (op.yes !== undefined) settings[op.yes ? 'yes' : 'no']++;
         if (op.board && out.ret === op.ret && (op.say || []).length) settings[op.board]++;
       } else {

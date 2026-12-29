@@ -80,9 +80,12 @@ class DiffReplayTest {
             with("$name more", key, JsonArray(list + JsonString("something")))
             if (list.isNotEmpty()) with("$name less", key, JsonArray(list.drop(1)))
         }
-        when ((op["err"] as? JsonString)?.value) {
+        when (val error = (op["err"] as? JsonString)?.value) {
             null -> with("an error in the classic app alone", "err", JsonString("Error"))
-            else -> out += "an error here alone" to op.without("err")
+            else -> {
+                out += "an error here alone" to op.without("err")
+                with("an error of other words", "err", JsonString("$error."))
+            }
         }
         when (val answer = op["ret"] as? JsonString) {
             null -> with("the answer, where there is none", "ret", JsonString("something"))

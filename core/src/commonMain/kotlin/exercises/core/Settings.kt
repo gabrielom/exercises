@@ -1,6 +1,7 @@
 package exercises.core
 
 import exercises.core.json.Js
+import exercises.core.json.JsTypeError
 import exercises.core.json.JsonNull
 import exercises.core.json.JsonNumber
 import exercises.core.json.JsonParseException
@@ -86,10 +87,11 @@ class Settings(
     }
 
     /**
-     * "Import": a file is chosen, and what it holds takes the place of what
-     * is stored here. Nothing of a file that is no backup is taken. The
-     * classic app says what the browser found wrong with such a file. Here
-     * it is told what it is not.
+     * "Import": a file is chosen, and what it holds is added to what is
+     * stored here ([Store.importData]). Nothing of a file that is no backup,
+     * or a damaged one, is taken. Of a file that is no JSON the classic app
+     * says what the browser found wrong with it. Here it is told what it is
+     * not.
      */
     fun import() {
         if (page() == null) return
@@ -102,24 +104,29 @@ class Settings(
             none = { choosing = false },
             failed = { why ->
                 choosing = false
-                toast.say("Import failed: $why")
+                refuse(why)
             },
         )
     }
 
     private fun take(text: String) {
-        try {
+        val added = try {
             store.importData(text)
         } catch (e: JsonParseException) {
-            toast.say("Import failed: $NO_BACKUP")
-            return
+            return refuse(NO_BACKUP)
         } catch (e: ImportException) {
-            toast.say("Import failed: ${e.message}")
-            return
+            return refuse(e.message!!)
+        } catch (e: StoreFormatException) {
+            // What is stored here is not what it should be, and nothing can be added to it. The classic app says what the browser makes of that.
+            return refuse(NOT_READABLE)
+        } catch (e: JsTypeError) {
+            return refuse(NOT_READABLE)
         }
-        toast.say("Backup imported")
+        toast.say("Backup imported · " + (if (added == 0) "no" else added.toString()) + " new " + (if (added == 1) "set" else "sets"))
         redraw()
     }
+
+    private fun refuse(why: String) = toast.say("Import failed: $why")
 
     /**
      * "Reset weight changes", which asks first. Every record that a weight
@@ -419,6 +426,7 @@ class Settings(
 
     internal companion object {
         const val NO_BACKUP = "Not an Exercises backup file"
+        const val NOT_READABLE = "What is stored on this device cannot be read"
         const val CLEAR_WEIGHTS = "Clear every recorded weight change, on this device and in the gist?\n\nLogged sets are kept, so changes visible from your training history stay."
         const val DELETE_ALL = "Delete all logged sets and preferences on this device?"
         const val DISCONNECT = "Disconnect sync on this device? The gist and other devices keep their data."

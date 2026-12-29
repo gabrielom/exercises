@@ -3,7 +3,7 @@
 Two apps live here, served from one GitHub Pages site.
 
 - **Classic** is the repository root: `index.html`, `js/`, `css/`, `sw.js`. It
-  is version 1.99 (build 100), has no build step, and is the app in daily use.
+  is version 1.99 (build 101), has no build step, and is the app in daily use.
   It is also the specification for the rewrite.
 - **v2** is the rewrite in Kotlin Multiplatform and WebAssembly. Its sources
   are `shell/` (hand-written HTML and JavaScript: the start page, its script,
@@ -658,7 +658,7 @@ Nineteen more, learned in milestone 4:
   looked into before a step is written for it: it can be what the app does
   already.
 
-Twenty-nine more, learned in milestone 5:
+Thirty more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -747,6 +747,13 @@ Twenty-nine more, learned in milestone 5:
   `tools/diff/cases.mjs` and in `DiffReplay.kt`, `settingsTap` in
   `tests/classic-harness.test.cjs`), and what left the app is compared to the
   character.
+- An import adds, in both apps (`importData` in `js/store.js` and in `Store`),
+  and never takes away anything that is here: that is the owner's decision. It
+  is not the merge of a sync (`Merge`), where a deletion counts on every
+  device, and neither is made from the other. The two imports are written step
+  for step alike, and the replay counts which of the rules a file met (`imports`
+  in `DiffCasesFileTest`). `docs/rewrite/M5.md`, "An import adds", has the
+  rules, each of which `ImportTest` says in words.
 - What a browser says in words of its own, such as what is wrong with a file
   that is no JSON, is no part of a case: the generator puts a fixed text in
   its place (`NO_JSON`), and v2 has its own words.

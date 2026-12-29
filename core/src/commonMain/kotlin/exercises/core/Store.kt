@@ -15,7 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 /** A key holds something of the wrong shape, for example text where the log should be a list. Nothing was written. */
 class StoreFormatException(val key: String, message: String) : Exception(message)
 
-/** The file is not a backup of this app. */
+/** A file that was not taken in, or not all of it. The message is for the user. */
 class ImportException(message: String) : Exception(message)
 
 /**
@@ -44,6 +44,9 @@ class Store(
 
         /** The keys a backup carries, in the order the export file lists them. */
         val BACKUP_KEYS = listOf("v", "prefs", "log", "routine", "settings", "deleted", "wlog")
+
+        /** What an import takes of them: everything but the version of the format, which is this device's own. */
+        private val IMPORTED = BACKUP_KEYS - "v"
 
         /** More sets than this in one go is a damaged preference, not a prescription. */
         const val MOST_SETS_AT_ONCE = 10_000
@@ -389,17 +392,92 @@ class Store(
     )
 
     /**
-     * Replaces each backup key the file carries. Throws [JsonParseException]
-     * if the text is not JSON and [ImportException] if it is not a backup.
+     * Adds a backup to what is here, and returns how many sets that brought.
+     *
+     * It takes nothing away. A set that is here stays, also where the file
+     * says it was deleted, and a set that was deleted here stays deleted. Of
+     * an exercise's preferences, and of one day's weight changes, the newer
+     * ones count, as in a sync ([Merge]), except that a deletion in the file
+     * leaves a change that is here alone. The theme and the routine's place
+     * only fill a gap. To go back to exactly what a file holds, everything is
+     * reset first ([resetAll]).
+     *
+     * Throws [JsonParseException] if the text is not JSON, and
+     * [ImportException] if it is not a backup or a damaged one. Nothing is
+     * written then. It throws one as well when storage had no room for all of
+     * it: what did fit is there, and another try adds the rest.
      */
-    fun importData(json: String) {
+    fun importData(json: String): Int {
         val data = Json.parse(json)
         if (!Js.truthy(data) || !Js.strictEquals(Js.prop(data, "app"), "exercises")) throw ImportException("Not an Exercises backup file")
-        for (k in BACKUP_KEYS) {
+        val file = HashMap<String, JsonValue>()
+        for (k in IMPORTED) {
             val v = Js.prop(data, k)
-            if (v != null && v !== JsonNull) set(k, v)
+            if (v == null || v === JsonNull) continue
+            if (!isBackupPart(k, v)) throw ImportException("This backup file is damaged")
+            file[k] = v
         }
+        fun theirs(k: String): List<JsonValue> = (file[k] as JsonArray?)?.items.orEmpty()
+        val news = LinkedHashMap<String, JsonValue>()
+
+        val log = list("log")
+        val deleted = list("deleted")
+        val here = log.mapTo(HashSet(), ::logKey)
+        val gone = deleted.mapTo(HashSet(), Js::identity)
+        val theirGone = theirs("deleted").mapTo(LinkedHashSet()) { Js.str(it) }
+        val added = theirs("log").filter { e -> logKey(e).let { it !in here && it !in gone && it !in theirGone && here.add(it) } }
+        if (added.isNotEmpty()) news["log"] = JsonArray(Js.sortedByNumber(log + added, ::time))
+        val alsoGone = theirGone.filter { it !in gone && it !in here }
+        if (alsoGone.isNotEmpty()) news["deleted"] = JsonArray(deleted + alsoGone.map(::JsonString))
+
+        val changes = LinkedHashMap<String, JsonValue>()
+        for (e in list("wlog")) changes[weightKey(e)] = e
+        val newChanges = theirs("wlog").count { e ->
+            val mine = changes[weightKey(e)]
+            val counts = !Js.truthy(mine) || newer(e, mine, "t") && (Js.truthy(Js.prop(mine, "deleted")) || !Js.truthy(Js.prop(e, "deleted")))
+            if (counts) changes[weightKey(e)] = e
+            counts
+        }
+        if (newChanges > 0) news["wlog"] = JsonArray(Js.sortedByNumber(changes.values.toList(), ::time))
+
+        val prefs = LinkedHashMap<String, JsonValue>()
+        for ((id, p) in Js.entries(get("prefs") ?: JsonObject.EMPTY)) prefs[id] = p
+        val newPrefs = Js.entries(file["prefs"] ?: JsonObject.EMPTY).count { (id, p) ->
+            val counts = !Js.truthy(prefs[id]) || newer(p, prefs[id], "_ts")
+            if (counts) prefs[id] = p
+            counts
+        }
+        if (newPrefs > 0) news["prefs"] = JsonObject.build { for ((id, p) in prefs) put(id, p) }
+
+        for (k in listOf("routine", "settings")) {
+            val mine = get(k)
+            if (mine == null || mine === JsonNull) file[k]?.let { news[k] = it }
+        }
+
+        // Each is written even if one before it did not fit.
+        for ((k, v) in news) set(k, v)
+        if (news.isNotEmpty()) changed()
+        if (news.keys.any { it in failures.value }) throw ImportException("No room left on this device")
+        return added.size
     }
+
+    /** One record's stamp is later than another's. One without a stamp is older than any. */
+    private fun newer(e: JsonValue, than: JsonValue?, stamp: String): Boolean =
+        Js.greaterThan(Js.or(Js.prop(e, stamp), JsonNumber(0)), Js.or(Js.prop(than, stamp), JsonNumber(0)))
+
+    /** What a part of a backup looks like, if it is there at all. */
+    private fun isBackupPart(k: String, v: JsonValue): Boolean = when (k) {
+        "log", "wlog" -> v is JsonArray && v.items.all(::isRecord)
+        "deleted" -> v is JsonArray && v.items.all { it is JsonString }
+        "prefs" -> v is JsonObject && v.values.all { it is JsonObject }
+        else -> v is JsonObject
+    }
+
+    /** Every set and every weight change has a time, a day and an exercise. */
+    private fun isRecord(e: JsonValue): Boolean =
+        e is JsonObject && (e["t"] as? JsonNumber)?.value?.isFinite() == true && (e["d"] as? JsonString)?.value?.let(::isDay) == true && e["ex"] is JsonString
+
+    private fun isDay(d: String): Boolean = d.length == 10 && d.indices.all { if (it == 4 || it == 7) d[it] == '-' else d[it] in '0'..'9' }
 
     /** Removes every key of this app, and no key of any other. */
     fun resetAll() {

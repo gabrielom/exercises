@@ -2004,8 +2004,8 @@ view.addEventListener('change', e => {
   const file = e.target.files[0];
   if (!file) return;
   file.text().then(text => {
-    store.importData(text);
-    toast('Backup imported');
+    const n = store.importData(text);
+    toast(`Backup imported · ${n || 'no'} new ${n === 1 ? 'set' : 'sets'}`);
     render();
   }).catch(err => toast(`Import failed: ${err.message}`));
 });
@@ -2205,7 +2205,7 @@ const shortVer = v => (v || '').replace('exercises-', '');
 // on running the code it started with — so the screen claimed a version it was
 // not executing. A constant compiled into the running script cannot lie.
 // Bump it with sw.js on every deploy.
-const BUILD = 'v100';
+const BUILD = 'v101';
 
 // What the Settings screen calls this app. The build number above goes on
 // counting up, because the update check compares builds as numbers; the name is

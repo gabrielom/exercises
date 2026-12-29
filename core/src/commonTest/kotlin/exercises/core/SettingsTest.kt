@@ -38,7 +38,8 @@ class SettingsTest {
     /** Settings on a store that a test fills. It is Friday, 15 January 2027, five in the morning. */
     private class Rig {
         val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
-        val store = Store(MemoryStorage(), clock, FakeDevice("Mac", listOf("dev-1")))
+        val storage = MemoryStorage()
+        val store = Store(storage, clock, FakeDevice("Mac", listOf("dev-1")))
         val toast = Toast()
         val files = FakeFiles()
         val clipboard = FakeClipboard()
@@ -103,7 +104,7 @@ class SettingsTest {
 
     // ————— a file comes in —————
 
-    @Test fun aFileThatIsChosenTakesThePlaceOfWhatIsStored() {
+    @Test fun aFileThatIsChosenIsAddedToWhatIsStored() {
         val rig = Rig().log(10, 12).shown()
         val before = rig.page
         rig.settings.import()
@@ -111,10 +112,42 @@ class SettingsTest {
         assertTrue(rig.settings.busy, "a new build would start while the list of files is open, and the file would come to nothing")
         rig.files.choose(backup)
         assertFalse(rig.settings.busy)
-        assertEquals(listOf("Backup imported"), rig.take())
+        assertEquals(listOf("Backup imported · 1 new set"), rig.take())
         assertNotSame(before, rig.page)
-        assertEquals(listOf("1 set", Theme.DARK), listOf(rig.page.sets, rig.page.theme))
-        assertEquals("dark", Js.str(rig.theme.current()))
+        assertEquals(listOf("3 sets", Theme.DARK), listOf(rig.page.sets, rig.page.theme))
+        assertEquals("dark", Js.str(rig.theme.current()), "no theme was chosen here, so the file's is worn, and at once")
+
+        // The theme that is chosen here stays.
+        rig.settings.choose(Theme.LIGHT)
+        rig.settings.import()
+        rig.files.choose(backup)
+        assertEquals(listOf("Backup imported · no new sets"), rig.take())
+        assertEquals(listOf("3 sets", Theme.LIGHT), listOf(rig.page.sets, rig.page.theme))
+        rig.settings.import()
+        rig.files.choose(backup.replace("\"log\":[", """"log":[{"t":2,"d":"2026-01-01","ex":"push-up"},{"t":3,"d":"2026-01-01","ex":"push-up"},"""))
+        assertEquals(listOf("Backup imported · 2 new sets"), rig.take())
+        assertEquals("5 sets", rig.page.sets)
+    }
+
+    @Test fun whereNothingCanBeAddedTheMessageSaysWhy() {
+        val rig = Rig().log(10, 12).shown()
+        val page = rig.page
+        fun choose(text: String) = rig.settings.import().also { rig.files.choose(text) }
+        choose(backup.replace("\"t\":1", "\"t\":null"))
+        assertEquals(listOf("Import failed: This backup file is damaged"), rig.take())
+        rig.storage.quota = 0
+        choose(backup)
+        assertEquals(listOf("Import failed: No room left on this device"), rig.take())
+        rig.storage.quota = null
+        // Something else has written here what is no log.
+        for (text in listOf("{}", "[null]")) {
+            rig.storage.map["exercises.log"] = text
+            choose(backup)
+            assertEquals(listOf("Import failed: What is stored on this device cannot be read"), rig.take(), text)
+            assertEquals(text, rig.storage.map["exercises.log"])
+        }
+        assertFalse(rig.settings.busy)
+        assertSame(page, rig.page, "nothing was added, so nothing is drawn")
     }
 
     @Test fun noFileAndAFileThatIsNoBackupChangeNothing() {
@@ -145,7 +178,7 @@ class SettingsTest {
         rig.settings.import()
         rig.screens.show(Screens.EXERCISES)
         rig.files.choose(backup)
-        assertEquals(listOf("Backup imported"), rig.take())
+        assertEquals(listOf("Backup imported · 1 new set"), rig.take())
         assertEquals(1, rig.store.log().size)
         assertNull(rig.history.page.value)
     }

@@ -62,21 +62,24 @@ internal class Guarded(val under: MemoryStorage) : Storage {
  * it as often as a test likes. Every start is a new [App] on what the last
  * one left stored, as a page that is opened again.
  */
-internal class AppRig {
+internal class AppRig(name: String = "Mac", id: String = "dev-1") {
     val under = MemoryStorage()
     val storage = Guarded(under)
     val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
-    val device = FakeDevice("Mac", listOf("dev-1"))
+    val device = FakeDevice(name, listOf(id))
     val playerFx = RecordingEffects()
     val routineFx = RecordingEffects()
 
     /** The browser's trail for the page. It outlives a start, as a browser keeps the trail of a page that is loaded again. */
     var history = FakeHistory()
 
+    /** The way to GitHub. */
+    var network: Network = NoNetwork
+
     /** The classic app's own store on this device: how its data comes to be what it is. */
     val classic = Store(under, clock, device).also { it.init() }
 
-    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history).also { app ->
+    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, network = network).also { app ->
         // As a page does: the browser's word that it has walked goes to the app that is running now.
         history.went = { app.wayBack.went() }
     }

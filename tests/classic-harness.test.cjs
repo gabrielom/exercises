@@ -10,14 +10,14 @@
 //
 //   node tests/server.mjs &
 //   node tests/classic-harness.test.cjs [cases] [seed]       default: 60 cases, seed 7
-//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5,L1,D4   only the cases A00012, A00040, G00003, P00008, V00002, R00005, L00001 and D00004 of seed 7
+//   node tests/classic-harness.test.cjs 0 7 12,40,G3,P8,V2,R5,L1,D4,N6   only the cases A00012, A00040, G00003, P00008, V00002, R00005, L00001, D00004 and N00006 of seed 7
 //
 // With 60 cases that is the whole Corpo routine, 60 cases on the whole app
 // (family A), 30 on the Exercises screen (family G), 30 on the player
 // (family P), 30 on the image viewer (family V), 30 on the Routine screen
-// (family R), 30 on the History screen (family L) and 30 in Settings
-// (family D), and two cases more of the Routine screen in which a série ends
-// while a finger is on its way to the bar.
+// (family R), 30 on the History screen (family L), 30 in Settings (family D)
+// and 30 on sync (family N), and two cases more of the Routine screen in which
+// a série ends while a finger is on its way to the bar.
 //
 // What is real here and not in Node: the page and its elements, the events, the
 // modules as the browser loads them, localStorage, the calendar of the time
@@ -155,6 +155,18 @@
 // at the same time would share it, and whether it takes a text is for the step
 // to say. So what the page writes on it is kept for the step instead.
 //
+// Sync itself, in the cases on it (family N). js/sync.js is left as it is there:
+// it hears of every change and of the page that comes and goes, and syncs
+// when it means to. When that is next, its own timer says. Every request it
+// makes is the browser's own and is stopped on its way out, with all that the
+// browser would have sent: where it goes, the headers that the app gave it
+// and no other of the app's, and its body to the last character. It waits here
+// until a step is its answer, and is answered through the browser, with a
+// status and a text, or cut off. Then this script waits until the app has
+// taken the answer. A token or a setup code is typed into the field on the
+// page. A button that is at work is switched off on the page and says so, and
+// a tap on it comes to nothing. Nothing of this reaches GitHub.
+//
 // The numbers of the viewer are compared as numbers. What the classic app
 // keeps of the scale and of the fingers is the same to the last digit. Where
 // the figure stands is not: the classic app measures the figure on the page,
@@ -166,13 +178,13 @@
 //     same rules as tools/diff/classic.mjs (awake: every timer fires when due;
 //     asleep: each due timer fires once afterwards)
 //   - js/sync.js does not sync by itself (no timer, no listener); a sync runs
-//     when a step asks for one
+//     when a step asks for one. In the cases on sync itself it does
 //   - no service worker, and js/launch.js is not loaded, so the page neither
 //     updates itself nor hands over to v2
 //   - the classic app's own start-up measurement (exdiag.classic) is written
 //     after the first frame; Node draws no frames, so that key is not compared
-//   - in the cases on the Exercises, the Routine and the History screen and
-//     in Settings the page is made long enough for every position a step
+//   - in the cases on the Exercises, the Routine and the History screen, in
+//     Settings and on sync the page is made long enough for every position a step
 //     scrolls to. In Node a page is as long as a step needs it. A real grid of
 //     seven tiles is not, and there the browser stops at the end of the page
 //   - and those cases scroll to whole pixels only. A phone's page stands at
@@ -200,7 +212,9 @@ const tool = name => import(pathToFileURL(path.resolve(__dirname, '..', 'tools',
 const PLACE = 0.02;
 const SCALE = 1e-4;
 // The buttons of Settings that a step taps with something ready for what they ask (settingsTap).
-const IN_SETTINGS = new Set(['export', 'import', 'reset-weights', 'reset', 'theme-set', 'sync-code', 'sync-code-copy']);
+const IN_SETTINGS = new Set(['export', 'import', 'reset-weights', 'reset', 'theme-set', 'sync-code', 'sync-code-copy', 'sync-connect', 'sync-now', 'sync-off']);
+// The headers that a browser puts on a request by itself. Any other is the app's.
+const THE_BROWSERS_OWN = new Set(['accept-language', 'origin', 'referer', 'sec-ch-ua', 'sec-ch-ua-mobile', 'sec-ch-ua-platform', 'user-agent']);
 /** Two readings of the row that lies aside. The browser writes how far with six digits. */
 const sameRow = (a, b) => (a === null || b === null ? a === b : a[0] === b[0] && a[1] === b[1] && Math.abs(a[2] - b[2]) < 1e-3 && a[3] === b[3]);
 
@@ -235,7 +249,7 @@ function setUp(arg) {
   window.Date = FakeDate;
   const timers = new Map();
   let ids = 0;
-  const add = (fn, ms, period, args) => { const id = ++ids; timers.set(id, { id, fn, args, at: now + (Number(ms) || 0), period }); return id; };
+  const add = (fn, ms, period, args, whose = null) => { const id = ++ids; timers.set(id, { id, fn, args, at: now + (Number(ms) || 0), period, whose }); return id; };
   window.setTimeout = (fn, ms, ...args) => add(fn, ms, null, args);
   window.setInterval = (fn, ms, ...args) => add(fn, ms, Number(ms) || 0, args);
   window.clearTimeout = id => { timers.delete(id); };
@@ -314,6 +328,25 @@ function setUp(arg) {
     },
   });
 
+  // The cases on sync: how many requests the app has made, for the script to wait for, and how many answers
+  // it has taken. An answer is taken once its text has been read, or at once where the app does not read it.
+  // A page that is replaced hears no more of what it has asked. A browser that replaces a page can tell it that
+  // its requests have failed, and the app goes on from there for as long as it is still there: whether it does is
+  // a matter of moments. A phone that ends an app tells it nothing, and that is what the cases are about.
+  const github = { asked: 0, taken: 0 };
+  if (arg.sync) {
+    const { fetch } = window;
+    const unlessGone = how => what => (quiet ? new Promise(() => {}) : how(what));
+    window.fetch = (...about) => {
+      github.asked++;
+      return fetch(...about).then(unlessGone(answer => { if (!answer.ok) github.taken++; return answer; }), unlessGone(e => { github.taken++; throw e; }));
+    };
+    for (const how of ['json', 'text']) {
+      const read = Response.prototype[how];
+      Response.prototype[how] = function () { return read.call(this).finally(() => { github.taken++; }); };
+    }
+  }
+
   // The image viewer's cases: what the page hears of fingers, the wheel and keys, for the script to
   // wait for and to look at. Heard before the classic app hears it.
   const heard = [];
@@ -368,6 +401,18 @@ function setUp(arg) {
   window.__harness = {
     errors,
     mouse,
+    github,
+    /** What js/sync.js calls in place of the page's own two, where it is left to sync by itself: so its timer can be told from the others. */
+    ofSync: {
+      setTimeout: (fn, ms) => add(fn, ms, null, [], 'sync'),
+      clearTimeout: id => { timers.delete(id); },
+    },
+    /** In how many milliseconds the next sync begins by itself, or null. */
+    get due() {
+      const its = [...timers.values()].filter(t => t.whose === 'sync');
+      if (its.length > 1) throw new Error(`js/sync.js has ${its.length} timers`);
+      return its.length ? its[0].at - now : null;
+    },
     /** The row of History with this address, the one that has `nth` of the same above it. */
     row: (address, nth) => [...document.querySelectorAll('#view .swipe')].filter(el => el.dataset.target === address)[nth],
     /**
@@ -742,7 +787,9 @@ function look() {
   // What the app said since the step before, and what stands in the toast now: its last message.
   const said = window.__harness.said.splice(0);
   const standing = document.getElementById('toast').firstChild?.nodeValue ?? '';
-  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing, aside: window.__harness.rowAside(), waits: I.app.swipeJustDragged };
+  // How many requests the page has made since it was opened, when the next sync begins by itself, and every button that is switched off.
+  const sync = { asked: window.__harness.github.asked, due: window.__harness.due, off: [...document.querySelectorAll('button:disabled')].map(b => [b.dataset.act, b.textContent]) };
+  return { stored, ps, rs: `${live}|${JSON.stringify(rows)}`, gs, now: window.__harness.now, said, standing, aside: window.__harness.rowAside(), waits: I.app.swipeJustDragged, sync };
 }
 
 // Runs in the page: everything that stands on the player's page, or null while the player is
@@ -1333,7 +1380,11 @@ function historyOnThePage() {
 // Runs in the page: everything that stands in Settings, which are a page of the History screen. The
 // same list that readSettings of tools/diff/cases.mjs makes from the HTML in Node, made here from the
 // elements. Words are read as a browser shows them, with one blank for any white space.
-function settingsOnThePage() {
+//
+// A button that is at work says so in place of its own words, and is read with null for them: what
+// it says is asked for by itself (look). `typed` is what a step has typed into the field for a token,
+// which stays there until the screen is drawn again.
+function settingsOnThePage(typed) {
   const root = document.querySelector('#view > div.settings-wrap');
   const fail = (el, why) => { throw new Error(`${why}: ${el.outerHTML.replace(/\s+/g, ' ').slice(0, 300)}`); };
   const own = el => [...el.childNodes].filter(n => n.nodeType === Node.TEXT_NODE).map(n => n.nodeValue).join('');
@@ -1368,10 +1419,11 @@ function settingsOnThePage() {
   const button = el => {
     if (!['button.pill.accent', 'button.pill.ghost'].includes(named(el))) fail(el, 'a button that is not known');
     const more = el.hasAttribute('aria-expanded');
-    if (el.children.length) drawing(is(el, named(el), 'svg', { 'data-act': null, ...(more ? { 'aria-expanded': null } : {}) }, true)[0]);
-    else is(el, named(el), '', { 'data-act': null, ...(more ? { 'aria-expanded': null } : {}) }, true);
+    const about = { 'data-act': null, ...(more ? { 'aria-expanded': null } : {}), ...(el.disabled ? { disabled: '' } : {}) };
+    if (el.children.length) drawing(is(el, named(el), 'svg', about, true)[0]);
+    else is(el, named(el), '', about, true);
     seen(el);
-    page.push(['button', el.dataset.act, oneLine(el.textContent).trim(), ...(more ? [{ true: 1, false: 0 }[el.getAttribute('aria-expanded')]] : [])]);
+    page.push(['button', el.dataset.act, el.disabled ? null : oneLine(el.textContent).trim(), ...(more ? [{ true: 1, false: 0 }[el.getAttribute('aria-expanded')]] : [])]);
   };
 
   lab();
@@ -1395,7 +1447,7 @@ function settingsOnThePage() {
     }
     const [field, connect] = is(card[1], 'div.sync-form', 'input button.pill.accent');
     is(field, 'input', '', { id: 'syncToken', type: 'password', placeholder: null, autocomplete: 'off', spellcheck: 'false' });
-    if (field.value !== '') fail(field, 'a field that somebody has written in');
+    if (field.value !== '' && field.value !== typed) fail(field, 'a field that somebody has written in');
     page.push(['field', field.placeholder]);
     button(connect);
     page.push(['fine', oneLine(words(card[2], 'p.sync-fine'))]);
@@ -1424,7 +1476,7 @@ function settingsOnThePage() {
   const data = next();
   if (named(data) !== 'div.set-card' || own(data).trim() !== '') fail(data, 'something else where the rows about the data belong');
   const row = el => {
-    const [ico, text, value] = is(el, 'button.set-row', el.children.length === 3 ? 'span.set-ico span.set-text span.set-val' : el.querySelector('.danger') ? 'span.set-ico.danger span.set-text' : 'span.set-ico span.set-text', { 'data-act': null });
+    const [ico, text, value] = is(el, 'button.set-row', el.children.length === 3 ? 'span.set-ico span.set-text span.set-val' : el.querySelector('.danger') ? 'span.set-ico.danger span.set-text' : 'span.set-ico span.set-text', { 'data-act': null, ...(el.disabled ? { disabled: '' } : {}) });
     const red = ico.classList.contains('danger');
     drawing(is(ico, named(ico), 'svg')[0]);
     const [name, help] = is(text, 'span.set-text', `b${red ? '.danger' : ''} small`);
@@ -1719,7 +1771,8 @@ async function mousePull(page, op) {
  * answer to a question, a file, or what becomes of a text for the clipboard.
  * The browser's own mouse makes it wherever the button is in sight. `asks`
  * holds the answer that the step has ready, gathers what is asked, and says
- * where a file is put that the step chooses.
+ * where a file is put that the step chooses. A button that the step calls
+ * switched off has to be that, and a tap on it is heard by nobody.
  * Answers like doStep, and says whether it was the mouse.
  */
 async function settingsTap(page, devtools, op, asks) {
@@ -1730,14 +1783,21 @@ async function settingsTap(page, devtools, op, asks) {
     const box = buttons[0].getBoundingClientRect();
     const x = Math.round(box.x + box.width / 2), y = Math.round(box.y + box.height / 2);
     const hit = document.elementFromPoint(x, y);
-    return { x, y, sees: buttons[0].contains(hit), clicks: window.__harness.mouse.click, left: window.__harness.left };
+    return { x, y, sees: buttons[0].contains(hit), off: buttons[0].disabled, clicks: window.__harness.mouse.click, left: window.__harness.left };
   }, op);
   if (!at) return { missing: `the button "${op.act}" of Settings` };
+  if (at.off !== !!op.off) return { wrong: `the button "${op.act}" is ${at.off ? 'switched off' : 'not switched off'}, and in Node it is the other way round` };
   asks.answer = op.yes ?? null;
+  if (op.typed !== undefined) {
+    // Emptied first. A field of one line takes no line break, so a text that is nothing else would leave in it what an earlier step has typed.
+    await page.fill('#syncToken', '');
+    await page.fill('#syncToken', op.typed);
+    asks.typed = await page.evaluate(() => document.querySelector('#syncToken').value);
+  }
   const tap = async () => {
     if (at.sees) {
       await page.mouse.click(at.x, at.y);
-      await page.waitForFunction(n => window.__harness.mouse.click > n, at.clicks, { timeout: 5000 });
+      if (!at.off) await page.waitForFunction(n => window.__harness.mouse.click > n, at.clicks, { timeout: 5000 });
     } else {
       // Out of sight: the page has been scrolled. The click is handed to the page.
       await page.evaluate(op => { [...document.querySelectorAll(`#view button[data-act="${op.act}"]`)].find(b => op.to === undefined || b.dataset.theme === op.to).click(); }, op);
@@ -1772,7 +1832,9 @@ async function settingsTap(page, devtools, op, asks) {
   }
   const late = await settle();
   if (late.length) out.threw = late.join(' | ');
-  if (op.yes !== undefined) {
+  if (at.off && (await page.evaluate(() => window.__harness.mouse.click)) !== at.clicks) out.wrong = `the page heard a tap on "${op.act}", which is switched off`;
+  // A button that is switched off asks nothing.
+  if (op.yes !== undefined && !op.off) {
     if (asks.asked.length !== 1 || asks.asked[0][0] !== 'confirm') out.wrong = `the page asks ${JSON.stringify(asks.asked)}, and the step has one answer ready`;
     else out.ret = asks.asked[0][1];
     asks.asked.length = 0;
@@ -1981,14 +2043,95 @@ function drawnAgainstFresh() {
 const NOT_COMPARED = new Set(['exdiag.classic']);
 const brief = t => (t === undefined ? 'nothing' : t === null ? 'null' : t.length > 300 ? `${t.slice(0, 140)} … ${t.slice(-140)} (${t.length} characters)` : t);
 
+/**
+ * GitHub, for one case on sync: a request that the page makes waits here for
+ * the step that is its answer.
+ */
+class Held {
+  constructor() {
+    // The requests that wait, the first one first, those of this step, and how many the page has made since it was opened.
+    this.waiting = [];
+    this.sent = [];
+    this.came = 0;
+    this.heard = () => {};
+  }
+
+  /** The page has asked for something, and the browser asks this script before it sends it. */
+  hold(route) {
+    const request = route.request();
+    this.waiting.push(route);
+    this.sent.push([request.method(), request.url(), request.headers(), request.postData()]);
+    this.came++;
+    this.heard();
+  }
+
+  /** The page has made so many requests. A browser hands each of them on in its own time. */
+  async all(asked) {
+    const late = Date.now() + 5000;
+    while (this.came < asked) {
+      const left = late - Date.now();
+      if (left <= 0) throw new Error(`the page has made ${asked} requests, and ${this.came} of them came`);
+      await new Promise(done => { this.heard = done; setTimeout(done, left); });
+    }
+  }
+
+  /** Answers one of the requests that wait, as the step says, and waits until the app has taken the answer. */
+  async answer(page, op) {
+    const [route] = this.waiting.splice(op.n ?? 0, 1);
+    if (!route) return { missing: 'the request that is answered' };
+    const taken = await page.evaluate(() => window.__harness.github.taken);
+    if (op.status === undefined) await route.abort();
+    else await route.fulfill({ status: op.status, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json; charset=utf-8' }, body: op.text });
+    await page.waitForFunction(n => window.__harness.github.taken > n, taken, { timeout: 5000 });
+    const late = await page.evaluate(async () => { await window.__harness.settle(); return window.__harness.errors.splice(0); });
+    return late.length ? { threw: late.join(' | ') } : {};
+  }
+
+  /** The page that asked is gone, and so is whoever waited for an answer. */
+  gone() {
+    this.waiting = [];
+    this.came = 0;
+  }
+}
+
+/**
+ * The cases on sync, after a step: is what the page has asked of GitHub what
+ * Node was asked, are as many waiting for an answer, does the next sync begin
+ * at the same moment, and is the same button at work? Answers what differs.
+ */
+function syncDiffers(held, seen, op) {
+  const sent = held.sent.splice(0);
+  const inNode = op.net === undefined ? [] : JSON.parse(op.net);
+  const list = all => (all.length ? all.map(([method, address, , body]) => `${method} ${address}${body === null ? '' : ` with ${brief(body)}`}`).join(', ') : 'nothing');
+  if (list(sent) !== list(inNode) || sent.some(([, , , body], i) => body !== inNode[i][3])) return `GitHub is asked\n      in Chromium: ${list(sent)}\n      in Node:     ${list(inNode)}`;
+  for (const [i, [method, address, headers]] of sent.entries()) {
+    // A browser writes the names of headers small, and says of a request that names none that it takes anything.
+    const its = new Map(inNode[i][2].map(([name, value]) => [name.toLowerCase(), value]));
+    if (!its.has('accept')) its.set('accept', '*/*');
+    for (const name of new Set([...its.keys(), ...Object.keys(headers)])) {
+      if (headers[name] !== its.get(name) && !(THE_BROWSERS_OWN.has(name) && !its.has(name))) return `${method} ${address} says "${name}: ${headers[name]}", and in Node "${name}: ${its.get(name)}"`;
+    }
+  }
+  if (held.waiting.length !== (op.held ?? 0)) return `${held.waiting.length} requests wait for an answer, and in Node ${op.held ?? 0}`;
+  if (seen.due !== (op.due ?? null)) return `the next sync begins by itself in ${seen.due} ms, and in Node in ${op.due ?? null} ms`;
+  // A button that is at work is on the page until the screen is drawn again. One that says nothing of its work says what it always does.
+  const work = op.work && op.work[2] ? [op.work[0], op.work[1] || seen.off[0]?.[1]] : null;
+  if (JSON.stringify(seen.off) !== JSON.stringify(work ? [work] : [])) return `switched off is ${JSON.stringify(seen.off)}, and in Node ${JSON.stringify(work)}`;
+  return null;
+}
+
 async function replay(browser, c, INSIDE, read) {
-  // The cases on the Exercises screen: see the top of this file for what is different in them. The
-  // cases on the Routine and the History screen and in Settings scroll as well, and are given the same long page.
-  const grid = 'GRLD'.includes(c.id[0]);
+  // The cases on the Exercises screen: see the top of this file for what is different in them. The cases
+  // on the Routine and the History screen, in Settings and on sync scroll as well, and are given the same long page.
+  const grid = 'GRLDN'.includes(c.id[0]);
+  // The cases on sync are for the most part in Settings, and js/sync.js is left to itself in them.
+  const syncs = c.id[0] === 'N';
+  const held = new Held();
   // The cases on the image viewer: fingers are the browser's own, and the window is the one the case says.
   const viewer = c.id[0] === 'V';
   // Settings are given one that shows them whole, so that the browser's own mouse finds their buttons.
-  const [width, height] = c.window || [390, c.id[0] === 'D' ? 1200 : 844];
+  const inSettings = c.id[0] === 'D' || syncs;
+  const [width, height] = c.window || [390, inSettings ? 1200 : 844];
   // The stand-in page writes days and numbers in English, and so the browser is an English one.
   const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width, height }, hasTouch: viewer, locale: 'en-US' });
   const page = await context.newPage();
@@ -1999,8 +2142,9 @@ async function replay(browser, c, INSIDE, read) {
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(String(e)));
   // The questions of the page that have two answers, and the answer that the step has ready. And where the files lie that a step chooses.
-  const asks = { answer: null, asked: [], files: null, chosen: 0 };
-  if (c.id[0] === 'D') {
+  // And what a step has typed into the field for a token, as the field took it.
+  const asks = { answer: null, asked: [], files: null, chosen: 0, typed: '' };
+  if (inSettings) {
     asks.files = fs.mkdtempSync(path.join(os.tmpdir(), 'exercises-harness-'));
     await devtools.send('Page.enable');
   }
@@ -2008,7 +2152,7 @@ async function replay(browser, c, INSIDE, read) {
     asks.asked.push([d.type(), d.message()]);
     (asks.answer ? d.accept() : d.dismiss()).catch(() => {});
   });
-  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid, viewer });
+  await context.addInitScript(setUp, { ua: c.agent[0], touch: c.agent[1], tall: grid, viewer, sync: syncs });
 
   await context.route('**/exercises/__start', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>start</title>' }));
   await context.route('**/exercises/js/launch.js', r => r.fulfill({ contentType: 'application/javascript', body: '// not part of this check' }));
@@ -2018,7 +2162,9 @@ async function replay(browser, c, INSIDE, read) {
       let body = await response.text();
       // js/sync.js syncs by itself a little after a change and when the app comes to the front.
       // The steps call a sync when they want one, as in Node, so it gets no timer and hears no event.
-      if (name === 'sync') {
+      // The cases on sync itself leave it as it is, with a timer that can be told from the page's others.
+      if (name === 'sync' && syncs) body = 'const { setTimeout, clearTimeout } = globalThis.__harness.ofSync;\n' + body;
+      else if (name === 'sync') {
         body = 'const setTimeout = () => 0, clearTimeout = () => {}, addEventListener = () => {};\n' +
           'const document = { addEventListener() {}, get visibilityState() { return globalThis.document.visibilityState; } };\n' + body;
       }
@@ -2028,7 +2174,9 @@ async function replay(browser, c, INSIDE, read) {
     });
   }
   const gist = { content: null, pushed: [], fail: false };
+  await context.route('https://gist.githubusercontent.com/**', r => (syncs ? held.hold(r) : r.abort()));
   await context.route('https://api.github.com/**', async r => {
+    if (syncs) return held.hold(r);
     const request = r.request();
     const reply = (status, body) => r.fulfill({ status, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify(body) });
     if (!/^https:\/\/api\.github\.com\/gists\/[\w-]+$/.test(request.url())) return reply(404, {});
@@ -2064,6 +2212,10 @@ async function replay(browser, c, INSIDE, read) {
   const settings = { synced: 0, code: 0, taps: 0, mouse: 0, out: 0, in: 0, odd: 0, closed: 0, yes: 0, no: 0, 'takes it': 0, 'by selection': 0, refuses: 0 };
   // Rows that were pulled, by the browser's own mouse or not, those that lay otherwise afterwards, and steps after which one lay aside.
   const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
+  // What went to GitHub and came from it, in the cases on sync: see the line that says it at the end.
+  const github = { GET: 0, POST: 0, PATCH: 0, whole: 0, answers: 0, errors: 0, none: 0, 'by itself': 0, 'as the page went': 0, 'at a tap': 0, typed: 0, off: 0, work: 0, two: 0 };
+  // The words of a button, as it was last read with its own on it.
+  const labels = new Map();
   const most = { off: 0, numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const hands = new Map();
   // An hour ago, and a second more with every touch: a case holds a few hundred of them.
@@ -2087,12 +2239,15 @@ async function replay(browser, c, INSIDE, read) {
       if (before < 0) throw new Error(`step ${index} is at ${op.at}, before the step ahead of it`);
       if (before > 0) await page.evaluate(ms => window.__harness.advance(ms), before);
 
+      if (op.rnd !== undefined && op.op !== 'load') await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
       let out = {};
       if (op.op === 'load') {
         if (loaded) await page.evaluate(() => window.__harness.goQuiet());
+        held.gone();
         await page.goto(APP);
         await page.waitForFunction(() => window.__inside && window.__inside.app && window.__inside.routine);
         loaded = true;
+        if (op.rnd !== undefined) throw new Error('a page that is opened makes this device an id, and this script has none ready for it');
       } else if (op.op === 'zone') {
         await devtools.send('Emulation.setTimezoneOverride', { timezoneId: op.zone });
       } else if (viewer && (op.op === 'v' || op.op === 'key' || op.op === 'resize' || (op.op === 'p' && op.act === 'zoom'))) {
@@ -2106,9 +2261,14 @@ async function replay(browser, c, INSIDE, read) {
         if (late.length) out.threw = late.join(' | ');
       } else if (op.op === 'h' && op.act === 'swipe' && op.by === 'mouse' && !op.absent && (out = await mousePull(page, op))) {
         rows.mouse++;
+      } else if (op.op === 'answer') {
+        out = await held.answer(page, op);
+        github[op.status === undefined ? 'none' : op.status >= 200 && op.status <= 299 ? 'answers' : 'errors']++;
       } else if (op.op === 'h' && IN_SETTINGS.has(op.act) && !op.absent) {
         out = await settingsTap(page, devtools, op, asks);
         settings.taps++;
+        if (op.typed !== undefined) github.typed++;
+        if (op.off) github.off++;
         if (out.mouse) settings.mouse++;
         if (op.act === 'export') settings.out++;
         if (op.act === 'import') settings[op.file === null ? 'closed' : (op.say || []).includes('Backup imported') ? 'in' : 'odd']++;
@@ -2116,7 +2276,6 @@ async function replay(browser, c, INSIDE, read) {
         if (op.board && out.ret === op.ret && (op.say || []).length) settings[op.board]++;
       } else {
         if (op.op === 'sync') { gist.content = op.remote; gist.fail = op.fail; gist.pushed = []; }
-        if (op.rnd !== undefined) await page.evaluate(n => { window.__harness.random.push(n); }, op.rnd);
         const restore = 'from' in op && op.op.startsWith('restore') ? results.get(op.from) : undefined;
         out = await page.evaluate(doStep, { op, index, restore, grid });
         if (out.removed) results.set(index, out.removed);
@@ -2143,6 +2302,16 @@ async function replay(browser, c, INSIDE, read) {
         const wrong = await page.evaluate(text => { try { JSON.parse(text); return null; } catch (e) { return `Import failed: ${e.message}`; } }, op.file);
         if (wrong !== null && seen.standing === wrong) { seen.standing = read.NO_JSON; seen.said = seen.said.map(words => (words === wrong ? read.NO_JSON : words)); }
       }
+      // What the browser says of a request that no answer came to, and of an answer that is not what the app reads it for. A case says only that it does.
+      if (op.op === 'answer') {
+        const itsOwn = words => {
+          const [, before, why] = words.match(/^(Sync failed: |Cleared here, but the gist did not update: )([^]*)$/) ?? [];
+          if (before === undefined || read.OWN_WORDS.includes(why) || /^GitHub error \d{3}$/.test(why)) return words;
+          return before + (op.status === undefined ? read.NO_ANSWER : read.NOT_READ);
+        };
+        seen.said = seen.said.map(itsOwn);
+        seen.standing = itsOwn(seen.standing);
+      }
       if (out.threw || pageErrors.length) { problem = `${where}: the page threw ${out.threw || pageErrors.join(' | ')}`; break; }
       if (out.wrong) { problem = `${where}: ${out.wrong}`; break; }
       if (out.missing) { problem = `${where}: ${out.missing} is not on the page, and Node pressed it`; break; }
@@ -2152,6 +2321,19 @@ async function replay(browser, c, INSIDE, read) {
       if (seen.aside) rows.aside++;
       if (op.waits !== undefined && seen.waits !== !!op.waits) { problem = `${where}: the page ${seen.waits ? 'waits' : 'does not wait'} for a click after the pull, and in Node it is the other way round`; break; }
       if (seen.now !== op.at) { problem = `${where}: the clock stands at ${seen.now}, in Node at ${op.at}`; break; }
+      if (syncs) {
+        await held.all(seen.sync.asked);
+        const { sent } = held;
+        const differs = syncDiffers(held, seen.sync, op);
+        if (differs) { problem = `${where}: ${differs}`; break; }
+        for (const [method, address] of op.net === undefined ? [] : JSON.parse(op.net)) {
+          github[address.startsWith('https://gist.githubusercontent.com/') ? 'whole' : method]++;
+          if (op.op !== 'answer') github[op.op === 'vis' ? 'as the page went' : op.op === 'h' ? 'at a tap' : 'by itself']++;
+        }
+        if (op.work && op.work[2]) github.work++;
+        if (op.held > 1) github.two++;
+        if (sent.length) throw new Error('a request came after the step was compared');
+      }
       for (const k of new Set([...expected.keys(), ...Object.keys(seen.stored)])) {
         if (NOT_COMPARED.has(k) || k.startsWith('__harness.')) continue;
         if (expected.get(k) !== seen.stored[k]) {
@@ -2197,10 +2379,15 @@ async function replay(browser, c, INSIDE, read) {
       let historySeen;
       try {
         historySeen = await page.evaluate(historyOnThePage);
-        if (historySeen && historySeen.settings) historySeen = await page.evaluate(settingsOnThePage);
+        if (historySeen && historySeen.settings) historySeen = await page.evaluate(settingsOnThePage, asks.typed);
       } catch (e) {
         problem = `${where}: the History screen holds something the check does not know: ${String(e.message || e).split('\n').slice(0, 3).join(' ')}`;
         break;
+      }
+      for (const one of historySeen?.page ?? []) {
+        if (one[0] !== 'button') continue;
+        if (one[2] === null) one[2] = labels.get(one[1]);
+        else labels.set(one[1], one[2]);
       }
       const historyHere = historySeen && historySeen.page ? JSON.stringify(historySeen.page) : null;
       if (!!(historySeen && historySeen.over) !== !!op.ho || historyHere !== (op.hp ?? null)) {
@@ -2298,12 +2485,12 @@ async function replay(browser, c, INSIDE, read) {
   }
   await context.close();
   if (asks.files) fs.rmSync(asks.files, { recursive: true });
-  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, sheets, settings, rows, most, problem };
+  return { steps, looked, spoken, pages, views, through, breaks, off: most.off, routines, histories, sheets, settings, rows, github, most, problem };
 }
 
 (async () => {
-  const { loadClassic, INSIDE } = await tool('classic.mjs');
-  const { makeCase, readChips, readCells, NO_JSON } = await tool('cases.mjs');
+  const { loadClassic, INSIDE, NO_ANSWER, NOT_READ } = await tool('classic.mjs');
+  const { makeCase, readChips, readCells, NO_JSON, OWN_WORDS } = await tool('cases.mjs');
   const classic = loadClassic();
   const browser = await chromium.launch();
   let agree = 0, steps = 0, looked = 0, spoken = 0, pages = 0, views = 0, through = 0, breaks = 0, off = 0;
@@ -2311,16 +2498,17 @@ async function replay(browser, c, INSIDE, read) {
   const histories = { days: 0, open: 0, weights: 0, nothing: 0, settings: 0, over: 0, undone: 0, rows: 0, dropped: 0 };
   const sheets = { read: 0, opened: 0, bars: 0 };
   const settings = {};
+  const github = {};
   const rows = { pulls: 0, mouse: 0, moved: 0, aside: 0 };
   const widths = { numbers: 0, rounded: 0, fills: 0, full: 0, over: 0 };
   const kinds = new Map();
   const problems = [];
   const started = Date.now();
-  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer, on the Routine screen, on the History screen and in Settings.
+  // The whole Corpo routine first, then whole-app cases, then cases on the Exercises screen, on the player, on the image viewer, on the Routine screen, on the History screen, in Settings and on sync.
   const half = Array.from({ length: Math.round(CASES / 2) }, (_, n) => n);
   const todo = ONLY
     ? ONLY
-    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n]), ...half.map(n => ['L', n]), ...half.map(n => ['D', n])];
+    : [['C', 0], ...Array.from({ length: CASES }, (_, n) => ['A', n]), ...half.map(n => ['G', n]), ...half.map(n => ['P', n]), ...half.map(n => ['V', n]), ...half.map(n => ['R', n]), ...half.map(n => ['L', n]), ...half.map(n => ['D', n]), ...half.map(n => ['N', n])];
   // A série that ends while a finger is on its way takes the routine's buttons out of the bar, and the case says of
   // that tap that its button was absent. Few cases hold one. So a run of the usual size takes in two cases more of
   // the Routine screen: the first after its own in which that happens.
@@ -2343,10 +2531,10 @@ async function replay(browser, c, INSIDE, read) {
       const c = await make(...todo[turn++]);
       if (c.cut) { problems.push(`${c.id}: the classic app broke in Node: ${c.cut}`); continue; }
       for (const op of c.ops) {
-        const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
+        const kind = ['g', 'p', 'v', 'r', 'h'].includes(op.op) ? `${op.op} ${op.act}${op.absent ? ' absent' : op.off ? ' at work' : ''}` : op.op === 'tab' && op.absent ? 'tab absent' : op.op;
         kinds.set(kind, (kinds.get(kind) || 0) + 1);
       }
-      const result = await replay(browser, c, INSIDE, { readChips, readCells, NO_JSON });
+      const result = await replay(browser, c, INSIDE, { readChips, readCells, NO_JSON, NO_ANSWER, NOT_READ, OWN_WORDS });
       steps += result.steps;
       looked += result.looked;
       spoken += result.spoken;
@@ -2359,6 +2547,7 @@ async function replay(browser, c, INSIDE, read) {
       for (const k of Object.keys(histories)) histories[k] += result.histories[k];
       for (const k of Object.keys(sheets)) sheets[k] += result.sheets[k];
       for (const k of Object.keys(result.settings)) settings[k] = (settings[k] || 0) + result.settings[k];
+      for (const k of Object.keys(result.github)) github[k] = (github[k] || 0) + result.github[k];
       for (const k of Object.keys(rows)) rows[k] += result.rows[k];
       for (const k of Object.keys(widths)) widths[k] += result.most[k];
       if (result.problem) {
@@ -2393,6 +2582,12 @@ async function replay(browser, c, INSIDE, read) {
       + `${settings.odd} were refused, and ${settings.closed} times the list of files was left without one. ${settings.yes} questions were answered yes and ${settings.no} no. `
       + `The setup code was copied by the browser ${settings['takes it']} times and out of a field ${settings['by selection']} times, and ${settings.refuses} times it could not be.`);
   }
+  if (todo.some(([family]) => family === 'N')) {
+    console.log(`GitHub was asked ${github.GET + github.POST + github.PATCH + github.whole} times: ${github.GET} times for a gist or for all of them, ${github.POST} times to make one, ${github.PATCH} times to write one, `
+      + `and ${github.whole} times for the whole of a file that had been cut short. ${github['at a tap']} times at a tap, ${github['by itself']} times by itself and ${github['as the page went']} times as the page went, and otherwise after an answer. `
+      + `${github.answers} answers said that it went well, ${github.errors} that it did not, and ${github.none} times none came. ${github.typed} times something was typed into the field. `
+      + `After ${github.work} steps a button was at work on the page, ${github.off} times it was tapped meanwhile, and after ${github.two} steps two requests and more waited.`);
+  }
   console.log(`the sheet of an exercise was read from its elements ${sheets.read} times. It opened ${sheets.opened} times, ${sheets.bars} of them with the bars of a year.`);
   // A run of the usual size that never met one of the three pages, no filling without a width or no button that had gone, has not looked.
   if (!ONLY && CASES >= 60) {
@@ -2409,6 +2604,11 @@ async function replay(browser, c, INSIDE, read) {
       ['a file that was refused', settings.odd], ['a list of files that was left', settings.closed], ['a question answered yes', settings.yes], ['a question answered no', settings.no],
       ['a code that was copied by the browser', settings['takes it']], ['one that was copied out of a field', settings['by selection']], ['one that could not be copied', settings.refuses]]) {
       if (!n) problems.push(`no case showed ${what} in Settings`);
+    }
+    for (const [what, n] of [['a gist read', github.GET], ['a gist made', github.POST], ['a gist written', github.PATCH], ['a file that was cut short', github.whole], ['an answer', github.answers],
+      ['an answer that says it did not go well', github.errors], ['no answer', github.none], ['a sync by itself', github['by itself']], ['a sync as the page went', github['as the page went']],
+      ['a token that was typed', github.typed], ['a button at work', github.work], ['a tap on one', github.off], ['two requests that wait', github.two]]) {
+      if (!n) problems.push(`no case showed ${what} on the way to GitHub`);
     }
     if (!gone) problems.push(`no case showed a button of the routine that had gone, among the ${GONE_AMONG} cases of the Routine screen after this run's own: look further (GONE_AMONG), or at what the cases do when a série ends`);
     for (const p of problems.filter(x => x.startsWith('no case showed'))) console.log(`FAIL  ${p}`);

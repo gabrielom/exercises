@@ -13,6 +13,7 @@ import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
@@ -27,6 +28,11 @@ import kotlin.test.assertTrue
  * or names a place, and what v2 does otherwise.
  */
 class SettingsTest {
+    /** A device that is offline. What sync does with GitHub's answers is GistSyncTest's. */
+    private object Offline : Network {
+        override fun send(request: Request, answered: (Answer?) -> Unit) = answered(null)
+    }
+
     /** Settings on a store that a test fills. It is Friday, 15 January 2027, five in the morning. */
     private class Rig {
         val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
@@ -35,7 +41,7 @@ class SettingsTest {
         val files = FakeFiles()
         val clipboard = FakeClipboard()
         val theme = Theme(store, toast)
-        val settings = Settings(store, clock, English, toast, theme, files, clipboard)
+        val settings = Settings(store, clock, English, toast, theme, files, clipboard, GistSync(store, clock, Offline))
         val history = HistoryEngine(store, clock, English, RecordingEffects(), toast, settings)
         val screens = Screens(history = history)
 
@@ -196,7 +202,8 @@ class SettingsTest {
         rig.settings.reset()
         rig.settings.questions.yes()
         assertEquals(listOf("Data reset"), rig.take())
-        assertEquals(listOf("0 sets", Theme.AUTO, SyncSetup), listOf(rig.page.sets, rig.page.theme, rig.page.sync), "Settings stay on the screen and show that nothing is left")
+        assertEquals(listOf("0 sets", Theme.AUTO), listOf(rig.page.sets, rig.page.theme), "Settings stay on the screen and show that nothing is left")
+        assertIs<SyncSetup>(rig.page.sync)
         assertEquals(0, rig.store.weightLog().size)
     }
 
@@ -318,7 +325,7 @@ class SettingsTest {
         rig.settings.copyCode()
         assertEquals(listOf("Nothing to copy — this device is not connected"), rig.take())
         rig.settings.toggleCode()
-        assertSame<Any>(SyncSetup, rig.page.sync)
+        assertIs<SyncSetup>(rig.page.sync)
     }
 
     @Test fun whenSomethingWasIsSaidRoundedToWhatMatters() {
@@ -413,7 +420,7 @@ class SettingsTest {
         val rig = AppRig()
         val files = FakeFiles()
         val clipboard = FakeClipboard()
-        val app = App(rig.storage, rig.clock, rig.device, rig.playerFx.effects, rig.routineFx.effects, files = files, clipboard = clipboard)
+        val app = App(rig.storage, rig.clock, rig.device, rig.playerFx.effects, rig.routineFx.effects, files = files, clipboard = clipboard, network = Offline)
         app.screens.show(Screens.HISTORY)
         app.history.openSettings()
         app.settings.export()

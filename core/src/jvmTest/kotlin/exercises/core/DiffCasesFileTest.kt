@@ -9,9 +9,10 @@ import kotlin.test.fail
 
 /**
  * Replays every case that tools/diff-gen.mjs wrote for this build: the data
- * functions, the whole app, its four screens and the image viewer, the
- * whole Corpo routine, the cases that start from a backup file the generator
- * made, and those that start from a real backup file where one was given.
+ * functions, the whole app, its four screens and the image viewer, sync
+ * through a gist, the whole Corpo routine, the cases that start from a backup
+ * file the generator made, and those that start from a real backup file where
+ * one was given.
  */
 class DiffCasesFileTest {
     /**
@@ -375,6 +376,60 @@ class DiffCasesFileTest {
         )
     }
 
+    private val rareInSync = setOf(
+        "a case with an answer out of turn", "a case with a change on a device that does not sync by itself", "a case with nothing typed",
+        "a case with a single set that came in",
+    )
+
+    /**
+     * The same for sync, with the numbers of a case on a device that syncs
+     * or is about to: every request has to have been compared, and they have
+     * to come to each thing that can happen on the way to GitHub and back.
+     */
+    private fun assertSyncWasUsed(name: String, tally: Tally) {
+        assertItsShare(
+            name, tally,
+            // The generator's own numbers for one case: the test prints them with -Pexercises.diff.tally.
+            mapOf(
+                "a request compared" to 11.2, "answer" to 10.5,
+                "h sync-connect" to 1.60, "h sync-now" to 2.15, "h sync-off" to 0.547, "h reset-weights" to 1.04,
+                "h sync-connect at work" to 0.408, "h sync-now at work" to 0.439, "h reset-weights at work" to 0.204,
+                "h sync-connect absent" to 0.236, "h sync-now absent" to 0.10, "h sync-off absent" to 0.109,
+                "vis" to 2.83, "load" to 1.82, "advance" to 2.84, "sleep" to 3.50, "tab" to 2.75, "h gear" to 2.16, "logSets" to 0.92,
+                "a case with a sync after a change" to 0.471, "a case with a sync after a start" to 0.367, "a case with a sync after a return" to 0.160,
+                "a case with a sync as the page went" to 0.356, "a case with a sync that was asked for" to 0.539,
+                "a case with a gist looked for" to 0.501, "a case with a gist made" to 0.172, "a case with a shared file written" to 0.882,
+                "a case with a sync with nothing to write back" to 0.236, "a case with a file cut short" to 0.394,
+                "a case with a log that another device has added to" to 0.752,
+                "a case with a device that was connected" to 0.491, "a case with a device that was connected with a setup code" to 0.27,
+                "a case with sets that came in with it" to 0.191, "a case with sets that came in" to 0.187,
+                "a case with a device that was disconnected" to 0.403, "a case with a device taken off the list in the gist" to 0.159,
+                "a case with weight changes cleared in the gist too" to 0.166, "a case with weight changes cleared here alone" to 0.169,
+                "a case with no answer" to 0.460, "a case with an answer that the app cannot read" to 0.107, "a case with a token that was refused" to 0.250,
+                "a case with a gist that is not there" to 0.193, "a case with GitHub with an error of its own" to 0.266,
+                "a case with a setup code that is damaged" to 0.086,
+                "a case with a button that is at work tapped" to 0.585, "a case with two requests that wait" to 0.153,
+                "a case with something logged while GitHub is asked" to 0.602, "a case with another screen while GitHub is asked" to 0.192,
+                "a case with a page opened again while GitHub is asked" to 0.187,
+                "a case with Settings of a device that syncs" to 0.952, "a case with Settings of a device that does not sync" to 0.728,
+                "a case with three devices and more" to 0.506, "a case with a device that syncs with no other" to 0.442,
+                // Only the whole set holds enough of these four for each to be asked for by itself.
+                "a case with an answer out of turn" to 0.036, "a case with a change on a device that does not sync by itself" to 0.032,
+                "a case with nothing typed" to 0.070, "a case with a single set that came in" to 0.075,
+                // A case counts here once for each of them that it comes to.
+                "what is rare" to 0.192,
+            ),
+            together = "what is rare" to { kind -> kind in rareInSync },
+            look = "The cases may have stopped syncing: look at what a case does (node tools/diff-gen.mjs --explain N00000).",
+        )
+        // A case usually has the History screen on, and compared, at 36 of its steps. Most of them are Settings.
+        val share = if (tally.cases >= 500) 0.75 else 1.0 / 3
+        assertTrue(
+            tally.historyPages >= 36 * share * tally.cases,
+            "$name: the History screen was compared at ${tally.historyPages} steps of ${tally.cases} cases. ${36 * tally.cases} is usual.",
+        )
+    }
+
     /** How many cases the build asked for. The milestone asks for 10,000. */
     private val asked: Int get() = System.getProperty("exercises.diff.cases")?.toInt() ?: 10_000
 
@@ -454,6 +509,18 @@ class DiffCasesFileTest {
         assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
         // Four cases, as a very small run makes, are too few to count on.
         if (tally.cases >= 40) assertSettingsWereUsed("settings.jsonl.gz", tally)
+    }
+
+    /**
+     * Sync through a gist, with the classic app left to sync when it means
+     * to: after a change, a start and a return, as the page goes, and at a
+     * tap in Settings. Every request to GitHub is compared to the character,
+     * with the moment at which it is made and with what comes of its answer.
+     */
+    @Test fun syncAgreesWithTheClassicApp() {
+        val tally = replay("sync.jsonl.gz")
+        assertTrue(tally.cases >= maxOf(4, asked / 10), "only ${tally.cases} cases")
+        if (tally.cases >= 40) assertSyncWasUsed("sync.jsonl.gz", tally)
     }
 
     @Test fun theWholeCorpoRoutineAgreesStraightThroughAndWithAReloadInEverySlot() {

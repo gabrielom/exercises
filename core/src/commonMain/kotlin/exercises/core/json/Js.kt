@@ -227,6 +227,42 @@ object Js {
         return sorted(keyed) { a, b -> a.second - b.second }.map { it.first }
     }
 
+    // ————— text —————
+
+    /** `text.trim()`. */
+    fun trim(text: String): String = text.trim { isSpace(it) }
+
+    /**
+     * `atob(text)`: what a text in Base64 says, one character for each byte,
+     * or null where JavaScript stops at it. Blanks and line ends count for
+     * nothing, and the "=" at the end can be missing.
+     */
+    fun atob(text: String): String? {
+        var digits = text.filterNot { it == ' ' || it == '\t' || it == '\n' || it == '\u000C' || it == '\r' }
+        if (digits.length % 4 == 0) digits = if (digits.endsWith("==")) digits.dropLast(2) else digits.removeSuffix("=")
+        if (digits.length % 4 == 1) return null
+        val out = StringBuilder()
+        var held = 0
+        var bits = 0
+        for (c in digits) {
+            val six = when (c) {
+                in 'A'..'Z' -> c - 'A'
+                in 'a'..'z' -> c - 'a' + 26
+                in '0'..'9' -> c - '0' + 52
+                '+' -> 62
+                '/' -> 63
+                else -> return null
+            }
+            held = (held shl 6 or six) and 0xffff
+            bits += 6
+            if (bits >= 8) {
+                bits -= 8
+                out.append((held shr bits and 0xff).toChar())
+            }
+        }
+        return out.toString()
+    }
+
     // ————— text to number —————
 
     /** `Number(text)`: the whole text has to be one number. Empty text is 0. */

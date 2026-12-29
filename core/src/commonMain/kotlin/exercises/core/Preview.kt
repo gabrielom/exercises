@@ -11,6 +11,16 @@ import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
 
 /**
+ * The device, as the preview is one more of the user's: to a gist the two
+ * apps on one phone are two devices. The classic app is "iPhone" in the list
+ * of those that sync, and the preview beside it "iPhone v2", so that nobody
+ * has to guess which of two iPhones is which.
+ */
+internal class PreviewDevice(private val device: DeviceIdentity) : DeviceIdentity by device {
+    override fun guessName(): String = device.guessName() + " v2"
+}
+
+/**
  * The preview's own copy of the data, and how it keeps up with the classic
  * app's.
  *
@@ -29,7 +39,8 @@ import exercises.core.json.JsonValue
  *   changed them, and from then on they are the preview's own.
  *
  * Nothing goes the other way: what is logged in the preview stays in the
- * preview.
+ * preview, unless the user has it sync ([GistSync]). Then it goes to the
+ * gist, and reaches the classic app as it does from any other device.
  *
  * What was taken in is noted among the preview's own keys ([NOTE]), so that
  * a start at which the classic app's data stands as before costs one look at
@@ -148,6 +159,14 @@ class Preview(private val storage: Storage, private val store: Store, private va
         writeNote(Note(if (brought) clock.nowMs() else note.at, seen, given), note)
         return brought
     }
+
+    /**
+     * What another device needs to join the gist that the classic app on
+     * this one syncs through, or null where it does not sync. Settings offer
+     * to join it ([Settings.join]), and nothing of it is taken before that:
+     * [follow] leaves the connection alone.
+     */
+    fun setupCode(): String? = Sync.setupCode(theirs(classic("sync")))
 
     /**
      * The button: the classic app's data in place of the preview's. Whatever

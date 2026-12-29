@@ -16,7 +16,8 @@
 //                   where its box stands under the transform the app gave it
 //   History's rows  which of them lies aside, and how far, after what a finger did to it
 //   sound, haptics  recorded instead of played
-//   the gist        one text in memory instead of GitHub
+//   the gist        one text in memory instead of GitHub, or, where a case is on sync
+//                   itself, every request held until the test answers it
 //   the language    English, whatever this machine speaks
 //
 // Nothing in the classic files is edited. Two things are done to their text so
@@ -35,13 +36,17 @@ const FILE_ORDER = ['data', 'store', 'sync', 'routine', 'app'];
 /** How long the viewer waits to know that a tap was a single one, in ms. */
 const VIEWER_WAIT = 300;
 
+/** What the browser says of a request that no answer came to, and of an answer that is not what the app reads it for. Each browser has words of its own for them. */
+export const NO_ANSWER = "(the browser's own words: no answer)";
+export const NOT_READ = "(the browser's own words: it cannot read the answer)";
+
+/** In place of an answer to the app's question: OK with nothing typed. */
+export const AS_IT_STANDS = Symbol('the text the question started from');
+
 // Names inside each file that the tests look at or call, although the file
 // does not export them. They are read through getters, so `let` variables
 // show their current value. tests/classic-harness.test.cjs reads the same
 // names from the app in a real browser.
-/** In place of an answer to the app's question: OK with nothing typed. */
-export const AS_IT_STANDS = Symbol('the text the question started from');
-
 export const INSIDE = {
   data: [],
   store: ['guessDeviceName'],
@@ -418,6 +423,35 @@ function textarea(page) {
   });
 }
 
+/** The field in Settings for a token or a setup code, with what the step has typed into it. */
+function field(page) {
+  if (page.typed === null) throw new Error('the app reads the field for a token, and the step has typed nothing');
+  return strict('the field for a token', { value: page.typed });
+}
+
+/**
+ * A button that a step taps and that the app does something to: it can be
+ * switched off, and say what is going on in place of its own words. `drawn`
+ * is the drawing of the screen that it belongs to.
+ */
+export function button(page, dataset) {
+  const its = { disabled: false, says: null };
+  return strict(`the button "${dataset.act}"`, {
+    dataset,
+    drawn: page.drawings,
+    get disabled() { return its.disabled; },
+    set disabled(off) { its.disabled = off; },
+    get textContent() { return its.says; },
+    set textContent(says) { its.says = says; },
+    // What stood in it is put back when the work is done.
+    get innerHTML() { return its.says === null ? 'as it was' : its.says; },
+    set innerHTML(html) {
+      if (html !== 'as it was') throw new Error(`the button "${dataset.act}" is given other words: ${html}`);
+      its.says = null;
+    },
+  });
+}
+
 class Page {
   constructor(world, tabBarHtml, tabBarSays, emptyIds) {
     this.world = world;
@@ -438,6 +472,10 @@ class Page {
     this.selected = null;
     // Whether the app has asked for a file: the hidden field in Settings was clicked.
     this.choosing = false;
+    // What was typed into the field for a token, or null where a step has typed nothing: the app reads it at a tap on Connect.
+    this.typed = null;
+    // How often the screen under the tabs was drawn. A button that was tapped before is gone from the page since.
+    this.drawings = 0;
     this.ids = new Map();
     this.rows = historyRows();
     this.viewer = viewerPart(this);
@@ -471,7 +509,7 @@ class Page {
     // The rows of History that lie aside are found by what they wear, which the HTML they came as does not say.
     const view = this.document.getElementById('view');
     const { querySelector, querySelectorAll } = view;
-    view.querySelector = selector => (selector === '.swipe.open' ? this.rows.wearing('open')[0] ?? null : querySelector(selector));
+    view.querySelector = selector => (selector === '.swipe.open' ? this.rows.wearing('open')[0] ?? null : selector === '#syncToken' ? field(this) : querySelector(selector));
     view.querySelectorAll = selector => (selector === '.swipe.open, .swipe.dragging' ? this.rows.wearing('open', 'dragging') : querySelectorAll(selector));
   }
 
@@ -488,6 +526,7 @@ class Page {
     // The routine does the same to its screen while a série runs: the clock, the ring around it,
     // the bar under the figure and what is left of the série (readRoutine in cases.mjs).
     else if (label === '#view' && key === 'innerHTML') {
+      this.drawings += 1;
       this.viewInPlace = [];
       this.rows.clear();
     }
@@ -664,7 +703,12 @@ export function loadClassic() {
   g.CustomEvent = class CustomEvent {
     constructor(type, init) { this.type = type; this.detail = init?.detail ?? null; }
   };
-  g.dispatchEvent = event => { world.events.push(event.type); return true; };
+  g.dispatchEvent = event => {
+    world.events.push(event.type);
+    // js/sync.js hears of a change, where it is left to sync by itself.
+    if (world.network) world.page.fire(g, event.type, event, ['sync']);
+    return true;
+  };
   g.requestAnimationFrame = () => 0;        // nothing is ever painted
   g.cancelAnimationFrame = () => {};
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -745,6 +789,8 @@ export function loadClassic() {
      * @param o.now      the clock, in ms since 1970
      * @param o.zone     an IANA time zone for local days, for example Etc/GMT+3
      * @param o.random   a function giving the next Math.random()
+     * @param o.network  js/sync.js is left to itself: it hears of changes and of the page that comes and
+     *                   goes, its timers run, and what it asks of GitHub waits in `held` for an answer
      */
     constructor(o) {
       this.storage = new FakeStorage(o.storage ?? {}, o.quota ?? null);
@@ -772,6 +818,9 @@ export function loadClassic() {
           },
         },
       };
+      this.network = o.network ?? false;
+      this.sent = [];                   // every request of the step
+      this.held = [];                   // the requests that wait for an answer, the first one first
       this.gist = o.gist ?? null;       // the text of the shared file, or null if there is none
       this.pushFails = false;
       this.pushed = [];
@@ -835,7 +884,13 @@ export function loadClassic() {
 
     // — the gist —
 
+    /**
+     * What the app asks of GitHub. Where js/sync.js is left to itself it
+     * waits: the step after it may be its answer (`answer`), or something
+     * else that happens meanwhile.
+     */
     request(url, options) {
+      if (this.network) return this.hold(url, options);
       const method = options.method || 'GET';
       const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
       if (!/^https:\/\/api\.github\.com\/gists\/[\w-]+$/.test(url)) return reply(404, {});
@@ -853,12 +908,54 @@ export function loadClassic() {
       return reply(405, {});
     }
 
+    hold(url, options) {
+      const known = ['method', 'headers', 'body'];
+      const odd = Object.keys(options).find(key => !known.includes(key) || (key === 'body' && typeof options.body !== 'string'));
+      // js/sync.js keeps an error of a sync by itself to itself, so this one is put where the step finds it.
+      if (odd !== undefined) this.errors.push(new Error(`a request says something of "${odd}" that the stand-in network does not know`));
+      const request = [options.method ?? 'GET', url, Object.entries(options.headers ?? {}), options.body ?? null];
+      this.sent.push(request);
+      return new Promise((yes, no) => this.held.push({ request, yes, no }));
+    }
+
+    /**
+     * The answer to one of the requests that wait: a status and a text, or
+     * null where none came. What the app does with it goes on by itself.
+     */
+    async answer(n, reply) {
+      const [{ yes, no }] = this.held.splice(n, 1);
+      if (reply === null) no(new TypeError(NO_ANSWER));
+      else {
+        yes({
+          ok: reply.status >= 200 && reply.status <= 299,
+          status: reply.status,
+          text: async () => reply.text,
+          json: async () => {
+            try {
+              return parseInside(reply.text);
+            } catch {
+              throw new SyntaxError(NOT_READ);
+            }
+          },
+        });
+      }
+      await flush();
+    }
+
+    /** When js/sync.js is to sync by itself next, or null: there is no such moment. */
+    get syncsAt() {
+      const its = [...this.timers.values()].filter(t => t.file === 'sync');
+      if (its.length > 1) throw new Error(`js/sync.js has ${its.length} timers`);
+      return its[0]?.at ?? null;
+    }
+
     // — timers —
 
     timersFor(file) {
       // js/sync.js only uses timers to sync by itself a little after a change.
-      // The tests call a sync when they want one, so its timers never fire.
-      const inert = file === 'sync';
+      // The tests call a sync when they want one, so its timers never fire,
+      // but for the cases that are about just that.
+      const inert = file === 'sync' && !this.network;
       const add = (fn, ms, period, args) => {
         const id = ++this.timerIds;
         this.timers.set(id, { id, file, fn, args, ms: Number(ms) || 0, at: this.now + (Number(ms) || 0), period, inert });
@@ -883,26 +980,37 @@ export function loadClassic() {
       }
       // 'r': the routine's tick. 'p': the player's tick. 't': the long press
       // on the weight ran out and asked for a number. 'v': the viewer has
-      // waited long enough to know that a tap was a single one.
+      // waited long enough to know that a tap was a single one. 's': a sync
+      // was due by itself.
       const kind = t.period !== null ? (t.file === 'routine' ? 'r' : 'p') : this.prompted ? 't'
-        : t.file === 'app' && t.ms === VIEWER_WAIT ? 'v' : null;
+        : t.file === 'app' && t.ms === VIEWER_WAIT ? 'v' : t.file === 'sync' ? 's' : null;
       if (kind) this.ticks.push([this.now, kind]);
       await flush();
     }
 
-    /** Lets `ms` of time pass with the page awake: every timer fires when it is due. */
-    async advance(ms) {
-      const until = this.now + ms;
+    /**
+     * Lets `ms` of time pass with the page awake: every timer fires when it
+     * is due. With `stops`, time stands still in the millisecond before the
+     * first timer that it is true of. Returns how much time has passed.
+     */
+    async advance(ms, stops = null) {
+      const from = this.now;
+      const until = from + ms;
       for (;;) {
         let next = null;
         for (const t of this.timers.values()) {
           if (!t.inert && t.at <= until && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
         }
         if (!next) break;
+        if (stops && [...this.timers.values()].some(t => !t.inert && t.at <= next.at && stops(t))) {
+          this.now = Math.max(this.now, next.at - 1);
+          return this.now - from;
+        }
         if (next.at > this.now) this.now = next.at;
         await this.fireTimer(next, false);
       }
       this.now = until;
+      return ms;
     }
 
     /**
@@ -926,6 +1034,7 @@ export function loadClassic() {
       this.scrollY = 0;      // a page that is opened again starts at its top
       this.enter();
       this.timers.clear();
+      this.held = [];        // no answer finds the page that asked
       this.page = new Page(this, tabBarHtml, tabBarSays, emptyIds);
       const files = { data };
       const run = name => {
@@ -961,8 +1070,8 @@ export function loadClassic() {
     /** Tells the page it went to the background or came back, as the browser would. */
     async visibility(state) {
       this.page.visibility = state;
-      // Only the routine and the app hear it. js/sync.js would start a sync of its own.
-      this.page.fire(this.page.document, 'visibilitychange', { type: 'visibilitychange' }, ['routine', 'app']);
+      // js/sync.js would start a sync of its own, and hears of it only where that is what the case is about.
+      this.page.fire(this.page.document, 'visibilitychange', { type: 'visibilitychange' }, [...(this.network ? ['sync'] : []), 'routine', 'app']);
       await flush();
     }
 
@@ -999,6 +1108,7 @@ export function loadClassic() {
         errors: this.errors,
         // Everything the app said in its toast, in the order it said it.
         said: this.page ? this.page.said : [],
+        sent: this.sent,
       };
       if (this.page) this.page.said = [];
       this.events = [];
@@ -1006,6 +1116,7 @@ export function loadClassic() {
       this.ticks = [];
       this.randoms = [];
       this.errors = [];
+      this.sent = [];
       this.chime = null;
       return taken;
     }

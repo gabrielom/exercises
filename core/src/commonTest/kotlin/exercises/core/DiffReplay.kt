@@ -78,6 +78,40 @@ internal object DiffText {
  * tools/diff/cases.mjs makes the cases and says what each step means.
  */
 internal class DiffReplay(line: String) {
+    /** The way to GitHub in the cases on sync. What the core asks waits until the case has the answer. */
+    private class HeldNetwork : Network {
+        /** Every request of the step. */
+        val sent = ArrayList<Request>()
+
+        /** What waits for an answer and who waits for it, the first one first. */
+        val held = ArrayList<Pair<Request, (Answer?) -> Unit>>()
+
+        /** What was answered last. */
+        var last: Request? = null
+            private set
+
+        override fun send(request: Request, answered: (Answer?) -> Unit) {
+            sent += request
+            held += request to answered
+        }
+
+        fun answer(n: Int, answer: Answer?) {
+            val (request, answered) = held.removeAt(n)
+            last = request
+            answered(answer)
+        }
+
+        /** A page that is opened again hears no answer to what the page before had asked. Returns whether there was one to come. */
+        fun leave(): Boolean = held.isNotEmpty().also { held.clear() }
+    }
+
+    /** What is found to be otherwise while a step is made, and not after it: a disagreement like any other. */
+    private class Disagreement(message: String) : Exception(message)
+
+    private inline fun agree(holds: Boolean, what: () -> String) {
+        if (!holds) throw Disagreement(what())
+    }
+
     private val case = Json.parse(line) as JsonObject
     val id: String = text(case, "id")
 
@@ -161,6 +195,9 @@ internal class DiffReplay(line: String) {
     /** What the last long press on the weight asked, for the step to answer with. */
     private var asked: KeypadState? = null
 
+    /** What was last typed to connect with is another device's setup code, and no token. */
+    private var withACode = false
+
     /**
      * The browser's trail under the page. The classic app has none of its
      * own doing, so no case says anything of it: it is here to be kept in
@@ -169,6 +206,20 @@ internal class DiffReplay(line: String) {
      */
     private val trail = FakeHistory()
     private lateinit var wayBack: WayBack
+
+    /**
+     * In the cases on sync itself, which begin with N, the core syncs when it
+     * means to: it hears of changes and of the page that comes and goes, and
+     * what it asks of GitHub has to be what the classic app asked, request
+     * for request and to the character. In all others a sync is a step of its
+     * own that hands over the shared file.
+     */
+    private val syncCase = id.startsWith("N")
+    private val network = HeldNetwork()
+    private lateinit var gist: GistSync
+
+    /** What has brought on the sync that is due. */
+    private var dueAfter = ""
 
     /** The cases on the image viewer begin with V, and with W where they start from a real backup file. */
     private val viewerCase = id.startsWith("V") || id.startsWith("W")
@@ -203,7 +254,8 @@ internal class DiffReplay(line: String) {
      * and another screen drawn over the routine's.
      *
      * And what the History screen's cases are bent towards
-     * ([noteWhatHistoryShows], [historyAgrees]).
+     * ([noteWhatHistoryShows], [historyAgrees]), and those on sync
+     * ([noteWhatWentToGitHub]).
      */
     val reached = HashSet<String>()
 
@@ -221,13 +273,15 @@ internal class DiffReplay(line: String) {
         for ((i, op) in (case["ops"] as JsonArray).items.withIndex()) {
             val problem = try {
                 step(i, op as JsonObject)
+            } catch (e: Disagreement) {
+                e.message
             } catch (e: Throwable) {
                 "the core threw $e"
             }
             if (problem != null) return "case $id, step $i: $problem\n  the step: ${Json.stringify(op).take(700)}"
             steps++
             op as JsonObject
-            val kind = text(op, "op") + (op["act"]?.let { " " + (it as JsonString).value } ?: "") + (if (op["absent"] != null) " absent" else "")
+            val kind = text(op, "op") + (op["act"]?.let { " " + (it as JsonString).value } ?: "") + (if (op["absent"] != null) " absent" else if (op["off"] != null) " at work" else "")
             kinds[kind] = (kinds[kind] ?: 0) + 1
             // Where the classic app's listener ended with an error, and the core has to have stopped at the same place.
             if (op["broke"] != null) reached += "broke off"
@@ -294,11 +348,17 @@ internal class DiffReplay(line: String) {
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
 
         // What is wrong with a file that is no JSON, a browser says in its own words. v2 says of it what it says of any file that is no backup.
-        val wantSaid = (op["say"] as? JsonArray)?.items?.map { said -> (said as JsonString).value.let { if (it == NO_JSON) "Import failed: Not an Exercises backup file" else it } } ?: emptyList()
+        // The same of GitHub: that no answer came, or one that says something else than the app reads it for.
+        val wantSaid = (op["say"] as? JsonArray)?.items?.map { said ->
+            val words = (said as JsonString).value
+            if (words == NO_JSON) "Import failed: Not an Exercises backup file"
+            else words.replace(NO_ANSWER, "no connection to GitHub").replace(NOT_READ, "GitHub's answer could not be read")
+        } ?: emptyList()
         if (NO_JSON in (op["say"] as? JsonArray)?.items.orEmpty().map { (it as JsonString).value }) reached += "a file that is no JSON"
         val nowSaid = said.map(DiffText::short)
         if (nowSaid != wantSaid) return "the core said $nowSaid, and the classic app said $wantSaid"
 
+        if (syncCase) networkAgrees(op)?.let { return it }
         if (wholeApp) {
             val p = playerSummary()
             if (p != text(op, "ps")) return "the player stands at $p, the classic app's at ${text(op, "ps")}"
@@ -327,6 +387,88 @@ internal class DiffReplay(line: String) {
             trailAgrees()?.let { return it }
         }
         return null
+    }
+
+    /**
+     * What went to GitHub in a step, in what order and with what in it, how
+     * many requests wait for an answer after it, when the next sync begins by
+     * itself, and which button of Settings is at work.
+     */
+    private fun networkAgrees(op: JsonObject): String? {
+        val sent = network.sent.takeIf { it.isNotEmpty() }?.let { all ->
+            Json.stringify(JsonArray(all.map { r ->
+                JsonArray(listOf(
+                    JsonString(r.method), JsonString(r.address),
+                    JsonArray(r.headers.map { (name, value) -> JsonArray(listOf(JsonString(name), JsonString(value))) }),
+                    r.body?.let(::JsonString) ?: JsonNull,
+                ))
+            }))
+        }
+        val wantSent = (op["net"] as? JsonString)?.value
+        if (sent?.let(DiffText::short) != wantSent) return "GitHub is asked ${sent ?: "nothing"}\n  and by the classic app (the same text, or its fingerprint) ${wantSent ?: "nothing"}"
+        val requests = network.sent.toList()
+        network.sent.clear()
+        val held = (op["held"] as? JsonNumber)?.value?.toInt() ?: 0
+        if (network.held.size != held) return "${network.held.size} requests wait for an answer, and the classic app's are $held"
+        val due = gist.dueAt.value?.let { it - clock.now }
+        val wantDue = (op["due"] as? JsonNumber)?.value?.toLong()
+        if (due != wantDue) return "the next sync begins by itself ${due?.let { "in $it ms" } ?: "never"}, and in the classic app ${wantDue?.let { "in $it ms" } ?: "never"}"
+        val work = when (settings.work.value) {
+            null -> null
+            SyncWork.CONNECTING -> "sync-connect" to SettingsWords.CONNECTING
+            SyncWork.JOINING -> "join" to SettingsWords.JOINING
+            SyncWork.SYNCING -> "sync-now" to SettingsWords.SYNCING
+            // Its row says nothing of it. The message does.
+            SyncWork.CLEARING -> "reset-weights" to ""
+        }
+        val wantWork = (op["work"] as? JsonArray)?.items?.let { (it[0] as JsonString).value to (it[1] as JsonString).value }
+        if (work != wantWork) return "at work is ${work ?: "no button of Settings"}, and in the classic app $wantWork"
+        if (requests.isNotEmpty()) kinds["a request compared"] = (kinds["a request compared"] ?: 0) + requests.size
+        noteWhatWentToGitHub(op, requests)
+        return null
+    }
+
+    /** What came about between the app and GitHub, of the things the cases on sync are bent towards ([reached]). */
+    private fun noteWhatWentToGitHub(op: JsonObject, sent: List<Request>) {
+        fun note(what: String, holds: Boolean) { if (holds) reached += what }
+        val name = text(op, "op")
+        val said = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value }.orEmpty()
+        val written = (op["k"] as? JsonObject)?.entries.orEmpty().filter { it.value !== JsonNull }.map { it.key }
+        val changed = ((op["ev"] as? JsonNumber)?.value ?: 0.0) > 0
+        note("a sync as the page went", name == "vis" && text(op, "state") == "hidden" && sent.isNotEmpty())
+        note("a gist looked for", sent.any { it.address.endsWith("/gists?per_page=100") })
+        note("a gist made", sent.any { it.method == "POST" })
+        note("a shared file written", sent.any { it.method == "PATCH" })
+        note("a file cut short", sent.any { it.address.startsWith("https://gist.githubusercontent.com/") })
+        // Only a device that has disconnected writes the file while it is not connected.
+        note("a device taken off the list in the gist", sent.any { it.method == "PATCH" } && !gist.connected)
+        if (name == "answer") {
+            note("no answer", op["status"] == null)
+            note("an answer out of turn", op["n"] != null)
+            // The round ends with the shared file read, and notes that it went through.
+            note("a sync with nothing to write back", network.last?.method == "GET" && sent.isEmpty() && "exercises.sync" in written && gist.connected)
+            note("a log that another device has added to", "exercises.log" in written)
+            note("weight changes cleared in the gist too", said.any { it.startsWith("Cleared ") && "here" !in it })
+        }
+        note("an answer that the app cannot read", said.any { it.endsWith(NOT_READ) })
+        note("a token that was refused", said.any { "token rejected" in it })
+        note("a gist that is not there", said.any { "gist not found" in it })
+        note("GitHub with an error of its own", said.any { "GitHub error" in it })
+        note("a setup code that is damaged", said.any { "that setup code is damaged" in it })
+        note("nothing typed", said.any { "paste a token or setup code first" in it })
+        note("a device that was connected", said.any { it.startsWith("Sync connected") })
+        note("a device that was connected with a setup code", withACode && said.any { it.startsWith("Sync connected") })
+        note("sets that came in with it", said.any { it.startsWith("Sync connected ·") })
+        note("a sync that was asked for", said.any { it == "Synced ✓" })
+        note("sets that came in", said.any { it.startsWith("Synced ·") })
+        note("a single set that came in", said.any { it.endsWith("1 new set pulled") || it.endsWith("1 set pulled") })
+        note("a device that was disconnected", said.any { it == "Sync disconnected" })
+        note("weight changes cleared here alone", said.any { it.startsWith("Cleared here, but the gist did not update") })
+        note("a button that is at work tapped", op["off"] != null)
+        note("two requests that wait", network.held.size > 1)
+        note("something logged while GitHub is asked", network.held.isNotEmpty() && changed)
+        note("another screen while GitHub is asked", network.held.isNotEmpty() && settings.work.value != null && history.page.value !is SettingsPage)
+        note("a change on a device that does not sync by itself", gist.connected && gist.dueAt.value == null && changed)
     }
 
     /**
@@ -484,7 +626,7 @@ internal class DiffReplay(line: String) {
         fun note() {
             val now = swipe.state.value
             if (now != null && now.held && layAside) {
-                check(now.by == (Swipe.OPEN + way).coerceIn(0.0, Swipe.MOST)) { "a row that lay aside and was pulled by $way stands at ${now.by}" }
+                agree(now.by == (Swipe.OPEN + way).coerceIn(0.0, Swipe.MOST)) { "a row that lay aside and was pulled by $way stands at ${now.by}" }
                 stood += rowAside(now, by = way.coerceIn(0.0, Swipe.MOST))
             } else stood += now?.let(::rowAside) ?: JsonNull
         }
@@ -500,7 +642,7 @@ internal class DiffReplay(line: String) {
                 way = x - fromX
                 had = swipe.move(x, y)
                 // A finger that has the row has it until it lifts, also when the screen is drawn again.
-                check(had || swipe.state.value?.held != true) { "a row is pulled by a finger that does not have it" }
+                agree(had || swipe.state.value?.held != true) { "a row is pulled by a finger that does not have it" }
             }
             note()
         }
@@ -564,6 +706,7 @@ internal class DiffReplay(line: String) {
         files.out.clear()
         clipboard.holds = null
         clipboard.takes = (op["board"] as? JsonString)?.value != "refuses"
+        val work = settings.work.value
         when (act) {
             "export" -> settings.export()
             "import" -> settings.import()
@@ -571,23 +714,33 @@ internal class DiffReplay(line: String) {
             "reset" -> settings.reset()
             "theme-set" -> settings.choose(text(op, "to"))
             "sync-code" -> settings.toggleCode()
-            else -> settings.copyCode()
+            "sync-code-copy" -> settings.copyCode()
+            "sync-connect" -> {
+                if (op["absent"] == null && op["off"] == null) withACode = "exsync1:" in text(op, "typed")
+                settings.connect(text(op, "typed"))
+            }
+            "sync-now" -> settings.syncNow()
+            else -> settings.disconnect()
         }
         val question = settings.questions.state.value
-        if (op["absent"] != null) {
-            check(files.out.isEmpty() && !files.open && question == null && clipboard.holds == null) { "a tap on \"$act\", which is not on the page, did something" }
+        // A button that is not on the page, or that is at work already. The tap is made here all the same, and nothing may come of it.
+        if (op["absent"] != null || op["off"] != null) {
+            agree(files.out.isEmpty() && !files.open && question == null && clipboard.holds == null && network.sent.isEmpty() && settings.work.value == work) {
+                "a tap on \"$act\", which ${if (op["off"] != null) "is at work" else "is not on the page"}, did something"
+            }
             return null
         }
-        check(files.open == (act == "import")) { "a tap on \"$act\" " + if (files.open) "opened the list of files" else "opened no list of files" }
-        check((question != null) == ("yes" in op)) { "a tap on \"$act\" " + if (question != null) "asked \"${question.text}\"" else "asked nothing" }
-        check(question == null || settings.busy && over().last().name == "question") { "the question does not lie on top" }
+        agree(files.open == (act == "import")) { "a tap on \"$act\" " + if (files.open) "opened the list of files" else "opened no list of files" }
+        agree((question != null) == ("yes" in op)) { "a tap on \"$act\" " + if (question != null) "asked \"${question.text}\"" else "asked nothing" }
+        agree(question == null || settings.busy && over().last().name == "question") { "the question does not lie on top" }
         if (act == "import") {
-            check(settings.busy) { "a new build could start while a file is chosen" }
+            agree(settings.busy) { "a new build could start while a file is chosen" }
             val file = op["file"]
             if (file is JsonString) files.choose(file.value) else files.chooseNone()
         }
         if (question != null) if (op["yes"] == JsonBool.TRUE) settings.questions.yes() else settings.questions.no()
-        check(!settings.busy) { "Settings stay busy after \"$act\"" }
+        // For as long as GitHub is asked for something that a tap has begun, and no longer. A new build waits for that.
+        agree(settings.busy == (op["work"] != null)) { "Settings ${if (settings.busy) "stay busy" else "are not busy"} after \"$act\"" }
         noteWhatCameOfIt(act, op)
         return when (act) {
             "export" -> files.out.single().let { (name, text) -> DiffText.short(Json.stringify(JsonArray(listOf(JsonString(name), JsonString(text))))) }
@@ -619,6 +772,7 @@ internal class DiffReplay(line: String) {
         note("Settings with a mark in the number of sets", "," in page.sets)
         note("a theme that is none of the three", page.theme == null)
         when (val card = page.sync) {
+            is NoSync -> error("Settings say that this build cannot sync, and it was handed a network")
             is SyncSetup -> note("Settings of a device that does not sync", true)
             is SyncStatus -> {
                 note("Settings of a device that syncs", true)
@@ -808,7 +962,9 @@ internal class DiffReplay(line: String) {
             player.viewer.window(windowW, windowH)
             routine = RoutineEngine(store, clock, fx.effects, toast)
             theme = Theme(store, toast)
-            settings = Settings(store, clock, English, toast, theme, files, clipboard)
+            if (network.leave()) reached += "a page opened again while GitHub is asked"
+            gist = GistSync(store, clock, network)
+            settings = Settings(store, clock, English, toast, theme, files, clipboard, gist)
             history = HistoryEngine(store, clock, English, fx, toast, settings)
             // As the app does it (App.kt).
             player.closed = history::redraw
@@ -822,6 +978,14 @@ internal class DiffReplay(line: String) {
             history.comeOrGone = wayBack::settle
             settings.questions.comeOrGone = wayBack::settle
             history.openPlayer = player::open
+            if (syncCase) {
+                store.onChange = {
+                    gist.changed()
+                    dueAfter = "a change"
+                }
+                gist.started()
+                dueAfter = "a start"
+            }
             trail.went = { wayBack.went() }
             wayBack.settle()
         }
@@ -863,6 +1027,13 @@ internal class DiffReplay(line: String) {
             when (tick[0]) {
                 'r' -> routine.tick()
                 'p' -> player.tick()
+                // A sync that nobody asked for begins. It was due by now, or it would not begin.
+                's' -> {
+                    agree(gist.dueAt.value != null) { "a sync begins by itself in the classic app, and in the core none is due" }
+                    gist.tick()
+                    agree(gist.dueAt.value == null) { "a sync that is due did not begin" }
+                    reached += "a sync after $dueAfter"
+                }
                 // 300 ms after a tap on the viewer: the classic app's timer, which looks whether that tap was a single one.
                 'v' -> {
                     val waited = player.viewer.state.value?.settlesAt != null
@@ -918,7 +1089,7 @@ internal class DiffReplay(line: String) {
                 // Each key as a finger presses it: down, which types, and up, which is the touch that a browser counts.
                 itsOwnTicks(input.length) {
                     input.forEach {
-                        check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" }
+                        agree(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" }
                         keypad.touched()
                     }
                 }
@@ -930,7 +1101,7 @@ internal class DiffReplay(line: String) {
                 "as a text that no key makes"
             }
         }
-        check(keypad.state.value == null) { "the keypad is still open after its answer" }
+        agree(keypad.state.value == null) { "the keypad is still open after its answer" }
         kinds["typed $kind"] = (kinds["typed $kind"] ?: 0) + 1
     }
 
@@ -939,7 +1110,7 @@ internal class DiffReplay(line: String) {
         val before = fx.log.size
         type()
         val ticks = fx.log.subList(before, fx.log.size)
-        check(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
+        agree(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
         ticks.clear()
     }
 
@@ -1082,7 +1253,20 @@ internal class DiffReplay(line: String) {
                 "overview" -> routine.overview()
                 else -> error("the routine has no button called $act")
             }
-            "vis" -> if (text(op, "state") == "hidden") routine.background() else routine.foreground()
+            // As the app does it (App.kt).
+            "vis" -> if (text(op, "state") == "hidden") {
+                if (syncCase) gist.away()
+                routine.background()
+            } else {
+                if (syncCase) {
+                    val before = gist.dueAt.value
+                    gist.back()
+                    if (gist.dueAt.value != before) dueAfter = "a return"
+                }
+                routine.foreground()
+            }
+            // An answer from GitHub, or that none comes.
+            "answer" -> network.answer((op["n"] as? JsonNumber)?.value?.toInt() ?: 0, op["status"]?.let { Answer((it as JsonNumber).value.toInt(), text(op, "text")) })
             "pagehide" -> routine.background()
 
             // ————— the History screen —————
@@ -1103,7 +1287,8 @@ internal class DiffReplay(line: String) {
                 // The tap that the classic app swallows after a finger's pull. Nothing here swallows one, so there is none to make.
                 "lost" -> reached += "a tap that the classic app swallowed"
                 // The buttons of Settings.
-                "export", "import", "reset-weights", "reset", "theme-set", "sync-code", "sync-code-copy" -> if (op["absent"] == null || !covered) return tapSettings(act, op)
+                "export", "import", "reset-weights", "reset", "theme-set", "sync-code", "sync-code-copy", "sync-connect", "sync-now", "sync-off" ->
+                    if (op["absent"] == null || !covered) return tapSettings(act, op)
                 // The sheet of an exercise: its cross and a tap beside its card, which are one to the core, a tap on the card itself, its two buttons.
                 "sclose", "sbeside" -> history.closeSheet()
                 "scard" -> {}
@@ -1422,7 +1607,10 @@ internal class DiffReplay(line: String) {
         things += thing("settings", w.SAY_BACK, w.TITLE)
         things += thing("lab", w.SYNC)
         when (val card = page.sync) {
+            is NoSync -> things += thing("no sync")
             is SyncSetup -> {
+                // The classic app has no such thing: it never lies beside another.
+                if (card.classicSyncs) things += button("join", w.JOIN)
                 w.STEPS.forEachIndexed { i, pieces -> things += JsonArray(listOf(JsonString("step"), JsonString("${i + 1}")) + pieces.map(::JsonString)) }
                 things += thing("field", w.ASKS_FOR)
                 things += button("sync-connect", w.CONNECT)
@@ -1481,6 +1669,9 @@ internal class DiffReplay(line: String) {
     private companion object {
         /** What tools/diff/cases.mjs writes for the message about a file that is no JSON. */
         const val NO_JSON = "Import failed: (the browser's own words)"
+        // tools/diff/classic.mjs
+        const val NO_ANSWER = "(the browser's own words: no answer)"
+        const val NOT_READ = "(the browser's own words: it cannot read the answer)"
 
         val zones: Map<String, FakeZone> by lazy { DiffFixture.zones.associate(FakeZone::read) }
     }

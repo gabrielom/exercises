@@ -2,6 +2,7 @@ package exercises.core
 
 import exercises.core.json.Json
 import exercises.core.json.JsonArray
+import exercises.core.json.JsonBool
 import exercises.core.json.JsonNumber
 import exercises.core.json.JsonObject
 import exercises.core.json.JsonString
@@ -23,7 +24,7 @@ import kotlin.test.fail
  * no rule of the app is wrong and every case goes on agreeing.
  */
 class DiffReplayTest {
-    private val families = listOf("store", "app", "grid", "player", "viewer", "routine", "history", "settings")
+    private val families = listOf("store", "app", "grid", "player", "viewer", "routine", "history", "settings", "sync")
 
     /** Of a family the first cases are enough, and enough is few: every kind of step of any weight comes in them. */
     private val casesOfEach = 40
@@ -38,8 +39,8 @@ class DiffReplayTest {
                     val ops = (case["ops"] as JsonArray).items
                     ops.forEachIndexed { i, op ->
                         op as JsonObject
-                        val kind = listOfNotNull(op["op"], op["act"]).joinToString(" ") { (it as JsonString).value } + if ("absent" in op) " absent" else ""
-                        for ((what, altered) in alterations(op, wholeApp = family != "store", viewer = family == "viewer")) {
+                        val kind = listOfNotNull(op["op"], op["act"]).joinToString(" ") { (it as JsonString).value } + if ("absent" in op) " absent" else if ("off" in op) " at work" else ""
+                        for ((what, altered) in alterations(op, wholeApp = family != "store", viewer = family == "viewer", sync = family == "sync")) {
                             // The replay treats all steps alike, but for what a step answers.
                             val name = if (what.startsWith("the answer")) "$kind: $what" else "$family: $what"
                             if (!told.add(name)) continue
@@ -57,12 +58,12 @@ class DiffReplayTest {
         }
         println("a replay that was told something else: ${told.size} things altered, each in a step of its own")
         if (missed.isNotEmpty()) fail("${missed.size} of ${told.size} things that a step says can be altered, and the replay does not say so:\n" + missed.joinToString("\n"))
-        // Everything that a step can say, in eight families, and the answers of all kinds of steps.
+        // Everything that a step can say, in nine families, and the answers of all kinds of steps.
         assertTrue(told.size >= 300, "only ${told.size} things were altered")
     }
 
     /** The step with one thing altered in it, in every way that there is for this step, each with its name. */
-    private fun alterations(op: JsonObject, wholeApp: Boolean, viewer: Boolean): List<Pair<String, JsonObject>> {
+    private fun alterations(op: JsonObject, wholeApp: Boolean, viewer: Boolean, sync: Boolean): List<Pair<String, JsonObject>> {
         val out = ArrayList<Pair<String, JsonObject>>()
         fun with(what: String, key: String, value: JsonValue) { out += what to op.with(key, value) }
 
@@ -105,6 +106,28 @@ class DiffReplayTest {
         for ((key, name) in listOf("ro" to "the Routine screen", "ho" to "the History screen")) if (key in op) out += "$name, drawn over" to op.without(key)
         if (viewer) for ((key, name) in listOf("vs" to "what the viewer keeps", "vv" to "what stands in the viewer")) {
             (op[key] as? JsonString)?.let { with(name, key, JsonString(Json.stringify(moved(Json.parse(it.value))))) }
+        }
+        if (sync) {
+            when (val sent = op["net"] as? JsonString) {
+                null -> with("a request, where there is none", "net", JsonString("[]"))
+                else -> {
+                    with("a request", "net", JsonString(sent.value + " "))
+                    out += "a request of the core alone" to op.without("net")
+                    // Such a tap has asked GitHub for something, so its button was there and not at work.
+                    if (op["act"] != null) for (key in listOf("absent", "off")) with("a tap that is said to do nothing ($key)", key, JsonBool.TRUE)
+                }
+            }
+            with("how many requests wait", "held", JsonNumber(((op["held"] as? JsonNumber)?.value ?: 0.0) + 1))
+            with("when the next sync begins", "due", JsonNumber(((op["due"] as? JsonNumber)?.value ?: 0.0) + 1))
+            if ("due" in op) out += "a sync that is due in the core alone" to op.without("due")
+            when (val work = op["work"] as? JsonArray) {
+                null -> with("a button at work, where there is none", "work", JsonArray(listOf(JsonString("sync-now"), JsonString("Syncing…"), JsonNumber(1))))
+                else -> {
+                    with("which button is at work", "work", JsonArray(listOf(JsonString("reset"), work.items[1], work.items[2])))
+                    with("what the button at work says", "work", JsonArray(listOf(work.items[0], JsonString("Wait…"), work.items[2])))
+                    out += "a button at work in the core alone" to op.without("work")
+                }
+            }
         }
         return out
     }

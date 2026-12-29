@@ -49,10 +49,12 @@ Three more, learned in milestone 0:
   and one Cache Storage. Prefix every key and cache name (`exercises.`,
   `exercises-v<n>` for the classic; `exv2.`, `exv2-` for v2), and never delete
   what is not yours.
-- Until the cutover milestone v2 reads the classic's stored data for three
+- Until the cutover milestone v2 reads the classic's stored data for four
   things only: its size, the copy that `shell/snapshot.js` keeps on the
-  device, and what the app takes into its own data at a start (`Preview` in
-  `core/`, from milestone 3). It writes nothing under `exercises.*`.
+  device, what the app takes into its own data at a start (`Preview` in
+  `core/`, from milestone 3), and what the classic app syncs with, for the
+  offer to join its gist (`Preview.setupCode`, milestone 5). It writes nothing
+  under `exercises.*`.
 
 Four more, learned in milestone 1:
 
@@ -787,6 +789,46 @@ Twenty-six more, learned in milestone 5:
   `DiffReplayTest` alters whatever a step of a case says of itself, one thing
   at a time, and the replay has to stop at that step. A new thing that a step
   says gets its alteration there (`alterations`).
+- Sync is `GistSync` in `core/`, around the merge of milestone 1. It asks
+  GitHub through a port (`Network`), and what it asks is the classic app's to
+  the character. Nothing in it waits by itself: a round goes on when its
+  answer comes, and `dueAt` names the moment at which the next one begins. An
+  answer can come when the connection it was asked with has gone. So a round
+  asks whether that is still there (`still`) before it stores, writes or notes
+  anything.
+- No build is handed a network (`App(network = …)`) before the owner has said
+  how v2 joins the gist of the app in daily use. A build without one says in
+  Settings that it does not sync. No test talks to GitHub: those of the core
+  have `FakeGitHub`, and those in a browser a server of their own, or GitHub's
+  addresses answered by the test.
+- What v2 does otherwise in a sync on purpose is in no case. The generator
+  leaves out the steps that lead there and says why (`someReply`, `syncTime`
+  and `syncStep` in `tools/diff/cases.mjs`), and a plain test holds v2's side
+  (`GistSyncTest`). A new such thing goes into both, and into
+  `docs/rewrite/M5.md`.
+- In the cases on sync `js/sync.js` is left to itself (`network` in
+  `tools/diff/classic.mjs`), and an answer from GitHub is a step of its own.
+  After every step the replay compares what went out, how many requests wait,
+  when the next sync begins and which button is at work (`networkAgrees`). On
+  the real page the test browser holds the requests, and an answer has been
+  taken once the page has read its text (`github.taken` in
+  `tests/classic-harness.test.cjs`).
+- `BrowserNetwork` tells the browser one thing that the classic app does not,
+  `cache: 'no-cache'`. GitHub lets a browser keep an answer for a minute, and
+  whoever syncs within it would be given the shared file without what another
+  device has just sent.
+- The token of the user's gists is in the stored connection, and so in the
+  copies of the data that stay on the device, in the setup code and in the
+  headers of a request. It gets into no address, no message and no report.
+  What the classic app syncs with is read when Settings are drawn and at the
+  tap, and v2 keeps nothing of it before that tap.
+- The preview is a device of its own in the list that the gist keeps, named
+  beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
+  the cutover that name goes.
+- What the tests of the platform module share about its probe is in
+  `tests/v2/probe.cjs`. What needs an address other than the page's has a
+  server of its own (`hub` in `tests/v2/network.spec.cjs`) and puts the page's
+  policy aside (`bypassCSP`). That the policy decides has its own test.
 
 ## Building v2
 
@@ -834,10 +876,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 16,042 generated cases
+./gradlew :core:jvmTest                                   # all 17,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen, D00042: one in Settings)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen, D00042: one in Settings, N00042: one on sync)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -867,7 +909,7 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform
+playwright test -c tests --project chromium platform network
 ```
 
 `tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs`,

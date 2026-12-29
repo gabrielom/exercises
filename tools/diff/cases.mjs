@@ -137,7 +137,7 @@
 // check in a browser makes it, and the core is not told of it.
 
 import { rng } from './rng.mjs';
-import { click, AS_IT_STANDS } from './classic.mjs';
+import { button, click, AS_IT_STANDS, NOT_READ, NO_ANSWER } from './classic.mjs';
 import { anyJson } from './values.mjs';
 
 const DAY = 86400000;
@@ -534,8 +534,14 @@ function remoteText(r, env, stored) {
 // ————— one case being recorded —————
 
 class Recording {
-  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false, viewer = false }) {
+  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false, viewer = false, network = false }) {
     this.classic = classic;
+    // What each request that waits for an answer belongs to, in the order they wait (World.held): { act }, the button of
+    // Settings that was tapped, or "itself" for a sync that nobody asked for. And what the last answer belonged to.
+    this.chains = [];
+    this.answered = null;
+    // The button of Settings that was tapped last and asks GitHub.
+    this.tapped = null;
     // The viewer's cases: every step says what the viewer keeps and shows.
     this.viewerCases = viewer;
     // The fingers that went down in the viewer and have not lifted: which one, and where it is.
@@ -555,7 +561,7 @@ class Recording {
     this.initial = initialState(r, env);
     this.w = new classic.World({
       storage: this.initial, now: env.now, zone: env.zone, random: () => r.float(),
-      userAgent: env.agent[0], maxTouchPoints: env.agent[1],
+      userAgent: env.agent[0], maxTouchPoints: env.agent[1], network,
     });
     this.ops = [];
     this.cut = null;
@@ -640,6 +646,7 @@ class Recording {
     if (took.said.length) x.say = took.said.map(t => this.text(t));
     if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
     if (ret !== undefined && ret !== null) x.ret = ret;
+    if (w.network) this.noteTheNetwork(op, took.sent, x);
     if (this.app) {
       x.ps = this.playerSummary();
       x.rs = this.routineSummary();
@@ -673,7 +680,37 @@ class Recording {
     return { ret, err, index: this.ops.length - 1 };
   }
 
+  /**
+   * What the app asked of GitHub in this step, every request with its
+   * headers and its body. How many wait for an answer after it, in how many
+   * milliseconds the next sync begins by itself, and which button of
+   * Settings is at work: [its name, what it says meanwhile, 1 if it is still
+   * on the page and 0 if the screen was drawn again since].
+   */
+  noteTheNetwork(op, sent, x) {
+    const w = this.w;
+    const chain = op.op === 'answer' ? this.answered : { act: op.op === 'h' ? op.act : 'itself' };
+    for (const _ of sent) this.chains.push(chain);
+    if (this.chains.length !== w.held.length) throw new Error(`${w.held.length} requests wait, and ${this.chains.length} are known of`);
+    if (sent.length) x.net = this.text(JSON.stringify(sent));
+    if (w.held.length) x.held = w.held.length;
+    if (w.syncsAt !== null) x.due = w.syncsAt - w.now;
+    const b = this.tapped;
+    if (!b) return;
+    const there = b.drawn === w.page.drawings;
+    if (!this.chains.some(c => c.act === b.dataset.act)) {
+      if (b.disabled && there) throw new Error(`the button "${b.dataset.act}" stays switched off`);
+      this.tapped = null;
+    } else {
+      if (!b.disabled) throw new Error(`the button "${b.dataset.act}" is at work and can be tapped`);
+      x.work = [b.dataset.act, b.textContent ?? '', there ? 1 : 0];
+    }
+  }
+
   async load() {
+    // Whoever asked GitHub is gone.
+    this.chains = [];
+    this.tapped = null;
     // The toast of the page before is gone, and its Undo with it.
     this.undo = null;
     this.fingers.clear();
@@ -891,6 +928,52 @@ function someFile(rec, r, env) {
   return r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
 }
 
+/** A sync that the step asks for itself, with a file that is made up on the spot. */
+const A_SYNC = [10, async (rec, r, env) => {
+  // A sync needs the connection's settings. Without them the classic app does nothing.
+  const connected = () => { const cfg = rec.stored('sync'); return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg); };
+  if (!connected()) {
+    const v = someSync(r, env);
+    await rec.step({ op: 'set', key: 'sync', v }, () => { rec.store.set('sync', v); });
+    if (!connected()) return;      // storage is full: the settings could not be kept, so there is no sync
+  }
+  const fail = r.chance(0.08);
+  const op = { op: 'sync', remote: null, fail };
+  await rec.step(op, async () => {
+    // The shared file is made up at the moment the sync runs, so that what it says about time is exact.
+    const remote = remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map);
+    op.remote = remote;
+    rec.w.gist = remote;
+    rec.w.pushFails = fail;
+    rec.w.pushed = [];
+    let result;
+    try {
+      result = await rec.sync.syncNow();
+      result = result ? String(result.pulled) : 'none';
+    } catch (e) {
+      // GitHub refused the write. What the app tried to send is still checked.
+      if (!/^GitHub error/.test(e.message)) throw e;
+      result = 'fail';
+    } finally {
+      rec.w.pushFails = false;
+    }
+    const pushed = rec.w.pushed.length ? rec.w.pushed[0] : null;
+    return `${result}|${pushed === null ? '' : rec.verbose ? pushed : hash(pushed)}`;
+  });
+}];
+/** Storage has room for less, or for more. */
+const LESS_ROOM = [1.5, async (rec, r) => {
+  // Storage fills up, or frees again.
+  let size = 0;
+  for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
+  const quota = r.weighted([[5, size + r.between(0, 200)], [2, size + r.between(200, 5000)], [2, Math.max(0, size - r.between(1, 50))], [3, null]]);
+  await rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
+}];
+/** Everything is deleted. */
+const ALL_GONE = [0.7, async rec => {
+  await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
+}];
+
 const DATA_STEPS = [
   [18, async (rec, r, env) => {
     const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
@@ -986,41 +1069,8 @@ const DATA_STEPS = [
     const text = someFile(rec, r, env);
     await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
   }],
-  [0.7, async rec => {
-    await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
-  }],
-  [10, async (rec, r, env) => {
-    // A sync needs the connection's settings. Without them the classic app does nothing.
-    const connected = () => { const cfg = rec.stored('sync'); return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg); };
-    if (!connected()) {
-      const v = someSync(r, env);
-      await rec.step({ op: 'set', key: 'sync', v }, () => { rec.store.set('sync', v); });
-      if (!connected()) return;      // storage is full: the settings could not be kept, so there is no sync
-    }
-    const fail = r.chance(0.08);
-    const op = { op: 'sync', remote: null, fail };
-    await rec.step(op, async () => {
-      // The shared file is made up at the moment the sync runs, so that what it says about time is exact.
-      const remote = remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map);
-      op.remote = remote;
-      rec.w.gist = remote;
-      rec.w.pushFails = fail;
-      rec.w.pushed = [];
-      let result;
-      try {
-        result = await rec.sync.syncNow();
-        result = result ? String(result.pulled) : 'none';
-      } catch (e) {
-        // GitHub refused the write. What the app tried to send is still checked.
-        if (!/^GitHub error/.test(e.message)) throw e;
-        result = 'fail';
-      } finally {
-        rec.w.pushFails = false;
-      }
-      const pushed = rec.w.pushed.length ? rec.w.pushed[0] : null;
-      return `${result}|${pushed === null ? '' : rec.verbose ? pushed : hash(pushed)}`;
-    });
-  }],
+  ALL_GONE,
+  A_SYNC,
   [2, async rec => {
     await rec.step({ op: 'devices' }, () => rec.text(JSON.stringify(rec.sync.devices())));
   }],
@@ -1036,13 +1086,7 @@ const DATA_STEPS = [
     const key = r.pick(['custom', 'settings', 'wdeleted', 'missing']);
     await rec.step({ op: 'remove', key }, () => { rec.store.remove(key); });
   }],
-  [1.5, async (rec, r) => {
-    // Storage fills up, or frees again.
-    let size = 0;
-    for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
-    const quota = r.weighted([[5, size + r.between(0, 200)], [2, size + r.between(200, 5000)], [2, Math.max(0, size - r.between(1, 50))], [3, null]]);
-    await rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
-  }],
+  LESS_ROOM,
   [2.5, async (rec, r, env) => {
     // Another tab, or the classic app beside v2, writes while this page is open.
     const k = r.pick(['log', 'log', 'prefs', 'wlog', 'deleted', 'v', 'routine']);
@@ -3835,6 +3879,9 @@ function notJson(text) {
   try { JSON.parse(text); return null; } catch (err) { return err.message; }
 }
 
+/** The buttons that ask GitHub for something and wait for it. Each is switched off until then. */
+const ASKS_GITHUB = ['sync-connect', 'sync-now', 'reset-weights'];
+
 /**
  * A tap on a button of Settings, with what comes of it ({@link someOutcome}).
  * The step gives back what left the app: the file that was handed out, with
@@ -3845,17 +3892,22 @@ async function tapSettings(rec, act, outcome) {
   return rec.step(op, async () => {
     const w = rec.w;
     if (!historyButtons(rec).acts.includes(act)) { op.absent = true; return undefined; }
+    // A button that is at work is switched off, and a browser sends no click to it.
+    if (rec.tapped?.disabled && rec.tapped.dataset.act === act && rec.tapped.drawn === w.page.drawings) { op.off = true; return undefined; }
     Object.assign(w, {
       confirmAnswer: outcome.yes ?? null, confirmed: [], handedOut: null, copied: null,
       clipboard: outcome.board === 'takes it' ? 'takes it' : 'refuses', copiesSelection: outcome.board === 'by selection',
     });
     // The page as a whole hears the tap after the screen has: that is where a theme is chosen.
     const view = rec.viewEl();
-    const button = { dataset: { act, ...(outcome.to ? { theme: outcome.to } : {}) } };
-    const tap = click(view, { 'button[data-act]': button, [`[data-act="${act}"]`]: button });
+    const tapped = button(w.page, { act, ...(outcome.to ? { theme: outcome.to } : {}) });
+    if (w.network && ASKS_GITHUB.includes(act)) rec.tapped = tapped;
+    w.page.typed = outcome.typed ?? null;
+    const tap = click(view, { 'button[data-act]': tapped, [`[data-act="${act}"]`]: tapped });
     w.page.fire(view, 'click', tap);
     w.page.fire(w.page.document, 'click', tap, ['app']);
     await rec.classic.flush();
+    w.page.typed = null;
     if (w.page.choosing !== (act === 'import')) throw new Error(`a tap on "${act}" ${w.page.choosing ? 'asks for a file' : 'asks for no file'}`);
     w.page.choosing = false;
     if (act === 'import' && outcome.file !== null) {
@@ -3939,6 +3991,250 @@ async function settingsCase(classic, r, env, id, options) {
   for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
   await rec.load();
   await settingsSteps(rec, r, env, r.between(20, 60));
+  return rec.finish();
+}
+
+// ————— family N: sync through a gist —————
+
+const SYNC_FILE = 'exercises-sync.json';
+
+/** Where GitHub has the whole of a file of which its answer holds only how it begins. */
+const RAW = 'https://gist.githubusercontent.com/somebody/';
+
+/**
+ * GitHub, as much of it as the app knows: one account with its token, and
+ * its gists, each with the text of the shared file or with null where it
+ * holds something else. It answers a request as GitHub does
+ * (docs.github.com/en/rest/gists/gists). An answer is written into the case, so
+ * whoever replays the case needs none of this.
+ */
+class GitHub {
+  constructor(token) {
+    this.token = token;
+    this.gists = new Map();
+    this.made = 0;
+  }
+
+  /** What GitHub says of a gist. In a list it says of a file that it is there and not what is in it. */
+  about(id, { whole = true, cut = null } = {}) {
+    const text = this.gists.get(id);
+    if (text === null) return { id, public: false, files: { 'notes.md': { filename: 'notes.md', ...(whole ? { truncated: false, content: '# Notes' } : {}) } } };
+    const file = { filename: SYNC_FILE, raw_url: `${RAW}${id}/raw/${SYNC_FILE}`, size: text.length };
+    return { id, public: false, files: { [SYNC_FILE]: whole ? { ...file, truncated: cut !== null, content: cut === null ? text : text.slice(0, cut) } : file } };
+  }
+
+  /** The answer to a request, { status, text }. `cut` is how much of the file an answer about one gist holds, or null for all of it. */
+  answer([method, url, headers, body], cut) {
+    const say = (status, what) => ({ status, text: JSON.stringify(what) });
+    if (url.startsWith(RAW)) return { status: 200, text: this.gists.get(url.slice(RAW.length).split('/')[0]) };
+    if (!headers.some(([name, value]) => name === 'Authorization' && value === `Bearer ${this.token}`)) return say(401, { message: 'Bad credentials', status: '401' });
+    const written = () => JSON.parse(body).files[SYNC_FILE].content;
+    const path = url.replace('https://api.github.com', '');
+    if (method === 'GET' && path === '/gists?per_page=100') return say(200, [...this.gists.keys()].map(id => this.about(id, { whole: false })));
+    if (method === 'POST' && path === '/gists') {
+      const id = `made${++this.made}`;
+      // The newest one is the first in a list.
+      this.gists = new Map([[id, written()], ...this.gists]);
+      return say(201, this.about(id, { whole: false }));
+    }
+    const id = path.replace('/gists/', '');
+    if (!this.gists.has(id)) return say(404, { message: 'Not Found', status: '404' });
+    if (method === 'PATCH') this.gists.set(id, written());
+    else if (method !== 'GET') throw new Error(`the app asks GitHub to ${method} ${path}`);
+    return say(200, this.about(id, { whole: method === 'GET', cut }));
+  }
+}
+
+/** What else than its own answer can come from GitHub, or from what stands between: a page of HTML, nothing at all, or JSON that says something else. */
+const NO_ANSWER_OF_ITS = ['', '<html><body>502 Bad Gateway</body></html>', '{"id":"g1","files":{', 'null'];
+
+/**
+ * The answer to a request that waits: null where none comes, or
+ * { status, text }, and `odd` where it is not what the app reads it for.
+ *
+ * Three things never happen here, because v2 does otherwise on purpose where
+ * they do (GistSync, and docs/rewrite/M5.md): a gist is never made with an
+ * answer that is not one, the whole of a file that was cut short always comes,
+ * and what is odd about an answer is never the file's text alone: that is the
+ * other cases' matter ({@link remoteText}).
+ */
+function someReply(rec, r, env, request, chain) {
+  const { github } = rec;
+  const [method, url] = request;
+  if (url.startsWith(RAW)) return github.answer(request);
+  const kind = r.weighted([[84, 'its own'], [6, 'none'], [6, 'refused'], [4, 'odd']]);
+  // Another device has written the file meanwhile, or somebody has.
+  const id = url.replace('https://api.github.com/gists/', '');
+  if (method === 'GET' && github.gists.has(id) && r.chance(0.45)) github.gists.set(id, remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map));
+  if (kind === 'none' || kind === 'refused') {
+    // It may have done what it was asked all the same.
+    if (method === 'PATCH' && r.chance(0.5)) github.answer(request);
+    return kind === 'none' ? null : { status: r.pick([401, 403, 404, 422, 429, 500, 502, 304]), text: r.pick(['{"message":"Something"}', '', '<html></html>']) };
+  }
+  if (kind === 'odd' && method !== 'POST') {
+    if (method === 'PATCH') github.answer(request);
+    const list = url.endsWith('?per_page=100');
+    const others = method === 'PATCH' ? ['{}', '5'] : list ? ['{}', '5', '[null]', '{"message":"Something"}'] : ['5', '[]', '{}', '{"files":null}', ...[null, {}, { content: 5 }, { content: null }].map(f => JSON.stringify({ files: { [SYNC_FILE]: f } }))];
+    return { status: r.pick([200, 200, 200, 203]), text: r.pick([...NO_ANSWER_OF_ITS, ...others]), odd: true };
+  }
+  const text = github.gists.get(id);
+  return github.answer(request, method === 'GET' && text && chain.act !== 'sync-off' && r.chance(0.15) ? r.int(text.length) : null);
+}
+
+/** What the app says went wrong, where it says so in its own words. */
+export const OWN_WORDS = [
+  NO_ANSWER, NOT_READ, 'token rejected — check it has the gist scope', 'gist not found', 'paste a token or setup code first', 'that setup code is damaged — copy it again',
+];
+
+/** One of the requests that wait is answered. */
+async function answerStep(rec, r, env) {
+  const w = rec.w;
+  const n = r.chance(0.3) ? r.int(w.held.length) : 0;
+  const reply = someReply(rec, r, env, w.held[n].request, rec.chains[n]);
+  const op = { op: 'answer', ...(n ? { n } : {}), ...(reply ? { status: reply.status, text: reply.text } : {}) };
+  return rec.step(op, async () => {
+    [rec.answered] = rec.chains.splice(n, 1);
+    await w.answer(n, reply);
+    // Of an answer that is JSON and says something else, the app says what the browser says of its own code.
+    w.page.said = w.page.said.map(words => {
+      const [, before, why] = words.match(/^(Sync failed: |Cleared here, but the gist did not update: )([^]*)$/) ?? [];
+      if (before === undefined || OWN_WORDS.includes(why) || /^GitHub error \d{3}$/.test(why)) return words;
+      if (!reply?.odd) throw new Error(`the classic app says "${words}" of an answer that is nothing out of the ordinary`);
+      return before + NOT_READ;
+    });
+  });
+}
+
+/** What is typed or pasted into the field: a token, another device's setup code, or something that is neither. */
+function someTyped(rec, r) {
+  const { github } = rec;
+  const code = (t, g) => `exsync1:${btoa(JSON.stringify({ t, g }))}`;
+  const known = [...github.gists.keys()];
+  const good = r.weighted([[10, github.token], [12, known.length ? code(github.token, r.pick(known)) : github.token]]);
+  const typed = r.weighted([
+    [22, good],
+    [2, 'ghp_neitherIsThis0123456789'], [1.5, code('ghp_neitherIsThis0123456789', known[0] ?? 'g1')], [1.5, code(github.token, 'gone')],
+    [1.5, r.pick(['', ' ', '\n', '\u00a0'])],
+    [2.5, r.pick([good.slice(0, -r.between(1, 9)), 'exsync1:', 'exsync1:%%%', `exsync1:${btoa('no JSON')}`, `exsync1:${btoa('null')}`])],
+    [1.5, r.pick([`exsync1:${btoa('5')}`, `exsync1:${btoa('{"t":"ghp_notARealToken"}')}`, `exsync1:${btoa('{"g":"g1"}')}`, code('', 'g1'), 'exsync2:eyJ0IjoxfQ=='])],
+  ]);
+  // Pasted with a line break or a blank around it.
+  return r.chance(0.2) ? r.pick(['\n', ' ', '\t', '']) + typed + r.pick(['\n', ' ', '\r\n', '']) : typed;
+}
+
+/** A sync that comes in or goes out is under way. What a device that was disconnected asks for its own sake is none. */
+const syncing = rec => rec.chains.some(c => c.act !== 'sync-off');
+
+/**
+ * Time goes by. While a sync is under way no other comes due: v2 lets another
+ * round follow the one that may have read the data before they changed, and
+ * the classic app leaves that to the next occasion.
+ */
+async function syncTime(rec, r, env) {
+  const w = rec.w;
+  const room = w.syncsAt === null ? null : w.syncsAt - w.now;
+  let ms;
+  if (syncing(rec)) {
+    ms = r.weighted([[5, r.between(1, 2000)], [2, r.between(2000, 90000)]]);
+    if (room !== null) ms = Math.min(ms, room - 1);
+    if (ms < 1) return answerStep(rec, r, env);
+  } else if (room !== null && r.chance(0.8)) ms = Math.max(1, r.weighted([[4, room], [2, room - 1], [4, room + r.between(1, 3000)]]));
+  else ms = r.weighted([[4, r.between(1, 5000)], [3, 60000 + r.pick([-1, 0, 1])], [4, r.between(1, 90) * MINUTE], [2, r.between(1, 30) * 3600000], [1, r.between(1, 100) * DAY]]);
+  // A page that nobody sees sleeps, on a phone, and so does one that is looked at again after more than a few minutes.
+  if (w.page.visibility === 'hidden' || ms > 5 * MINUTE || r.chance(0.25)) return rec.step({ op: 'sleep', ms }, () => w.sleep(ms));
+  // What the player or the routine logs in that time brings a sync on. Time stands before the second one of them.
+  const held = w.held.length;
+  const second = t => t.file === 'sync' && (syncing(rec) || w.held.length > held);
+  const op = { op: 'advance', ms };
+  return rec.step(op, async () => { op.ms = await w.advance(ms, second); });
+}
+
+/** The steps on the data that can come while a sync is under way as well. */
+const MEANWHILE = DATA_STEPS.filter(step => ![A_SYNC, LESS_ROOM, ALL_GONE].includes(step));
+const BESIDE_A_SYNC = [...MEANWHILE, ALL_GONE];
+
+/**
+ * One step of a case on sync. What v2 does otherwise on purpose never happens
+ * here: while a sync is under way none is asked for and none comes due, the
+ * page does not go with a change waiting, and the device is not disconnected
+ * and its data are not deleted (GistSync, and docs/rewrite/M5.md).
+ */
+async function syncStep(rec, r, env) {
+  const i = rec.inside;
+  const w = rec.w;
+  const visible = w.page.visibility === 'visible';
+  const busy = syncing(rec);
+  const show = state => rec.step({ op: 'vis', state }, () => w.visibility(state));
+
+  if (w.held.length && r.chance(busy ? 0.58 : 0.4)) return answerStep(rec, r, env);
+  const roll = r.float();
+  if (!visible) return roll < 0.5 ? syncTime(rec, r, env) : show('visible');
+  if (roll < 0.03) return rec.load();
+  if (roll < 0.09 && !(busy && w.syncsAt !== null)) return show('hidden');
+  if (roll < 0.27) return syncTime(rec, r, env);
+  if (roll < 0.42) return r.weighted(busy ? MEANWHILE : BESIDE_A_SYNC)(rec, r, env);
+  if (i.state.tab !== 'history') return roll < 0.9 ? tab(rec, 'history') : rec.gridShowing() ? gridStep(rec, r, env) : tab(rec, r.pick(['exercises', 'routine']));
+  const { acts } = historyButtons(rec);
+  if (!acts.includes('h-back')) {
+    if (roll < 0.47) return settingsTap(rec, r, env, r.pick(['sync-connect', 'sync-now', 'sync-off']));
+    return acts.includes('gear') ? tapHistory(rec, 'gear') : tab(rec, 'history');
+  }
+  if (roll < 0.46) return tab(rec, r.pick(['history', 'history', 'exercises', 'routine']));
+  if (roll < 0.48) return tapHistory(rec, 'back');
+  if (busy) {
+    // The button that is at work, and the ones beside it that ask GitHub for nothing.
+    const act = r.weighted([[rec.tapped ? 6 : 0, rec.tapped?.dataset.act], [2, 'theme-set'], [2, 'sync-code'], [1, 'sync-code-copy'], [1, 'export'], [1, 'import']]);
+    return rec.tapped && act === rec.tapped.dataset.act && rec.tapped.drawn !== w.page.drawings ? answerStep(rec, r, env) : settingsTap(rec, r, env, act);
+  }
+  const act = r.weighted([
+    [acts.includes('sync-connect') ? 40 : 2, 'sync-connect'], [acts.includes('sync-now') ? 28 : 1, 'sync-now'], [acts.includes('sync-off') ? 7 : 1, 'sync-off'],
+    [9, 'reset-weights'], [3, 'sync-code'], [2, 'sync-code-copy'], [2, 'import'], [1, 'export'], [1.5, 'reset'], [1, 'theme-set'],
+  ]);
+  return settingsTap(rec, r, env, act);
+}
+
+/** A tap on a button of Settings, on a device that may sync. */
+function settingsTap(rec, r, env, act) {
+  // The page can still show a connection that has gone since it was drawn. The classic app says "Synced" then, of a sync that
+  // there was none of, and v2 says nothing and draws the page as it is.
+  if (act === 'sync-now' && historyButtons(rec).acts.includes(act) && !rec.sync.connected()) return tab(rec, 'history');
+  if (act === 'sync-connect') return tapSettings(rec, act, { typed: someTyped(rec, r) });
+  if (act === 'sync-now') return tapSettings(rec, act, {});
+  if (act === 'sync-off' || act === 'reset-weights') return tapSettings(rec, act, { yes: r.chance(0.85) });
+  return tapSettings(rec, act, someOutcome(rec, r, env, act));
+}
+
+async function syncSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) await syncStep(rec, r, env);
+}
+
+/**
+ * A case on sync itself. js/sync.js is left to itself in it: it hears of
+ * changes and of the page that comes and goes, and syncs when it means to.
+ * Whatever it asks of GitHub waits for an answer, which is a step of its own.
+ * Time passes only where a step says so.
+ */
+async function syncCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, network: true, exact: true, ...options });
+  rec.github = new GitHub('ghp_notARealToken');
+  const put = (k, v) => { if (v === undefined) delete rec.initial[`exercises.${k}`]; else rec.initial[`exercises.${k}`] = JSON.stringify(v); };
+  const { device, sync, devices } = someConnection(r, env);
+  put('device', device);
+  put('devices', devices);
+  // Every answer holds the whole of the shared file, so what is logged is little.
+  const log = existing(rec, 'log');
+  if (log.length > 14) put('log', log.slice(0, r.between(1, 14)));
+  const store = new Map(Object.entries(rec.initial));
+  const gists = r.weighted([[2, 0], [5, 1], [2, 2], [1, 3]]);
+  for (let n = 0; n < gists; n++) rec.github.gists.set(`g${r.int(1e9).toString(16)}`, r.chance(0.8) ? remoteText(r, env, store) : null);
+  // It syncs with one of them, or with one that is gone. Now and then not by itself.
+  const known = [...rec.github.gists.keys()];
+  const connected = r.chance(0.6);
+  put('sync', connected ? { token: r.chance(0.96) ? rec.github.token : 'ghp_neitherIsThis0123456789', gistId: known.length && r.chance(0.95) ? r.pick(known) : 'gone', lastSync: sync?.lastSync ?? r.pick([0, env.now - r.int(90000)]), auto: r.chance(0.93) } : undefined);
+  rec.w.storage.map.clear();
+  for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  await rec.load();
+  await syncSteps(rec, r, env, r.between(20, 60));
   return rec.finish();
 }
 
@@ -4061,6 +4357,7 @@ async function madeBackup(classic, r, env) {
 const FAMILY_SALT = {
   S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
   V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19, L: 0x428a2f99, K: 0x71374491, D: 0x59f111f1, F: 0x923f82a4,
+  N: 0xab1c5ed5,
 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
@@ -4078,6 +4375,7 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'R') return routineCase(classic, r, env, id, options);
   if (family === 'L') return historyCase(classic, r, env, id, options);
   if (family === 'D') return settingsCase(classic, r, env, id, options);
+  if (family === 'N') return syncCase(classic, r, env, id, options);
   if ('EHQWTKF'.includes(family)) {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
     return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T', history: family === 'K', settings: family === 'F' });

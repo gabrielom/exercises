@@ -17,7 +17,7 @@
 // the files are the same, byte for byte, with one helper and with eight.
 //
 // What it writes:
-//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine and History screens write
+//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, what its Routine and History screens write, and what a pasted setup code goes through
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
@@ -26,6 +26,7 @@
 //   <folder>/routine.jsonl.gz  cases on the Routine screen: another tenth of --cases
 //   <folder>/history.jsonl.gz  cases on the History screen: another tenth of --cases
 //   <folder>/settings.jsonl.gz  cases on Settings: another tenth of --cases
+//   <folder>/sync.jsonl.gz     cases on sync, with every request to GitHub in them: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
@@ -221,6 +222,7 @@ await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall('V', Math.min(
 await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min(20, Math.ceil(gridCases / 10)), 30000) });
 await family('L', gridCases, 'history.jsonl.gz', { keep: keepSmall('L', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
 await family('D', gridCases, 'settings.jsonl.gz', { keep: keepSmall('D', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
+await family('N', gridCases, 'sync.jsonl.gz', { keep: keepSmall('N', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {

@@ -1,6 +1,6 @@
 
 
-import { importObject } from './app.import-object.d05a44edfe4b9a00.mjs'
+import { importObject } from './app.import-object.5682c8b34431337c.mjs'
 
 let wasmInstance;
 
@@ -10,13 +10,13 @@ try {
   if ((typeof process !== 'undefined') && (process.release.name === 'node')) {
     const fs = await import(/* webpackIgnore: true */'node:fs');
     const url = await import(/* webpackIgnore: true */'node:url');
-    const filepath = import.meta.resolve('./app.026459dfae3436a8.wasm');
+    const filepath = import.meta.resolve('./app.fc3512a3d2f488ba.wasm');
     const wasmBuffer = fs.readFileSync(url.fileURLToPath(filepath));
     const wasmModule = new WebAssembly.Module(wasmBuffer, wasmOptions);
     wasmInstance = new WebAssembly.Instance(wasmModule, importObject);
   } else if (typeof Deno !== 'undefined') {
     const path = await import(/* webpackIgnore: true */'https://deno.land/std/path/mod.ts');
-    const binary = Deno.readFileSync(path.fromFileUrl(import.meta.resolve('./app.026459dfae3436a8.wasm')));
+    const binary = Deno.readFileSync(path.fromFileUrl(import.meta.resolve('./app.fc3512a3d2f488ba.wasm')));
     const module = await WebAssembly.compile(binary, wasmOptions);
     wasmInstance = await WebAssembly.instantiate(module, importObject);
   } else if (
@@ -30,7 +30,7 @@ try {
     const wasmModule = new WebAssembly.Module(wasmBuffer, wasmOptions);
     wasmInstance = new WebAssembly.Instance(wasmModule, importObject);
   } else {
-    wasmInstance = (await WebAssembly.instantiateStreaming(fetch(new URL('./app.026459dfae3436a8.wasm',import.meta.url).href), importObject, wasmOptions)).instance;
+    wasmInstance = (await WebAssembly.instantiateStreaming(fetch(new URL('./app.fc3512a3d2f488ba.wasm',import.meta.url).href), importObject, wasmOptions)).instance;
   }
 } catch (e) {
   if (e instanceof WebAssembly.CompileError) {

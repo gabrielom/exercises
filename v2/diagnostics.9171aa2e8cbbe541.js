@@ -946,7 +946,7 @@ function render() {
     render();
   };
   const toggle = () => {
-    if (launchOn) ls.del("exv2.launch"); else ls.set("exv2.launch", 1);
+    shell.opensFirst = !launchOn;                     // the app's Settings show the same switch, and hear of it
     render();
   };
   $("toggleLaunch").onclick = toggle;

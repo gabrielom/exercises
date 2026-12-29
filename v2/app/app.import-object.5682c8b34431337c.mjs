@@ -172,6 +172,10 @@ const js_code = {
             const d = new Date(ms), two = n => String(n).padStart(2, '0');
             return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
         })(),
+    'exercises.platform.jsLocalTime' : (ms) => (() => {
+            const d = new Date(ms);
+            return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+        })(),
     'exercises.platform.jsMidnight' : (year, month, day) => (() => {
             const d = new Date(2000, 0, 1);
             d.setFullYear(year, month - 1, day);

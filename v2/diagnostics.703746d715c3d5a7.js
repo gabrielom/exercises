@@ -30,6 +30,7 @@ const local = {            // filled in as the probes run
   frames: null,            // the page's own count of frames during the last scroll test
   notRemoved: "",          // why "Remove v2" removed nothing, if it did not
   asking: null,            // the name of what the app offers and this screen is asking about before it is done
+  feel: null,              // what a finger felt of the three things to tap on an iPhone ("a tap that can be felt")
 };
 // What the app keeps of the data is its own, under these keys (Preview in core/).
 const DATA = "exv2.data.";
@@ -533,6 +534,59 @@ function measured() {
   return { ...kept, ...(shell.values || {}), ...(kept.countdowns ? { countdowns: kept.countdowns } : {}) };
 }
 
+// ————— a tap that can be felt —————
+// An experiment for one kind of device. An iPhone lets no page vibrate, which
+// every other phone does. But a switch of its own system ticks under the
+// finger, in a page as well, and pages have borrowed that tick: with a label
+// that lies over a switch, or with a script that taps one. Apple has closed
+// ways of doing so, and which of them are open differs from one version of
+// iOS to the next. So a person with the phone in hand says it here, and the
+// report carries the answers. The app itself does nothing of the kind.
+//
+// Each way: how to tap it, how often it was tapped and how often its switch
+// moved, which a page can see, and whether a finger felt it, which only a
+// person can say.
+const FEEL = {
+  switch: "A switch of the iPhone's own",
+  label: "A button that lies over such a switch",
+  script: "A button whose script taps such a switch",
+};
+const canFeel = () => /iPhone|iPod/.test(navigator.userAgent) && !("vibrate" in navigator) && "switch" in HTMLInputElement.prototype;
+const feltSoFar = () => (local.feel = local.feel || { ...(measured().feel || {}).ways });
+function noteFeel(way, change) {
+  const ways = feltSoFar();
+  const was = ways[way] || { taps: 0, moved: 0, felt: null };
+  ways[way] = { ...was, ...change(was) };
+  keep({ feel: { at: new Date().toISOString(), ways } });
+}
+// The switch is there to be tapped, or it lies under what is tapped and shows nothing of itself.
+const feelSwitch = (way, moved) => `<input type="checkbox" switch id="feel-${way}" ${moved % 2 ? "checked" : ""} aria-label="${esc(FEEL[way])}"${way === "switch" ? "" : ' class="under" tabindex="-1"'}>`;
+function feelCard() {
+  const ways = feltSoFar();
+  return Object.keys(FEEL).map((way, i) => {
+    const { moved = 0, felt = null } = ways[way] || {};
+    const toTap = way === "switch" ? feelSwitch(way, moved)
+      : way === "label" ? `<label class="btn small over" id="feelLabel">Tap${feelSwitch(way, moved)}</label>`
+      : `<div class="over"><button class="btn small" type="button" id="feelScript">Tap</button><label id="feelHidden" aria-hidden="true">${feelSwitch(way, moved)}</label></div>`;
+    const answer = (says, words) => `<button class="btn small${felt === says ? " primary" : ""}" type="button" data-feel="${way}" data-felt="${says}" aria-pressed="${felt === says}">${words}</button>`;
+    return `<div class="row check"><b>${i + 1}. ${esc(FEEL[way])}<span class="marks">${answer(true, "I felt it")}${answer(false, "Nothing")}</span></b>${toTap}</div>`;
+  }).join("");
+}
+function listenToFeel(panel) {
+  if (!$("feelLabel")) return;
+  for (const way of Object.keys(FEEL)) {
+    $("feel-" + way).onchange = () => noteFeel(way, was => ({ moved: was.moved + 1 }));
+  }
+  const tapped = way => noteFeel(way, was => ({ taps: was.taps + 1 }));
+  $("feel-switch").onclick = () => tapped("switch");
+  // The label is clicked once by the finger, and hears the click that it hands on to its switch as well.
+  $("feelLabel").onclick = e => { if (e.target === $("feelLabel")) tapped("label"); };
+  $("feelScript").onclick = () => { tapped("script"); $("feelHidden").click(); };
+  for (const button of panel.querySelectorAll("[data-feel]")) {
+    button.onclick = () => { noteFeel(button.dataset.feel, () => ({ felt: button.dataset.felt === "true" })); render(); };
+  }
+}
+
 const TEN_MINUTES = 10 * 60 * 1000;
 function gateChecks() {
   const r = shell.release;
@@ -751,9 +805,11 @@ function note(text) {
 }
 
 // The last look for a newer build, in a few words.
+const host = address => new URL(address).host;
 function updateLine() {
   const u = shell.update;
-  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded. It starts the next time the app is opened.`, "good"];
+  const from = u && u.from ? ` from ${host(u.from)}, because the app's own address does not have it` : "";
+  if (shell.waiting) return [`${shell.waiting.version} · ${shell.waiting.id} is downloaded${from}. It starts the next time the app is opened.`, "good"];
   if (!u) return ["not checked yet", ""];
   if (u.result === "unreachable") return [`The server did not answer · ${clock(u.at)}`, ""];
   if (u.result === "failed") return [`The download did not finish (${u.error}) · ${clock(u.at)}. It is tried again at the next check.`, "bad"];
@@ -819,6 +875,7 @@ function render() {
       ${shell.repaired ? row("Files of this build", `${count(shell.repaired, "file")} had gone missing from this device and ${shell.repaired === 1 ? "was" : "were"} fetched again`, "bad") : ""}
       ${k && k.before ? row("Before it", `${k.before.version} · ${k.before.id}`) : ""}
       ${row("Newer build", updateText, updateClass)}
+      ${((shell.update && shell.update.elsewhere) || []).map(other => row("Asked at " + host(other.at), other.said)).join("")}
     </div>
     <div class="actions">
       <button class="btn" id="checkUpdate" type="button">Check for an update</button>
@@ -892,6 +949,10 @@ function render() {
     <div class="card">${endings.map(e => row(new Date(e.at).toLocaleString(), endedDoing(e), "bad")).join("")}</div>
     <p>Each of these stopped while the page was in view, without being left or closed. The usual cause is the system taking the memory back.</p>` : ""}
 
+    ${canFeel() ? `<h3>A tap you can feel</h3>
+    <p>An iPhone lets no web page vibrate, but a switch of its own ticks under the finger. Whether v2 can borrow that tick is what this finds out. Tap each of the three a few times, and say what you felt. The answers go into the report.</p>
+    <div class="card">${feelCard()}</div>` : ""}
+
     <h3>Browser</h3>
     <div class="card">
       ${f ? yes("WebAssembly with garbage collection", f.webAssemblyGc) + yes("WebAssembly exceptions", f.webAssemblyExceptions)
@@ -944,7 +1005,7 @@ function render() {
   $("checkUpdate").onclick = async () => {
     note("Checking…");
     let result;
-    try { result = await tools.checkForUpdate(); } catch { result = shell.update ? shell.update.result : "unreachable"; }
+    try { result = await tools.checkForUpdate(true); } catch { result = shell.update ? shell.update.result : "unreachable"; }
     note({
       current: "Up to date", waiting: "Update downloaded", older: "Up to date", offline: "No connection", none: "Nothing is installed yet",
       unreachable: "The server did not answer", failed: "The download did not finish",
@@ -965,6 +1026,7 @@ function render() {
     render();
   };
   for (const button of panel.querySelectorAll("[data-offer]")) button.onclick = () => runOffer(button.dataset.offer);
+  listenToFeel(panel);
   if ($("askYes")) $("askYes").onclick = () => runOffer(local.asking);
   if ($("askNo")) $("askNo").onclick = () => { local.asking = null; render(); };
   $("runCompile").onclick = async () => { note("Compiling…"); local.compile = await compileTest(); render(); };
@@ -977,7 +1039,7 @@ function render() {
     render();
   };
   const toggle = () => {
-    if (launchOn) ls.del("exv2.launch"); else ls.set("exv2.launch", 1);
+    shell.opensFirst = !launchOn;                     // the app's Settings show the same switch, and hear of it
     render();
   };
   $("toggleLaunch").onclick = toggle;

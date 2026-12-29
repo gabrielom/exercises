@@ -6,7 +6,9 @@
        script, picture or call to a third party can creep in through a library.
        'wasm-unsafe-eval' permits compiling WebAssembly and nothing else that
        "eval" covers. Hosts are added to connect-src in the change that first
-       needs them (sync, later), so this line always states what the app talks to. -->
+       needs them (sync, later), so this line always states what the app talks to.
+       The other addresses that a newer build may come from are among them:
+       tools/assemble-v2.mjs writes them in, out of elsewhere.js. -->
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'">
   <!-- viewport-fit=cover lets the page draw under the notch and the home bar;
        the bar and the splash then keep clear of them with env(safe-area-inset-*). -->
@@ -162,6 +164,9 @@
     .row.check > b small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
     .row.check > span { white-space: nowrap; }
     .row.check .marks { display: flex; gap: 8px; margin-top: 8px; }
+    /* A switch of the system's own that lies under what a finger taps: it is there, and shows nothing of itself. */
+    .over { position: relative; }
+    .over .under { position: absolute; left: 50%; top: 50%; opacity: 0; pointer-events: none; }
     /* How many frames took how long: one bar per span of time. */
     .row.bar-row { align-items: center; }
     .row.bar-row > b { flex: 0 0 7.5em; }
@@ -173,7 +178,7 @@
       opacity: 0; pointer-events: none; transition: opacity .15s; white-space: nowrap; }
     .note.on { opacity: 1; }
   </style>
-  <script type="module" src="boot.0e276a76f837bfb3.js"></script>
+  <script type="module" src="boot.ca69c23f9ef8bf1a.js"></script>
 </head>
 <body>
   <header class="bar" id="bar">

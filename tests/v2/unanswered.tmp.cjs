@@ -49,17 +49,39 @@ const step = (page, sha) => Promise.race([
     const trace = globalThis.__trace = ['begun'], t0 = performance.now(), note = w => trace.push(w + ' ' + Math.round(performance.now() - t0));
     return Promise.race([
       (async () => {
-        const hit = await (note('opening'), await caches.open('exv2-store')).match((note('asking'), new URL('_store/' + sha, location.href).href));
+        const store = await (note('opening'), caches.open('exv2-store'));
+        const hit = await store.match((note('asking'), new URL('_store/' + sha, location.href).href));
         note('answered');
         return hit ? 'yes' : 'no';
       })(),
-      new Promise(done => setTimeout(() => done('silent: ' + trace.join(', ')), 8000)),
+      new Promise(done => setTimeout(() => done('silent: ' + trace.join(', ')), 5000)),
     ]);
   }, sha),
-  sleep(20000).then(() => 'the page did not answer the test runner'),
+  sleep(8000).then(() => 'the page did not answer the test runner'),
 ]);
 
-test('a page with a store, asked many times', async ({ page, server }) => {
+// What a page still answers: each asked by itself, with a limit out here.
+const probe = async page => {
+  const ask = async (name, what) => {
+    const t0 = Date.now();
+    const said = await Promise.race([page.evaluate(what).then(v => 'said ' + JSON.stringify(v), e => 'failed ' + String(e).slice(0, 80)), sleep(4000).then(() => 'NOTHING')]);
+    return `${name}: ${said} after ${Date.now() - t0} ms`;
+  };
+  const out = [];
+  out.push(await ask('a number', () => 1));
+  out.push(await ask('a promise', () => Promise.resolve(2)));
+  out.push(await ask('a timer', () => new Promise(done => setTimeout(() => done(3), 5))));
+  out.push(await ask('a frame', () => new Promise(done => requestAnimationFrame(() => done(4)))));
+  out.push(await ask('the trace', () => globalThis.__trace));
+  out.push(await ask('names of caches', () => caches.keys()));
+  out.push(await ask('opening the other cache', () => caches.open('exv2-meta').then(c => c.keys()).then(k => k.length)));
+  out.push(await ask('opening the store', () => caches.open('exv2-store').then(() => 'open')));
+  out.push(await ask('what is in the store', () => caches.open('exv2-store').then(c => c.keys()).then(k => k.length)));
+  out.push(await ask('the server', () => fetch('/__recent').then(r => r.status)));
+  return out.join('\n      ');
+};
+
+test.skip('a page with a store, asked many times', async ({ page, server }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
   await page.goto(server.v2);
@@ -74,7 +96,7 @@ test('a page with a store, asked many times', async ({ page, server }) => {
   console.log(`STEPS on a page at rest: ${JSON.stringify(said)} in ${Date.now() - t0} ms`);
 });
 
-for (const muted of [true, false]) {
+for (const muted of [true]) {
   test(`the test's own steps, with the app's address ${muted ? 'silent' : 'there'}`, async ({ context, page, server, mirror, lists }) => {
     const key = newKey(), host = await mirror();
     const shell = lists({ SIGNERS: [key.line], MIRRORS: [server.origin + '/exercises/', host.at], STORES: [] });
@@ -94,8 +116,15 @@ for (const muted of [true, false]) {
     await two.goto(server.v2);
     await started(two);
     await until(two, () => !!(globalThis.__exv2.update && globalThis.__exv2.figuresStored), undefined, 60000);
-    const said = {};
-    for (let round = 0; round < 8; round++) for (const sha of [late, ...pictures]) { const a = await step(two, sha); said[a] = (said[a] || 0) + 1; }
+    const said = {}, t0 = Date.now();
+    let bad = 0;
+    for (let round = 0; round < 8 && bad < 6; round++) for (const [i, sha] of [late, ...pictures].entries()) {
+      const t1 = Date.now(), a = await step(two, sha);
+      said[a] = (said[a] || 0) + 1;
+      if (a === 'yes' && Date.now() - t1 < 1000) continue;
+      if (++bad > 6) break;
+      console.log(`LOST ${Date.now() - t0} ms, round ${round}, question ${i}: ${a} after ${Date.now() - t1} ms\n    asked again: ${await step(two, sha)}\n    the page:\n      ${await probe(two)}\n    the other page:\n      ${await probe(page)}`);
+    }
     console.log(`STEPS ${muted ? 'silent' : 'there'}: ${JSON.stringify(said)}`);
     console.log(`INSIDE ${muted ? 'silent' : 'there'}: ${JSON.stringify(await inside(two, 'fresh', 400, false))}`);
     await server.ctl('/__mute?on=0');

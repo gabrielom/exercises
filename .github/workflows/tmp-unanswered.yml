@@ -19,7 +19,7 @@ jobs:
   ask:
     name: Ask WebKit many times
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - name: Install the test runner and the browser
@@ -29,4 +29,4 @@ jobs:
           npx playwright install --with-deps webkit
       - name: Ask
         working-directory: tests
-        run: npx playwright test -c unanswered.config.cjs --project webkit --repeat-each 12 --workers 2
+        run: npx playwright test -c unanswered.config.cjs --project webkit --repeat-each 3 --workers 1

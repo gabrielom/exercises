@@ -5,10 +5,12 @@ import exercises.core.fakes.FakeClipboard
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeDevice
 import exercises.core.fakes.FakeFiles
+import exercises.core.fakes.FakeGitHub
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
 import exercises.core.json.Json
+import exercises.core.json.JsonNumber
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -414,6 +416,39 @@ class SettingsTest {
         assertEquals(theirs, rig.theirs(), "the classic app's data were touched")
         // The next start is a first one: what the classic app holds, and nothing of what was logged here.
         assertEquals(listOf("push-up"), AppRig.exercises(rig.start().store))
+    }
+
+    @Test fun inThePreviewClearingTheWeightChangesSaysThatTheClassicAppKeepsItsOwn() {
+        val rig = AppRig()
+        Rules(rig.classic, rig.playerFx, Toast()).setWeight(Catalog.byId("pec-deck")!!, JsonNumber(35))
+        val theirs = rig.theirs()
+        val gitHub = FakeGitHub()
+        rig.network = gitHub
+        fun asked(app: App): List<String> {
+            app.screens.show(Screens.HISTORY)
+            app.history.openSettings()
+            app.settings.resetWeights()
+            return app.settings.questions.state.value!!.paragraphs
+        }
+
+        val app = rig.start()
+        assertEquals(1, app.store.liveWeightLog().size, "taken in from the classic app")
+        val words = asked(app)
+        assertEquals(Preview.ON_CLEARING_WEIGHTS, words.last())
+        app.settings.questions.yes()
+        assertEquals(0, app.store.liveWeightLog().size)
+        assertEquals(theirs, rig.theirs(), "the classic app's data were touched")
+        assertEquals(0, rig.start().store.liveWeightLog().size, "and they do not come back from there, as after a reset of everything")
+
+        // With a gist the two share what is cleared, and the classic app's words are right.
+        app.settings.connect("ghp_notARealToken")
+        gitHub.answerAll()
+        assertTrue(app.sync.connected)
+        assertEquals(words.dropLast(1), asked(app))
+        app.settings.questions.no()
+
+        // After the cutover there is no preview to speak of.
+        assertEquals(words.dropLast(1), asked(AppRig().live()))
     }
 
     @Test fun theAppHandsItsFilesAndItsClipboardToSettings() {

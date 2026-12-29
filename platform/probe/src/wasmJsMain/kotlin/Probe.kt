@@ -7,6 +7,7 @@ import exercises.core.CalendarDay
 import exercises.core.Chips
 import exercises.core.Drawn
 import exercises.core.GistSync
+import exercises.core.KeyPress
 import exercises.core.Layer
 import exercises.core.Note
 import exercises.core.Request
@@ -31,6 +32,7 @@ import exercises.platform.BrowserField
 import exercises.platform.BrowserHistory
 import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserLinks
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
@@ -77,7 +79,7 @@ private fun fingerprint(bytes: ByteArray): String {
 
 /** "660/0.14 880/0.2": pitch and length of each tone. */
 private fun notes(text: String): List<Note> = text.split(' ').filter { it.isNotEmpty() }.map {
-    Note(it.substringBefore('/').toDouble(), it.substringAfter('/').toDouble())
+    Note(it.substringBefore('/').toDouble(), it.substringAfter('/').substringBefore('x').toDouble(), it.substringAfter('x', "1").toDouble())
 }
 
 /** A number as JavaScript writes it, also where it is none. */
@@ -124,10 +126,21 @@ fun main() {
     // What the page's coming and going was said to be, in order: "away" and "back".
     val page = ArrayList<String>()
     BrowserPage.onAwayAndBack({ page.add("away") }, { page.add("back") })
-    // The keys the page was said to have had, in order: "+" before one that
-    // was pressed alone, "-" before one that was not.
+    // The keys the page was said to have had, in order, with a sign for each
+    // of the three things that are said of one: "+" for a key that was
+    // pressed alone, "c" for a command, "h" for one that is held.
     val keys = ArrayList<String>()
-    BrowserPage.onKeyDown { key, alone -> keys.add((if (alone) "+" else "-") + key) }
+    // The keys that the app takes for its own. The browser does nothing with those.
+    var takes = emptyList<String>()
+    // Whoever has the keys instead, once a test has started the app for it.
+    var keyboard: ((KeyPress) -> Boolean)? = null
+    BrowserPage.onKey {
+        keys.add((if (it.alone) "+" else "-") + (if (it.command) "c" else "-") + (if (it.held) "h" else "-") + it.key)
+        keyboard?.invoke(it) ?: (it.key in takes)
+    }
+    // The links that were handed on, in order, and those that the app follows.
+    val links = ArrayList<String>()
+    var follows = emptyList<String>()
     // How deep the browser's entry said it was each time the browser said it had walked, in order.
     val walks = ArrayList<String>()
     // Things that lie over one another by name, and the core's way back over
@@ -137,6 +150,7 @@ fun main() {
     var way: WayBack? = null
     BrowserHistory.onWent {
         walks.add(BrowserHistory.depth().toString())
+        links.add("(walked)")
         way?.went()
     }
     var stopTicking: (() -> Unit)? = null
@@ -213,6 +227,12 @@ fun main() {
                 "page.safeRight" -> BrowserPage.safeRight().toString()
                 // Each key on a line of its own.
                 "page.keys" -> keys.joinToString("\n").also { keys.clear() }
+                // From now on the app takes these keys, each on a line of its own in `a`.
+                "page.takes" -> { takes = a.split('\n'); "" }
+                // The app listens for links, and follows those in `a`.
+                "links.listen" -> { follows = a.split(' '); BrowserLinks.onLink { links.add(it); it in follows }; "" }
+                // What was handed on, and between them the browser's word that it has walked.
+                "links.came" -> links.joinToString(" ").also { links.clear() }
                 "page.pixelRatio" -> BrowserPage.pixelRatio().toString()
                 "page.reducedMotion" -> BrowserPage.reducedMotion().toString()
                 // The browser's trail, as the core asks for it.
@@ -374,6 +394,26 @@ fun main() {
                     }
                     ""
                 }
+                // The app starts as a page starts it, without its screens: on the browser's trail, with the keys of the page and with its links.
+                "app.begin" -> {
+                    app = App(storage, clock, device, player, routine, history = BrowserHistory).also {
+                        way = it.wayBack
+                        keyboard = it::keyboard
+                        BrowserLinks.onLink(it.places::follow)
+                    }
+                    ""
+                }
+                "app.touched" -> { app!!.touched(); "" }
+                // What lies on top there, and under it which screen shows.
+                "app.shows" -> app!!.let { now ->
+                    listOfNotNull(
+                        now.palette.state.value?.let { "find: ${it.typed} (${it.items.getOrNull(it.chosen)?.name ?: "nothing"})" },
+                        now.keypad.state.value?.let { "keypad: ${it.text}" },
+                        now.player.state.value?.let { "player: ${it.exercise.id}" },
+                        now.screens.state.value.view,
+                    ).joinToString(", ")
+                }
+                "app.logged" -> app!!.store.log().size.toString()
                 // What Settings say of sync: whether they offer the classic app's gist, or who syncs.
                 "app.sync" -> when (val card = (app!!.history.page.value as? SettingsPage)?.sync) {
                     is SyncSetup -> if (card.classicSyncs) "the classic app's is offered" else "nothing is offered"

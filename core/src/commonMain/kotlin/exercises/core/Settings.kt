@@ -34,6 +34,8 @@ class Settings(
     private val sync: GistSync = GistSync(store, clock),
     /** What has to be said besides the classic app's words before all data are deleted ([reset]), or null. */
     private val resetNote: String? = null,
+    /** The same before the weight changes are cleared on a device that does not sync ([resetWeights]), or null. */
+    private val weightsNote: String? = null,
     /** The preview's side of the classic app's data, or null after the cutover: the setup code of the classic app on this device, and what was done in the preview alone. */
     private val preview: Preview? = null,
     private val host: Host = NoHost,
@@ -129,7 +131,7 @@ class Settings(
      */
     fun resetWeights() {
         if (page() == null || working.value != null) return
-        questions.ask(Question(CLEAR_WEIGHTS, yes = "Clear") {
+        questions.ask(Question(CLEAR_WEIGHTS, yes = "Clear", note = weightsNote.takeUnless { sync.connected }) {
             toast.say("Clearing…")
             if (sync.connected) {
                 working.value = SyncWork.CLEARING

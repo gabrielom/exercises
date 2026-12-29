@@ -261,7 +261,7 @@ Sixty more, learned in milestone 3:
   typed weights went through the keypad's keys (`keyedAtLeast`). A share
   and not a count, so that a quick run is asked as well.
 - A key of a keyboard reaches the app at one place, `App.keyboard`, from
-  `BrowserPage.onKeyDown`: under the browser's name for it, and with whether
+  `BrowserPage.onKey`: under the browser's name for it, and with whether
   it was pressed alone. Escape is the classic app's one key and is taken
   however it was pressed. Every other key is v2's own and is taken only when
   it was pressed alone: with Ctrl, Alt or the command key it is a shortcut,
@@ -925,6 +925,54 @@ Five more, learned in milestone 6:
   when another page has written (`RoutineEngine.reread`). Better is to keep
   nothing: the store hands out a parsed value for as long as its text is the
   same.
+
+Ten more, learned in milestone 7:
+
+- What is v2's own and has nothing to be held to in the classic app (Today,
+  the keyboard, the palette, links, the weeks in a row) is held by plain
+  tests. Where a key or a link does what a tap does as well, the test does
+  the key on one device and the tap on another and compares all that can be
+  seen and all that is stored (`same` in `KeyboardTest`).
+- What to train today is read off the log (`Today`), and nothing of it is
+  stored. Nothing counts from Série A to H: what usually came next comes
+  next. The plan of a day stays the same until midnight, because it is worked
+  out from the days before.
+- What a screen works out of the whole log at every drawing is kept with the
+  list it was read off and with the day, and is worked out again when either
+  is another one (`Today.seen`). The store hands out the same list until
+  something is written.
+- A key that is pressed on the canvas is offered to the app before Compose
+  hears of it (`BrowserPage.onKey`), and what the app takes is nobody else's
+  until the key lifts. Without that Space and Enter press what the mouse
+  clicked last. The app draws no ring around what has the keyboard. If it ever
+  does, Space and Enter belong to what was walked to with Tab, and that rule
+  comes with the ring.
+- A key does its work once for each time it goes down (`KeyPress.held`). Only
+  what erases and the arrows of the palette go on while it is held. A new key
+  goes into `App.keyboard`, into `Keys.HELP`, into the list of keys in
+  `KeyboardTest` and into the table in `docs/rewrite/M7.md`.
+- A link into the app is a format (`Places`): people write links down. A new
+  kind is a line more in
+  `PlacesTest.aLinkOnceWrittenDownLeadsToTheSamePlaceForever`, and no line
+  there is ever changed. A link starts nothing that runs for long, is followed
+  only while nothing is open and nothing runs, and is taken out of the address
+  once it was followed.
+- What comes on with no touch of the user's, as the player of a link does,
+  says so (`Layer.tapped`) and is counted by Back from the first touch on. A
+  screen tells of every finger that lifts (`App.touched`).
+- The palette and links ask `App.free()`: nothing lies over the screens and
+  nothing runs. What the app gains that does goes in there, and `App.quiet()`
+  has it by that. `quiet()` asks for more, because a new start would take it
+  away: the Undo in the message at the foot, and what Settings have under way
+  with GitHub or a file. No key, no link and no tap waits for those.
+- The note at Done is the one sound that the classic app does not have. The
+  replay puts it where it belongs in what the classic app did
+  (`withTheNoteAtDone` in `DiffReplay.kt`), so that every step of every case
+  still compares every sound. A sound or a vibration that is added is added
+  there in the same way.
+- The bodies of the `js("…")` functions stand in the built probe as they were
+  written (`probe.import-object.mjs`). A mistake can be planted there without
+  building anything, and the browser tests then take ten seconds.
 
 ## Building v2
 

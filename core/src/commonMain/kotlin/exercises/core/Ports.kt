@@ -78,9 +78,14 @@ interface DeviceIdentity {
     fun guessName(): String
 }
 
-/** One tone of a chime: a pitch and how long it sounds. */
-class Note(val hertz: Double, val seconds: Double) {
-    override fun toString(): String = Js.str(hertz) + "/" + Js.str(seconds)
+/**
+ * One tone of a chime: a pitch and how long it sounds.
+ *
+ * @param loudness how far it swells, beside the one loudness that every tone
+ *   of the classic app has. That is 1.
+ */
+class Note(val hertz: Double, val seconds: Double, val loudness: Double = 1.0) {
+    override fun toString(): String = Js.str(hertz) + "/" + Js.str(seconds) + (if (loudness == 1.0) "" else "x" + Js.str(loudness))
 }
 
 interface Sound {

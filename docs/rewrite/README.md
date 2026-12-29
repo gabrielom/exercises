@@ -21,7 +21,7 @@ installed app, and a switch leads from one to the other.
 | M4 | Routine | The Routine screen is drawn in Compose: the overview of the cycle, a série in its player with the ring around its clock, the page after a série, and the bar at the foot, which holds the routine's buttons while a série is live. In the built app it is compared with the classic app's own page thing by thing, both written in one font, on phones, tablets and wide windows, in light and in dark. It stands on rules in the core that agree with the classic app on 1,000 generated cases. A hold ends at its very moment, and the Diagnostics screen says how late each end was noticed. No device has run it yet, and the milestone's own test, a session of two hours on the phone, is still to come. | [M4.md](M4.md) |
 | M5 | History, settings, sync | The History screen is drawn in Compose: the three numbers, the calendar with its own scroll, the days with their chips, the day that is open with its exercises, the weight changes, the sheet of an exercise, and the row that is pulled aside to delete, with its Undo. In the built app it is compared with the classic app's own page thing by thing, in windows of many sizes, in light and in dark, in English, Portuguese and German, and under real fingers. It stands on rules in the core that agree with the classic app on 1,000 generated cases and on the real page in Chromium, and the days and numbers are written in the device's own language. Settings are drawn and compared in the same way: export and import, the two resets with a question of the app's own before each, the themes, and what the app says of itself, with the look for a newer build and the way to the classic app. Sync through the gist asks GitHub what the classic app asks, to the character, and has its card in Settings. The preview joins the classic app's gist at one tap there, and never by itself. No device has run any of it yet. | [M5.md](M5.md) |
 | M6 | Cutover | The rules for the data are written in the core: what was logged in the preview gets into the classic app's data and nothing that is there is lost by it, and the two apps live on one set of data from then on. No build does it yet: it waits for two weeks of daily use on the devices, and for the owner's word on how the switch is made. | [M6.md](M6.md) |
-| M7 | Feel | Not started | |
+| M7 | Feel | The rules are written, in the core and for the browser: what to train today, the summary at the end of a list, the weeks in a row, the keyboard, a palette to find anything by typing, links to an exercise or a day, and a note at Done. The Diagnostics screen has the haptics experiment, which waits for an iPhone. No screen draws the new things yet. The motion pass belongs to the screens and is open. | [M7.md](M7.md) |
 | M8 | Portable, content-addressed | Not started | |
 | M9 | Names, signed updates | Not started | |
 | M10 | Sync without a vendor | Not started | |
@@ -60,6 +60,7 @@ Also decided on 17 December 2026:
 | | The roadmap | What was done | Why |
 | --- | --- | --- | --- |
 | Results | Each milestone writes what it found into the roadmap document | They are written into this folder | The roadmap document is left as it is for now |
+| The Today entry (05) | "The next série in your A to H rotation" | What usually came next, read off the log | The eight séries are halves of longer sessions, and nobody has to train all of them. [M7.md](M7.md#what-to-train-today) |
 | JSON (07) | kotlinx.serialization | The core has a JSON layer of its own | The stored text has to be, to the character, what the classic app's `JSON.stringify` writes. [M1.md](M1.md#decisions-taken-on-the-way) |
 
 ## Where things are
@@ -67,8 +68,8 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, sync, the routine, the player, and what the Exercises, the Routine and the History screen and Settings show and do. No Compose and no browser. |
-| `platform/` | The browser's side of the core's ports: storage, the clock, the device's language, sound, vibration, the screen staying on, the user's files, the clipboard, the network, and the shell that the app runs in. The one module that calls JavaScript. `platform/probe` is for its tests only. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, sync, the routine, the player, what the Exercises, the Routine and the History screen and Settings show and do, what to train today, the keyboard and links. No Compose and no browser. |
+| `platform/` | The browser's side of the core's ports: storage, the clock, the device's language, sound, vibration, the screen staying on, the user's files, the clipboard, the network, the keyboard, links, and the shell that the app runs in. The one module that calls JavaScript. `platform/probe` is for its tests only. |
 | `app/` | The screens, drawn with Compose. What a screen shows and what a tap does is the core's to say, and what is asked of the browser goes through `platform/`. |
 | `spike/logic` | Milestone 0's module without Compose, which the Diagnostics screen still runs for comparison. The measuring app that stood beside it went when `app/` came. |
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |

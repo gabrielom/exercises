@@ -4,6 +4,7 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import exercises.core.App
 import exercises.core.GistSync
+import exercises.core.Keys
 import exercises.core.NoNetwork
 import exercises.core.json.Js
 import exercises.core.orEnglish
@@ -52,8 +53,11 @@ fun main() {
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
 
-    // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
-    BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
+    // A key of a keyboard, wherever on the page it was pressed. What it is for
+    // is the core's to say. The two that open the list to find things in stay
+    // the browser's until this build draws that list (App.palette): open and
+    // not to be seen, it would take every other key.
+    BrowserPage.onKey { press -> press.key != Keys.FIND && !press.command && app.keyboard(press) }
 
     // The browser's Back, the gesture a phone has for it and the swipe from the
     // edge of a screen: the browser has walked along its trail, and the core

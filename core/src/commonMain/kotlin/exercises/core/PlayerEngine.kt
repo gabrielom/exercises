@@ -148,6 +148,8 @@ data class ExercisePage(
 data class ClosingPage(
     /** "2/3 exercises logged today. 💪" */
     val line: String,
+    /** What was done of the list today, or null if nothing was. The classic app has no such thing. */
+    val summary: Summary? = null,
 ) : PlayerPage
 
 /** Where the player stands. A new one is published after every change. */
@@ -212,6 +214,18 @@ class PlayerEngine(
         val TIMER_END = listOf(Note(660.0, 0.14), Note(880.0, 0.2))
         val LIST_DONE = listOf(Note(660.0, 0.15), Note(880.0, 0.15), Note(1100.0, 0.3))
 
+        /**
+         * v2's own, where the classic app is silent: Done was taken, and the
+         * next exercise is on. It is the first of the three notes that the
+         * last Done of a list gets, short and at half their loudness,
+         * because it is heard after every exercise and they are heard once.
+         * It is not 880 Hz, which by itself is the routine's word for "go"
+         * ([RoutineEngine.CHIME_GO]).
+         */
+        val DONE = listOf(Note(660.0, 0.1, loudness = 0.5))
+
+        private const val REPS_MAX = 99.0
+
         /** From this many exercises on, the marks under the top line stand closer together. */
         const val MARKS_CLOSE_FROM = 25
 
@@ -221,6 +235,7 @@ class PlayerEngine(
     private class Timer(var endAt: Double, var remaining: Double, var running: Boolean)
 
     private var open = false
+    private var tapped = true
     private var list: List<String> = emptyList()
     private var index = 0
     private var reps: JsonValue = JsonNumber(0)
@@ -243,10 +258,11 @@ class PlayerEngine(
      * cross and the dimmed edge included. The classic app has the browser
      * ask, and a browser's question stops the page until it is answered.
      *
-     * It is open only over the steppers of an exercise with a weight, where
-     * no countdown runs, so time takes nothing from under it either.
+     * It is open only over the steppers of an exercise with a weight, or
+     * over one that is counted in reps ([typeReps]). No countdown runs in
+     * either, so time takes nothing from under it.
      */
-    val keypad = Keypad(effects.haptics) { typeWeight(it) }
+    val keypad = Keypad(effects.haptics)
 
     private val published = MutableStateFlow<PlayerState?>(null)
 
@@ -268,6 +284,9 @@ class PlayerEngine(
      */
     internal var closed: () -> Unit = {}
 
+    /** What was done today of some exercises ([Today.summary]), for the page after the last of a list. */
+    internal var summaryOf: (List<String>) -> Summary? = { null }
+
     init {
         keypad.comeOrGone = { comeOrGone() }
         viewer.comeOrGone = { comeOrGone() }
@@ -283,7 +302,7 @@ class PlayerEngine(
      * lifted from one of its keys yet ([Keypad.touched]).
      */
     fun over(): List<Layer> = buildList {
-        if (published.value != null) add(Layer("player") { close() })
+        if (published.value != null) add(Layer("player", tapped) { close() })
         if (keypad.state.value != null) add(Layer("keypad", tapped = keypad.tapped) { keypad.cancel() })
         if (viewer.state.value != null) add(Layer("figure") { viewer.close() })
     }
@@ -296,16 +315,30 @@ class PlayerEngine(
     /** The screen shows a countdown or a timer's length, and not reps. */
     private fun showsTimer(): Boolean = !Js.strictEquals(shownMode, "reps")
 
-    /** Opens the player on one exercise of a list of exercise ids. */
-    fun open(list: List<String>, index: Int) {
+    /**
+     * Opens the player on one exercise of a list of exercise ids.
+     *
+     * @param tapped a touch of the user's on this page has led here. A link
+     *   that opens the page has not, and then the player gets its entry of
+     *   the browser's trail at the first touch ([touched]).
+     */
+    fun open(list: List<String>, index: Int, tapped: Boolean = true) {
         require(index in list.indices) { "no exercise at $index" }
         for (id in list) requireNotNull(Catalog.byId(id)) { "$id is not an exercise" }
         if (asking()) return
         open = true
+        this.tapped = tapped
         this.list = list
         this.index = index
         editing = false
         show(slide = false)
+        comeOrGone()
+    }
+
+    /** The user has touched the page: a finger lifted from it, or a key went down. A player that came on without that is counted from here ([Layer.tapped]). */
+    internal fun touched() {
+        if (!open || tapped) return
+        tapped = true
         comeOrGone()
     }
 
@@ -333,17 +366,59 @@ class PlayerEngine(
         show(slide = true)
     }
 
+    /**
+     * One exercise on, with nothing logged. The classic app has no button
+     * for it, and this is the arrow of a keyboard ([App.keyboard]). From the
+     * last exercise there is nowhere to go: the page after it is for a list
+     * that was gone through.
+     */
+    fun next() {
+        if (!usable() || index >= list.size - 1) return
+        index += 1
+        editing = false
+        show(slide = true)
+    }
+
     fun moreReps() = stepReps(1.0)
     fun fewerReps() = stepReps(-1.0)
 
     private fun stepReps(by: Double) {
         if (!usable() || !editing || showsTimer()) return
-        val n = Js.max(1.0, Js.min(99.0, Js.num(Js.plus(reps, by))))
+        setReps(Js.max(1.0, Js.min(REPS_MAX, Js.num(Js.plus(reps, by)))))
+        effects.haptics.vibrate(listOf(8))
+        publish()
+    }
+
+    /** What "Done" logs from now on, here and on the page and in what is stored. */
+    private fun setReps(n: Double) {
         reps = JsonNumber(n)
         store.setPref(current().id, JsonObject.build { put("reps", n) })
         onPage { it.copy(counter = (it.counter as RepsCounter).copy(text = Js.str(n))) }
-        effects.haptics.vibrate(listOf(8))
+    }
+
+    /**
+     * A digit of a keyboard while the exercise is counted in reps: the
+     * [keypad] opens for the count, with that digit as its first. OK takes
+     * the number as the two buttons beside the count would have made it, and
+     * a 0 changes nothing. The keypad has room for two digits, and the
+     * buttons go up to 99 ([Asked.REPS]). The steppers need not show for it.
+     * True if the keypad opened. The classic app has no such key.
+     */
+    fun typeReps(first: Char): Boolean {
+        val ex = if (usable()) current() else return false
+        if (first !in '0'..'9' || showsTimer()) return false
+        viewer.tick()
+        if (viewer.state.value != null) return false
+        keypad.ask("Reps for ${ex.name}", Js.str(reps), Asked.REPS, ::takeReps)
+        return keypad.key(first)
+    }
+
+    private fun takeReps(input: String): Boolean {
+        val n = Js.parseFloat(input)
+        if (!usable() || showsTimer() || !(n >= 1)) return false
+        setReps(n)
         publish()
+        return true
     }
 
     /** A tap on the countdown: pause, or carry on. */
@@ -417,7 +492,7 @@ class PlayerEngine(
         viewer.tick()
         if (viewer.state.value != null) return
         effects.haptics.vibrate(listOf(20))
-        keypad.ask("Weight for ${ex.name} (kg)", Js.str(rules.weightFor(ex)))
+        keypad.ask("Weight for ${ex.name} (kg)", Js.str(rules.weightFor(ex)), Asked.WEIGHT, ::typeWeight)
     }
 
     /**
@@ -472,7 +547,12 @@ class PlayerEngine(
         show(slide = false)
     }
 
-    /** Logs the prescription and moves on. For a timed exercise this ends the countdown early. */
+    /**
+     * Logs the prescription and moves on. For a timed exercise this ends the
+     * countdown early. It answers in the same moment: a tap of the device
+     * where it has one, a short note ([DONE]), and the next exercise. After
+     * the last one the chime of the whole list takes the note's place.
+     */
     fun done() {
         val ex = if (usable()) current() else return
         if (!timed(ex)) {
@@ -484,6 +564,7 @@ class PlayerEngine(
             logCurrent(JsonNumber(Js.max(1.0, elapsed)))
         }
         effects.haptics.vibrate(listOf(30))
+        if (index < list.size - 1) effects.sound.chime(DONE)
         val sets = rules.setsFor(ex)
         toast.say("Logged · ${ex.name}" + (if (Js.greaterThan(sets, ONE)) " · ${Js.str(sets)} sets" else ""))
         advance()
@@ -538,7 +619,7 @@ class PlayerEngine(
             stopTimer()
             finished = true
             doneToday = list.count { rules.doneToday(it) }
-            page = ClosingPage("$doneToday/${list.size} exercises logged today. 💪")
+            page = ClosingPage("$doneToday/${list.size} exercises logged today. 💪", summaryOf(list))
             effects.sound.chime(LIST_DONE)
             effects.haptics.vibrate(listOf(80, 80, 160))
             publish()

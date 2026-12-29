@@ -417,26 +417,30 @@ const listenForKeys = page => page.evaluate(`(() => {
   const closeSheet = () => { throw new Error('the viewer is open, so nothing else is closed'); };
   ${classicKeys()}
   globalThis.__heard = [];
-  addEventListener('keydown', e => { globalThis.__heard.push([e.key, e.ctrlKey, e.altKey, e.metaKey, e.defaultPrevented]); });
+  addEventListener('keydown', e => { globalThis.__heard.push([e.key, e.ctrlKey, e.altKey, e.metaKey, e.defaultPrevented, e.repeat]); });
 })()`);
 // What happened since the last asking: the keys the module handed on, each with
-// whether it was pressed alone, the keys the browser sent, and how often the
-// classic app closed its viewer.
+// whether it was pressed alone, which of them it said are commands and which
+// are held, the keys the browser sent, and how often the classic app closed
+// its viewer.
 async function keysSince(page) {
-  const handed = (await run(page, 'page.keys')).split('\n').filter(line => line).map(line => [line.slice(1), line[0] === '+']);
+  const lines = (await run(page, 'page.keys')).split('\n').filter(line => line);
+  const handed = lines.map(line => [line.slice(3), line[0] === '+']);
   const [heard, closed] = await page.evaluate(() => {
     const now = [globalThis.__heard, globalThis.__closed];
     globalThis.__heard = [];
     globalThis.__closed = 0;
     return now;
   });
-  return { handed, heard, closed };
+  return { handed, commands: lines.map(line => line[1] === 'c'), held: lines.map(line => line[2] === 'h'), heard, closed };
 }
 // Every key the browser sent was handed on, in order and under the browser's
-// own name for it, the module took none of them from the browser, and the
-// classic app closed its viewer once for each that was handed on as Escape.
-function expectTheBrowsersKeys({ handed, heard, closed }, why) {
+// own name for it, with the browser's own word on whether it is held, the
+// module took none of them from the browser, and the classic app closed its
+// viewer once for each that was handed on as Escape.
+function expectTheBrowsersKeys({ handed, held, heard, closed }, why) {
   expect(handed.map(([key]) => key), why).toEqual(heard.map(([key]) => key));
+  expect(held, why + ': whether it is held').toEqual(heard.map(([, , , , , repeat]) => repeat));
   expect(heard.filter(([, , , , prevented]) => prevented), why + ': nothing is taken from the browser').toEqual([]);
   expect(handed.filter(([key]) => key === 'Escape').length, why + ': Escape whenever the classic app hears it').toBe(closed);
 }
@@ -457,12 +461,14 @@ test('the page: a key is handed on wherever it was pressed, under the browser\'s
   expectTheBrowsersKeys(now, 'with Shift');
   expect(now.handed, 'Shift makes another key of a key, and no shortcut').toEqual([['Shift', true], ['A', true]]);
 
-  // A key that is held down comes again and again.
+  // A key that is held down comes again and again, and says so of itself from the second time on.
   for (let times = 0; times < 3; times++) await page.keyboard.down('7');
   await page.keyboard.up('7');
+  await page.keyboard.press('7');
   now = await keysSince(page);
   expectTheBrowsersKeys(now, 'a key held down');
-  expect(now.handed).toEqual([['7', true], ['7', true], ['7', true]]);
+  expect(now.handed).toEqual([['7', true], ['7', true], ['7', true], ['7', true]]);
+  expect(now.held).toEqual([false, true, true, false]);
 
   // With Ctrl, Alt or the command key a key is a shortcut. The classic app
   // closes its viewer at Escape whatever is held with it, so that is handed on too.
@@ -570,6 +576,317 @@ test('the page: a key pressed on a link, a button or a field is theirs, and they
   const now = await keysSince(page);
   expectTheBrowsersKeys(now, 'keys that did something by themselves');
   expect(now.handed).toEqual([['Enter', false], [' ', false], ['2', false], [',', false], ['5', false]]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: a command is a key with the command key or Ctrl and nothing else', async ({ page, server, seen }) => {
+  await open(page, server);
+  await listenForKeys(page);
+  const said = [
+    ['Meta+k', true], ['Control+k', true], ['Control+5', true],
+    // Together the two are the system's own, and with Alt or Shift it is another shortcut.
+    ['Control+Meta+k', false], ['Alt+k', false], ['Control+Alt+k', false], ['Meta+Alt+k', false], ['Control+Shift+K', false], ['Meta+Shift+K', false],
+    ['k', false], ['Shift+K', false],
+  ];
+  for (const [keys, command] of said) {
+    await page.keyboard.press(keys);
+    const now = await keysSince(page);
+    expectTheBrowsersKeys(now, keys);
+    expect(now.commands.at(-1), keys).toBe(command);
+    expect(now.handed.at(-1)[1], `${keys}: pressed alone`).toBe(keys === 'k' || keys === 'Shift+K');
+  }
+  // In a field it is one all the same. A key that something else on the page has taken is nobody's any more.
+  await page.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input id="k-field">'); document.getElementById('k-field').focus(); });
+  await page.keyboard.press('Meta+k');
+  expect((await keysSince(page)).commands.at(-1), 'with a field that has the keyboard').toBe(true);
+  await page.evaluate(() => { addEventListener('keydown', e => { if (e.key === 'k') e.preventDefault(); }, true); });
+  await page.keyboard.press('Meta+k');
+  expect((await keysSince(page)).commands.at(-1), 'taken by the page').toBe(false);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: with a key that the app takes the browser does nothing more, and with every other what it always does', async ({ page, server, seen }) => {
+  await open(page, server);
+  await listenForKeys(page);
+  await page.evaluate(() => {
+    document.body.insertAdjacentHTML('beforeend', '<button id="k-button" type="button">press</button><input id="k-input">');
+    globalThis.__clicks = 0;
+    document.getElementById('k-button').onclick = () => { globalThis.__clicks++; };
+  });
+  const taken = ['Enter', ' ', '/', 'x', 'Escape'];
+  await run(page, 'page.takes', taken.join('\n'));
+  for (const key of ['Enter', 'y', ' ', '/', '5', 'x', 'Escape', 'ArrowLeft']) {
+    await page.keyboard.press(key);
+    const { handed, heard } = await keysSince(page);
+    expect(handed, 'it is handed on once').toEqual([[key, true]]);
+    expect(heard.map(([name, , , , prevented]) => [name, prevented]), 'whoever listens after the app is told whether it was taken').toEqual([[key, taken.includes(key)]]);
+  }
+
+  // What a browser does with a key by itself: a letter goes into its field, and Enter presses its button. The app is
+  // told that such a key is not its own (it was not pressed alone), and its word counts all the same.
+  await page.focus('#k-input');
+  for (const key of ['a', 'x', 'y', '/', '1']) await page.keyboard.press(key);
+  expect(await page.inputValue('#k-input')).toBe('ay1');
+  await page.focus('#k-button');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => globalThis.__clicks)).toBe(0);
+  await run(page, 'page.takes', 'x');
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => globalThis.__clicks), 'not taken, it presses the button').toBe(1);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// The canvas the app draws on, as Compose puts it on the page: in a shadow
+// root, with the keyboard once it was clicked. Compose hears of a key there as
+// it goes down and as it lifts, and presses the button that was clicked last
+// when Space or Enter has done both.
+const stage = page => page.evaluate(() => {
+  const root = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+  const canvas = root.appendChild(document.createElement('canvas'));
+  canvas.tabIndex = 0;
+  globalThis.__onCanvas = [];
+  for (const kind of ['keydown', 'keyup']) canvas.addEventListener(kind, e => { globalThis.__onCanvas.push((kind === 'keydown' ? 'down ' : 'up ') + e.key); });
+  canvas.focus();
+  globalThis.__canvas = canvas;
+});
+const canvasHeard = page => page.evaluate(() => globalThis.__onCanvas.splice(0));
+
+test('the page: a key on the canvas is offered to the app first, and the canvas hears nothing of one that the app takes', async ({ page, server, seen }) => {
+  await open(page, server);
+  await stage(page);
+  await listenForKeys(page);
+  await run(page, 'page.takes', [' ', 'Enter', 'Escape', 'k', '?'].join('\n'));
+  for (const [key, takes] of [[' ', true], ['x', false], ['Enter', true], ['Tab', false], ['Escape', true], ['ArrowDown', false]]) {
+    await page.evaluate(() => { globalThis.__canvas.focus(); });
+    await page.keyboard.press(key);
+    const { handed, heard } = await keysSince(page);
+    expect(handed, `${key}: the app is asked once, and told that the key was pressed alone`).toEqual([[key, true]]);
+    expect(await canvasHeard(page), key).toEqual(takes ? [] : key === 'Tab' ? ['down Tab'] : ['down ' + key, 'up ' + key]);
+    expect(heard.map(([name]) => name), `${key}: whoever listens on the window as the app does hears of it only where the canvas did`).toEqual(takes ? [] : [key]);
+  }
+
+  // A command on the canvas is the app's as well, and one that it has no use for is the canvas's (Compose copies and pastes by them).
+  await page.evaluate(() => { globalThis.__canvas.focus(); });
+  await page.keyboard.press('Control+k');
+  await page.keyboard.press('Control+c');
+  const now = await keysSince(page);
+  expect(now.handed.map(([key], i) => [key, now.commands[i]]).filter(([key]) => key !== 'Control'), 'the app is offered both, as commands').toEqual([['k', true], ['c', true]]);
+  expect(await canvasHeard(page)).toEqual(['down Control', 'up Control', 'down Control', 'down c', 'up c', 'up Control']);
+
+  // Shift is let go before the key is: the question mark that went down lifts as a stroke. It is one key.
+  await page.keyboard.down('Shift');
+  await page.keyboard.down('Slash');
+  await page.keyboard.up('Shift');
+  await page.keyboard.up('Slash');
+  expect((await keysSince(page)).handed.map(([key]) => key).filter(key => key !== 'Shift')).toEqual(['?']);
+  expect(await canvasHeard(page), 'nothing of the key with the question mark').toEqual(['down Shift', 'up Shift']);
+  // Two keys that have no place on a keyboard, as those that a phone draws, are two.
+  await page.evaluate(() => {
+    for (const [type, key] of [['keydown', '?'], ['keydown', 'x'], ['keyup', '?'], ['keyup', 'x']]) {
+      globalThis.__canvas.dispatchEvent(new KeyboardEvent(type, { key, bubbles: true, composed: true, cancelable: true }));
+    }
+  });
+  expect(await canvasHeard(page)).toEqual(['down x', 'up x']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: a key that the app took as it went down is nobody else\'s before it lifts', async ({ page, server, seen }) => {
+  await open(page, server);
+  await stage(page);
+  await listenForKeys(page);
+  const hold = async (key, times) => { for (let i = 0; i < times; i++) await page.keyboard.down(key); };
+
+  // The app takes the key that closes what lies on top, and has no use for the same key while it is still down.
+  for (const where of ['the canvas', 'the page']) {
+    if (where === 'the page') await page.evaluate(() => { globalThis.__canvas.blur(); });
+    await run(page, 'page.takes', 'Enter');
+    await hold('Enter', 1);
+    await run(page, 'page.takes', '');
+    await hold('Enter', 3);
+    let now = await keysSince(page);
+    expect([now.handed, now.held], `on ${where}: the app is told of all of it, and that it is held`).toEqual([Array(4).fill(['Enter', true]), [false, true, true, true]]);
+    expect(now.heard.filter(([, , , , prevented]) => !prevented), `on ${where}: the browser does nothing with it`).toEqual([]);
+    await page.keyboard.up('Enter');
+    expect(await canvasHeard(page), `on ${where}: and the canvas hears nothing of it`).toEqual([]);
+
+    // The next time it goes down it is a new key.
+    await page.keyboard.press('Enter');
+    now = await keysSince(page);
+    expect([now.handed, now.heard.map(([key, , , , prevented]) => [key, prevented])], `on ${where}: pressed anew`).toEqual([[['Enter', true]], [['Enter', false]]]);
+    expect(await canvasHeard(page), `on ${where}: pressed anew`).toEqual(where === 'the canvas' ? ['down Enter', 'up Enter'] : []);
+  }
+
+  // One that went down for the canvas stays the canvas's until the app takes it.
+  await page.evaluate(() => { globalThis.__canvas.focus(); });
+  await hold(' ', 2);
+  expect(await canvasHeard(page)).toEqual(['down  ', 'down  ']);
+  await page.keyboard.up(' ');
+  expect(await canvasHeard(page)).toEqual(['up  ']);
+
+  // A Mac keeps the lift to itself where the command key is down: the key is not the app's for good.
+  await run(page, 'page.takes', 'k');
+  await page.evaluate(() => { globalThis.__canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', metaKey: true, bubbles: true, composed: true, cancelable: true })); });
+  await run(page, 'page.takes', '');
+  expect(await canvasHeard(page)).toEqual([]);
+  await page.keyboard.press('k');
+  expect(await canvasHeard(page), 'the next k is a letter for the canvas').toEqual(['down k', 'up k']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page\'s keys and the app: reps are typed, an exercise is done with the space bar, and one is found by its name', async ({ page, server, seen }) => {
+  await open(page, server);
+  await run(page, 'app.begin');
+  // Whoever listens after the app is told whether it took the key.
+  await page.evaluate(() => { addEventListener('keydown', e => { globalThis.__taken = e.defaultPrevented; }); });
+  const shows = () => run(page, 'app.shows');
+  const press = async (...keys) => { for (const key of keys) await page.keyboard.press(key); return shows(); };
+  const taken = async key => { await page.keyboard.press(key); return page.evaluate(() => globalThis.__taken); };
+  expect(await shows()).toBe('ex:all:all');
+  expect(await press('Space', 'ArrowRight', '5', 'Enter'), 'with nothing open the keys do nothing').toBe('ex:all:all');
+  expect(await taken('Space'), 'and stay the browser\'s').toBe(false);
+
+  expect(await taken('/'), '"/" opens no search of the browser\'s').toBe(true);
+  expect(await shows()).toBe('find:  (Today), ex:all:all');
+  expect(await press('c', 'h', 'i', 'n')).toBe('find: chin (Chin-up), ex:all:all');
+  expect(await press('Escape')).toBe('ex:all:all');
+  expect(await press('Control+k', 'Shift+P', 'u', 's', 'h')).toBe('find: Push (Push-up), ex:all:all');
+  expect(await press('ArrowDown')).toBe('find: Push (Triceps Pushdown), ex:all:all');
+  expect(await press('ArrowUp', 'Enter')).toBe('player: push-up, ex:all:all');
+  expect(await press('Meta+k'), 'over an exercise nothing is looked for').toBe('player: push-up, ex:all:all');
+
+  // A digit that is held stands there once, and so does what follows it.
+  for (let times = 0; times < 4; times++) await page.keyboard.down('1');
+  await page.keyboard.up('1');
+  expect(await press('2')).toBe('keypad: 12, player: push-up, ex:all:all');
+  for (let times = 0; times < 4; times++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect([await shows(), await run(page, 'app.logged')], 'the Enter that was OK is not Done as well, however long it is held').toEqual(['player: push-up, ex:all:all', '0']);
+  expect(await taken('Space')).toBe(true);
+  expect(await page.evaluate(() => JSON.parse(localStorage.getItem('exv2.data.log')).map(set => [set.ex, set.v])), 'its three sets').toEqual(Array(3).fill(['push-up', 12]));
+  expect(await press('Space'), 'and from the page after the last back to the list').toBe('ex:all:all');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// ————— links into the app —————
+//
+// What stands behind the # of the page's address (BrowserLinks in platform/).
+// What each link leads to is the core's, and is held there (PlacesTest).
+
+// The links that were handed on since the last asking, once so many things
+// have come. "(walked)" stands where the browser said that it had walked its
+// trail, which it says of a new # as well.
+async function linksCame(page, atLeast) {
+  const came = [];
+  await expect.poll(async () => {
+    const more = await run(page, 'links.came');
+    if (more) came.push(...more.split(' ').map(link => link === '' ? '(nothing)' : link));
+    return came.length;
+  }, { message: 'the browser says that the address has changed' }).toBeGreaterThanOrEqual(atLeast);
+  return came.join(' ');
+}
+const ready = page => until(page, () => document.getElementById('state').textContent === 'ready');
+
+test('the links: what the page was opened on is handed on at once, and a link that was followed leaves the address and nothing else', async ({ page, server, seen }) => {
+  await page.goto(address(server) + '?x=1#ex-pigeon');
+  await ready(page);
+  const opened = await trail(page);
+  expect(opened.address).toBe(address(server) + '?x=1#ex-pigeon');
+  // In one step of the page: it is there as soon as somebody listens, and gone from the address by then.
+  expect(await page.evaluate(() => [globalThis.__probe.run('links.listen', 'ex-pigeon'), globalThis.__probe.run('links.came'), location.hash])).toEqual(['', 'ex-pigeon', '']);
+  expect(await trail(page), 'the same entry').toEqual({ says: null, length: opened.length, address: address(server) + '?x=1' });
+
+  // Loaded again, the page is opened on no link.
+  await page.reload();
+  await ready(page);
+  await run(page, 'links.listen', 'ex-pigeon');
+  expect(await run(page, 'links.came')).toBe('');
+
+  // What the entry says of itself stays as it was: it can be one that the app made before the page was loaded again.
+  const says = { theirs: 'kept', exv2: { depth: 2 } };
+  await page.evaluate(says => history.replaceState(says, '', '#ex-pigeon'), says);
+  await page.reload();
+  await ready(page);
+  await run(page, 'links.listen', 'ex-pigeon');
+  expect(await run(page, 'links.came')).toBe('ex-pigeon');
+  expect(await trail(page)).toMatchObject({ says, address: address(server) + '?x=1' });
+
+  // One that leads nowhere stays where it is, and so does a # with nothing behind it, which is no link.
+  for (const [opened, came] of [['?y=2#no-such-place', 'no-such-place'], ['?z=3#', '']]) {
+    await page.goto(address(server) + opened);
+    await ready(page);
+    await run(page, 'links.listen', 'ex-pigeon');
+    expect(await run(page, 'links.came'), opened).toBe(came);
+    expect((await trail(page)).address).toBe(address(server) + opened);
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the links: an address that is changed later is handed on after the browser\'s word that it has walked, and the same link can be followed twice', async ({ page, server, seen }) => {
+  await open(page, server);
+  await run(page, 'links.listen', 'ex-pigeon gym-e');
+  expect(await run(page, 'links.came')).toBe('');
+  const change = hash => page.evaluate(hash => { location.hash = hash; }, hash);
+  const plain = (await trail(page)).address;
+
+  // The core counts on this order: what lies over the screens is closed by the walk, and the link then finds nothing open.
+  await change('ex-pigeon');
+  expect(await linksCame(page, 2)).toBe('(walked) ex-pigeon');
+  await expect.poll(async () => (await trail(page)).address).toBe(plain);
+  await change('ex-pigeon');
+  expect(await linksCame(page, 2)).toBe('(walked) ex-pigeon');
+  await expect.poll(async () => (await trail(page)).address).toBe(plain);
+
+  // One that is not followed stays in the address of its entry, and is handed on whenever the browser comes back to it.
+  await change('nowhere');
+  expect(await linksCame(page, 2)).toBe('(walked) nowhere');
+  expect((await trail(page)).address).toBe(plain + '#nowhere');
+  await page.goBack();
+  expect(await linksCame(page, 1), 'an address without a link hands nothing on').toBe('(walked)');
+  await page.goForward();
+  expect(await linksCame(page, 2)).toBe('(walked) nowhere');
+  await change('gym-e');
+  expect(await linksCame(page, 2)).toBe('(walked) gym-e');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the links: where the browser will not write the address again the link is followed all the same, and stays', async ({ page, server, seen }) => {
+  await page.goto(address(server) + '#ex-pigeon');
+  await ready(page);
+  await page.evaluate(() => { History.prototype.replaceState = () => { throw new DOMException('Attempt to use history.replaceState() more than 100 times per 30 seconds', 'SecurityError'); }; });
+  await run(page, 'links.listen', 'ex-pigeon');
+  expect(await run(page, 'links.came')).toBe('ex-pigeon');
+  expect((await trail(page)).address).toBe(address(server) + '#ex-pigeon');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the links and the app: an exercise is opened by one, the first touch gives it an entry for Back, and a later link closes what is open', async ({ page, server, seen }) => {
+  await page.goto(address(server) + '#ex-push-up');
+  await ready(page);
+  const opened = await trail(page);
+  // The app touches the trail only at a tap, so each finger that lifts is a real one, on the page's button.
+  await run(page, 'app.begin');
+  expect(await run(page, 'app.shows')).toBe('player: push-up, ex:all:all');
+  expect(await trail(page), 'no entry before a touch').toEqual({ says: null, length: opened.length, address: address(server) });
+  await atATap(page, 'app.touched');
+  expect(await trail(page)).toEqual({ says: { exv2: { depth: 1 } }, length: opened.length + 1, address: address(server) });
+  await page.goBack();
+  await expect.poll(() => run(page, 'app.shows'), { message: 'Back closes the exercise' }).toBe('ex:all:all');
+
+  // An address that is changed by hand while something is open. (The button of the test's own page has the keyboard
+  // now, and a letter is that button's. The command key with K is a command wherever it is pressed.)
+  await page.keyboard.press('/');
+  expect(await run(page, 'app.shows')).toBe('ex:all:all');
+  await page.keyboard.press('Meta+k');
+  expect(await run(page, 'app.shows')).toBe('find:  (Today), ex:all:all');
+  await page.evaluate(() => { location.hash = 'stretch-hams'; });
+  await expect.poll(() => run(page, 'app.shows')).toBe('ex:stretch:hams');
+  await page.evaluate(() => { location.hash = 'ex-pigeon'; });
+  await expect.poll(() => run(page, 'app.shows')).toBe('player: pigeon, ex:stretch:hams');
+  await atATap(page, 'app.touched');
+  await page.evaluate(() => { location.hash = 'ex-chin-up'; });
+  await expect.poll(() => run(page, 'app.shows')).toBe('player: chin-up, ex:stretch:hams');
+  await expect.poll(async () => (await trail(page)).address).toBe(address(server));
+  expect(await run(page, 'app.logged')).toBe('0');
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
@@ -1116,9 +1433,11 @@ test('sound: a chime is played tone for tone as the classic app plays it', async
   await page.addInitScript(recordingAudio, { state: 'running', time: 5.3, wakes: true });
   await open(page, server);
   const source = classicChimes();
-  // Every chime of the core: the player's two and the routine's three.
-  const chimes = [[[660, 0.14], [880, 0.2]], [[660, 0.15], [880, 0.15], [1100, 0.3]], [[660, 0.14], [520, 0.18]], [[880, 0.16]]];
+  // Every chime of the core: the player's two and the routine's three. And the
+  // one note that is v2's own, at Done: a tone like the others, half as loud.
+  const chimes = [[[660, 0.14], [880, 0.2]], [[660, 0.15], [880, 0.15], [1100, 0.3]], [[660, 0.14], [520, 0.18]], [[880, 0.16]], [[660, 0.1]]];
   for (const pattern of chimes) {
+    const loudness = pattern === chimes.at(-1) ? 0.5 : 1;
     const played = {};
     for (const [who, text] of Object.entries(source)) {
       await page.evaluate(() => { globalThis.__audio.tones = []; });
@@ -1127,7 +1446,7 @@ test('sound: a chime is played tone for tone as the classic app plays it', async
       played[who] = (await audio(page)).tones;
     }
     const time = (await page.evaluate(() => { globalThis.__audio.tones = []; return globalThis.__audio.time; }));
-    expect(await chime(page, pattern.map(([hertz, seconds]) => hertz + '/' + seconds).join(' '))).toBe('');
+    expect(await chime(page, pattern.map(([hertz, seconds]) => hertz + '/' + seconds + (loudness === 1 ? '' : 'x' + loudness)).join(' '))).toBe('');
     played.platform = (await audio(page)).tones;
 
     expect(played.chime.length, 'one tone for each note').toBe(pattern.length);
@@ -1135,7 +1454,10 @@ test('sound: a chime is played tone for tone as the classic app plays it', async
       type: 'sine', into: 'a gain', gainInto: 'the speaker', start: time + 0.02, frequency: [['value', pattern[0][0]]],
     });
     expect(played.beep, 'the classic app\'s two functions play alike').toEqual(played.chime);
-    expect(played.platform, `${JSON.stringify(pattern)}: and the platform module plays what they play`).toEqual(played.chime);
+    const swells = played.chime.map(tone => tone.gain.map(([, to]) => to));
+    expect(swells, 'each swells to one loudness and fades').toEqual(pattern.map(() => [0.0001, 0.18, 0.0001]));
+    const wanted = played.chime.map(tone => ({ ...tone, gain: tone.gain.map(([how, to, at]) => [how, to === 0.18 ? 0.18 * loudness : to, at]) }));
+    expect(played.platform, `${JSON.stringify(pattern)}: and the platform module plays what they play, ${loudness} times as loud`).toEqual(wanted);
   }
   // Past the moment at which the module looks whether the sound's clock moves.
   await sleep(600);
@@ -1143,7 +1465,7 @@ test('sound: a chime is played tone for tone as the classic app plays it', async
   expect(end.tones.every(tone => tone.disconnected === 0 && tone.gainDisconnected === 0 && tone.stop.length === 1), 'no tone was taken back').toBe(true);
   expect([end.suspends, end.resumes], 'and sound in working order is left alone').toEqual([0, 0]);
   expect(await run(page, 'sound.state')).toBe('running');
-  expect(await run(page, 'sound.counts'), 'four chimes, none given up, the clock never stood').toBe('4 0 0');
+  expect(await run(page, 'sound.counts'), 'five chimes, none given up, the clock never stood').toBe('5 0 0');
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 

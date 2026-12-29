@@ -454,6 +454,7 @@ class KeypadTest {
         val player = rig.player
         val taps = listOf<Pair<String, () -> Unit>>(
             "the cross" to { player.close() }, "the arrow back" to { player.previous() }, "the figure" to { player.zoom() },
+            "the arrow on, which is a keyboard's" to { player.next() },
             "more reps" to { player.moreReps() }, "fewer reps" to { player.fewerReps() }, "the countdown" to { player.pauseOrResume() },
             "OK of the steppers" to { player.toggleEditing() }, "more weight" to { player.moreWeight() }, "less weight" to { player.lessWeight() },
             "the weight" to { player.weightHint() }, "the weight, held" to { player.askForWeight() },
@@ -580,6 +581,98 @@ class KeypadTest {
         assertEquals(KeypadState("Weight for Pec Deck Fly (kg)", "40", whole = true), rig.keypad.state.value)
     }
 
+    // ————— the count of reps, which is v2's own —————
+
+    /** The player on the gym exercise, and the keypad that a digit of a keyboard has opened over it. */
+    private fun reps(first: Char): Rig {
+        val rig = Rig()
+        rig.player.open(listOf(gym.id, timed.id), 0)
+        rig.fx.take()
+        assertTrue(rig.player.typeReps(first))
+        return rig
+    }
+
+    private fun Rig.reps(): String? = stored(Js.prop(store.pref(gym.id), "reps"))
+
+    @Test fun aCountOfRepsHasTwoDigitsAndNoPoint() {
+        val rig = reps('1')
+        assertEquals(KeypadState("Reps for Pec Deck Fly", "1", whole = false, Asked.REPS), rig.keypad.state.value)
+        assertEquals(listOf("kg", "reps"), Asked.entries.map { it.unit }, "the word behind the number")
+        assertEquals(listOf("vibrate 8"), rig.fx.take(), "the digit ticks as a key does, and nothing says that it was pressed long")
+        assertTrue(rig.keypad.state.value!!.takesDigits)
+        assertFalse(rig.keypad.state.value!!.takesPoint)
+        assertFalse(rig.keypad.key('.') || rig.keypad.key(','))
+        assertEquals("15", rig.type("5").text())
+        assertFalse(rig.keypad.state.value!!.takesDigits)
+        assertFalse(rig.keypad.key('0'))
+        assertTrue(rig.keypad.erase())
+        assertEquals("18", rig.type("8").text())
+        rig.keypad.enter()
+        assertEquals("18", rig.reps())
+        assertEquals("18", rig.page().counter.text)
+        assertNull(rig.says(), "the page says it, and nothing else does, as after a tap on the buttons beside it")
+        // A weight still has three digits and a point after that.
+        assertEquals("999.99", rig.apply { player.toggleEditing() }.after("999.99"))
+    }
+
+    @Test fun whatCannotBeACountChangesNothing() {
+        for (keys in listOf("0", "")) {
+            val rig = reps('0')
+            assertEquals("0", rig.text())
+            if (keys.isEmpty()) assertTrue(rig.keypad.erase())
+            rig.keypad.enter()
+            assertNull(rig.keypad.state.value)
+            assertNull(rig.reps(), "nothing is stored for \"$keys\"")
+            assertEquals("30", rig.page().counter.text)
+        }
+        // A 0 gives way to the digit after it, as in a weight.
+        val rig = reps('0').type("7")
+        assertEquals("7", rig.text())
+        assertTrue(rig.keypad.cancel())
+        assertNull(rig.reps())
+        // From the smallest to the largest.
+        for (n in listOf(1, 9, 10, 99)) {
+            val typed = reps(n.toString().first()).type(n.toString().drop(1))
+            typed.keypad.enter()
+            assertEquals("$n", typed.reps())
+        }
+    }
+
+    @Test fun aDigitOpensItOnlyOverACountOfReps() {
+        val rig = Rig()
+        assertFalse(rig.player.typeReps('5'), "no player")
+        rig.player.open(listOf(timed.id, gym.id), 0)
+        assertFalse(rig.player.typeReps('5'), "a countdown")
+        rig.player.done()
+        for (key in listOf('.', ',', 'x', ' ', '-', '٣')) assertFalse(rig.player.typeReps(key), "the key $key")
+        assertNull(rig.keypad.state.value)
+
+        // Under the figure there is no page to type on, and a figure that has had its single tap is gone in time.
+        rig.player.zoom()
+        val viewer = rig.player.viewer
+        assertFalse(rig.player.typeReps('5'))
+        viewer.figure(768.0, 768.0)
+        viewer.down(1, 100.0, 400.0)
+        viewer.up(1, 100.0, 400.0)
+        rig.clock.advance(299)
+        assertFalse(rig.player.typeReps('5'))
+        rig.clock.advance(1)
+        assertTrue(rig.player.typeReps('5'))
+        assertNull(viewer.state.value)
+        assertFalse(rig.player.typeReps('6'), "it is open, and its keys are its own")
+        assertEquals("5", rig.text())
+
+        // While it is open the player takes nothing else, as under a weight.
+        val state = rig.player.state.value
+        with(rig.player) { done(); next(); previous(); moreReps(); toggleEditing(); setMode("time"); zoom(); close(); askForWeight() }
+        assertSame(state, rig.player.state.value)
+        assertEquals("Reps for Pec Deck Fly", rig.keypad.state.value!!.title)
+        rig.keypad.enter()
+        rig.player.done()
+        assertEquals(listOf("1", "5", "5", "5"), rig.store.log().map { Js.str(Js.prop(it, "v")) }, "the timed one that was done at once, and three sets of five")
+        assertFalse(rig.player.typeReps('5'), "the page after the last")
+    }
+
     // ————— the app around it —————
 
     @Test fun aKeyboardsKeysAreTheKeypadsWhileItIsOpen() {
@@ -588,8 +681,8 @@ class KeypadTest {
         assertSame(app.player.keypad, app.keypad)
         app.grid.open(gym.id)
         app.player.toggleEditing()
-        // No keypad: a digit types nowhere, and Enter and Backspace are nobody's.
-        for (key in listOf("7", ".", "Enter", "Backspace", "Delete", "Escape")) assertFalse(app.keyboard(key, alone = true), "the key $key")
+        // No keypad: there is nothing to erase and no number for a point. (What a digit does then, and Enter, is in KeyboardTest.)
+        for (key in listOf(".", ",", "Backspace", "Delete", "Escape")) assertFalse(app.keyboard(key, alone = true), "the key $key")
         assertNull(app.keypad.state.value)
 
         app.player.askForWeight()
@@ -617,8 +710,9 @@ class KeypadTest {
         assertNull(app.keypad.state.value)
         assertEquals("72", stored(Js.prop(app.store.pref(gym.id), "weight")))
         assertEquals("Weight · 72 kg", app.toast.state.value?.text)
-        // Enter again is nobody's.
-        assertFalse(app.keyboard("Enter", alone = true))
+        // That Enter was the keypad's and no other's: nothing is logged, and the exercise stays.
+        assertEquals(emptyList(), app.store.log())
+        assertEquals(gym.id, app.player.state.value!!.exercise.id)
     }
 
     @Test fun escapeCancelsTheKeypadAndOtherwiseClosesTheFigureAndNeverThePlayer() {

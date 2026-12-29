@@ -93,7 +93,7 @@ class BrowserSound : Sound {
         var at = asked + 0.02
         val tones = ArrayList<JsAny>(notes.size)
         for (note in notes) {
-            jsTone(ctx, note.hertz, note.seconds, at)?.let(tones::add)
+            jsTone(ctx, note.hertz, note.seconds, PEAK * note.loudness, at)?.let(tones::add)
             at += note.seconds + 0.12
         }
         if (tones.isEmpty()) return
@@ -128,6 +128,9 @@ class BrowserSound : Sound {
     fun state(): String = context?.let(::jsState) ?: "none"
 
     private companion object {
+        /** How far a tone of the classic app swells, 1 being as loud as the device goes. A tone of v2's own is softer by its [Note.loudness]. */
+        const val PEAK = 0.18
+
         /** How long a chime may wait for sound that is asleep. */
         const val GIVE_UP_MS = 1000
 
@@ -186,7 +189,7 @@ private fun jsTime(ctx: JsAny): Double = js(
 )
 
 /** One tone, as the classic app shapes it. Returns what [jsSilence] needs to take it back. */
-private fun jsTone(ctx: JsAny, hertz: Double, seconds: Double, at: Double): JsAny? = js(
+private fun jsTone(ctx: JsAny, hertz: Double, seconds: Double, peak: Double, at: Double): JsAny? = js(
     """(() => {
         try {
             const osc = ctx.createOscillator();
@@ -194,7 +197,7 @@ private fun jsTone(ctx: JsAny, hertz: Double, seconds: Double, at: Double): JsAn
             osc.frequency.value = hertz;
             osc.type = 'sine';
             gain.gain.setValueAtTime(0.0001, at);
-            gain.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+            gain.gain.exponentialRampToValueAtTime(peak, at + 0.02);
             gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
             osc.connect(gain).connect(ctx.destination);
             osc.start(at);

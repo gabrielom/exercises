@@ -9,7 +9,8 @@ package exercises.core
  *   since. Only then does it get an entry of the browser's trail
  *   ([WayBack]). The player and the figure come on at a tap. The keypad
  *   comes on at a long press, and says no until a finger has lifted from
- *   one of its keys.
+ *   one of its keys. A player that a link has opened says no until the page
+ *   was touched at all.
  * @param close takes it away again, as its own button does: the cross, or
  *   Cancel.
  */
@@ -50,10 +51,13 @@ class Layer(val name: String, val tapped: Boolean = true, val close: () -> Unit)
  * is not counted ([Layer.tapped]): the browser stands on the player's
  * entry, a Back closes the keypad and the player together, and nothing
  * that happens meanwhile, such as a walk that lands late, makes its entry.
+ * It is the same with the player that a link opens, before anybody has
+ * touched the page. It is counted from the first touch on
+ * ([PlayerEngine.touched]), and a Back before that leaves the page.
  *
  * Tabs make no entries: Back does not walk through the screens. And the
- * address stays as it is. Nothing reads an address yet, and one that nothing
- * reads says nothing.
+ * address stays as it is. A link that is followed is taken out of it
+ * ([Places.follow]), and where the app has gone from there it does not say.
  *
  * @param over what lies over the screens right now, from the bottom up.
  */

@@ -417,13 +417,107 @@ test('what the app offers is a button: the screen steps aside for it, and comes 
   expect.soft(seen.errors, 'and nothing was thrown at the page').toEqual([]);
 });
 
+// A device as far as the screen asks for one: its name for itself, whether a
+// page can make it vibrate, and whether it has switches among its fields. A
+// browser that has no such switches keeps an ordinary tick box in their place,
+// which moves as they do.
+const device = ({ name, vibrates, switches }) => {
+  Object.defineProperty(Navigator.prototype, 'userAgent', { configurable: true, get: () => `Mozilla/5.0 (${name}) AppleWebKit/605.1.15 (KHTML, like Gecko)` });
+  delete Navigator.prototype.vibrate;
+  if (vibrates) Navigator.prototype.vibrate = () => true;
+  delete HTMLInputElement.prototype.switch;
+  if (switches) Object.defineProperty(HTMLInputElement.prototype, 'switch', { configurable: true, get() { return this.hasAttribute('switch'); } });
+};
+const anIPhone = { name: 'iPhone; CPU iPhone OS 18_7 like Mac OS X', vibrates: false, switches: true };
+
+test('on an iPhone the screen has three things to tap, of which a finger says whether it felt them, and the answers stay with the build and go into the report', async ({ page, server, seen }) => {
+  await server.serve(server.build('A', 1000));
+  await page.goto(server.v2);
+  await started(page);
+  await openPanel(page);
+  const heading = page.getByRole('heading', { name: 'A tap you can feel' });
+  await expect(heading, 'the browser of the test is not asked').toHaveCount(0);
+  expect((await copiedReport(page)).gate.measured?.feel, 'and its report says nothing of it').toBeUndefined();
+  // Nor is any other device than the one that it is about.
+  for (const [what, other] of [
+    ['a Mac, whose Safari has such switches and nothing to tick with', { name: 'Macintosh; Intel Mac OS X 10_15_7', vibrates: false, switches: true }],
+    ['a phone that can vibrate', { name: 'Linux; Android 16; Pixel 9', vibrates: true, switches: true }],
+    ['an iPhone from before there were such switches', { ...anIPhone, switches: false }],
+  ]) {
+    const tab = await page.context().newPage();
+    await tab.addInitScript(device, other);
+    await tab.goto(server.v2);
+    await started(tab);
+    await openPanel(tab);
+    await expect(tab.getByRole('heading', { name: 'Browser', exact: true }), what).toHaveCount(1);
+    await expect(tab.getByRole('heading', { name: 'A tap you can feel' }), what).toHaveCount(0);
+    await tab.close();
+  }
+
+  await page.addInitScript(device, anIPhone);
+  await page.reload();
+  await started(page);
+  await openPanel(page);
+  await expect(heading).toHaveCount(1);
+  const feel = async () => (await copiedReport(page)).gate.measured?.feel?.ways;
+  expect(await feel(), 'nothing is noted before anything was tapped').toBeUndefined();
+
+  // The switch itself, a label that lies over one, and a button whose script taps a label. Each moves its own switch and no other.
+  const moved = () => page.evaluate(() => ['switch', 'label', 'script'].map(way => document.getElementById('feel-' + way).checked));
+  await page.click('#feel-switch');
+  expect(await moved()).toEqual([true, false, false]);
+  await page.click('#feelLabel');
+  expect(await moved()).toEqual([true, true, false]);
+  await page.click('#feelScript');
+  expect(await moved()).toEqual([true, true, true]);
+  await page.click('#feelScript');
+  expect(await moved()).toEqual([true, true, false]);
+  expect(await feel()).toEqual({ switch: { taps: 1, moved: 1, felt: null }, label: { taps: 1, moved: 1, felt: null }, script: { taps: 2, moved: 2, felt: null } });
+
+  // What was felt. An answer can be taken back by the other one.
+  const answer = (way, words) => page.locator(`[data-feel="${way}"]`, { hasText: words });
+  const chosen = () => page.locator('[data-feel][aria-pressed="true"]').evaluateAll(all => all.map(button => button.dataset.feel + ': ' + button.textContent));
+  expect(await chosen()).toEqual([]);
+  await answer('switch', 'I felt it').click();
+  await answer('label', 'I felt it').click();
+  await answer('script', 'I felt it').click();
+  await answer('script', 'Nothing').click();
+  expect(await chosen()).toEqual(['switch: I felt it', 'label: I felt it', 'script: Nothing']);
+  expect(await moved(), 'the switches stand as they were left').toEqual([true, true, false]);
+  const ways = { switch: { taps: 1, moved: 1, felt: true }, label: { taps: 1, moved: 1, felt: true }, script: { taps: 2, moved: 2, felt: false } };
+  expect(await feel()).toEqual(ways);
+
+  // The report is often copied in a later visit.
+  await page.reload();
+  await started(page);
+  await openPanel(page);
+  expect(await chosen(), 'a later visit of the same build still has the answers').toEqual(['switch: I felt it', 'label: I felt it', 'script: Nothing']);
+  await page.click('#feelLabel');
+  expect(await feel()).toEqual({ ...ways, label: { taps: 2, moved: 2, felt: true } });
+
+  // A switch that the browser does not move is one that a page can tell of: the tap is counted, and nothing else.
+  await page.evaluate(() => { document.getElementById('feelLabel').addEventListener('click', e => { e.preventDefault(); }, true); });
+  await page.click('#feelLabel');
+  expect((await feel()).label).toEqual({ taps: 3, moved: 2, felt: true });
+
+  // Another build starts with none.
+  await server.serve(server.build('B', 2000));
+  await checkForUpdate(page);
+  await page.reload();
+  await started(page);
+  await openPanel(page);
+  expect((await copiedReport(page)).release.version).toBe('2.0.0-testB');
+  expect(await chosen(), 'what was felt is said of a build').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('a key of a keyboard that is pressed while the screen is open goes no further than the shell: the app under it hears none, and a button and a switch of the screen still answer to one', async ({ page, server, seen }) => {
   const A = server.build('A', 1000);
   await server.serve(A);
   await page.goto(server.v2);
   await started(page);
   await settled(page);
-  // The app listens for keys on the whole window (platform/, BrowserPage.onKeyDown). So does this.
+  // The app listens for keys on the whole window (platform/, BrowserPage.onKey). So does this.
   await page.evaluate(() => { globalThis.__keys = []; addEventListener('keydown', event => globalThis.__keys.push(event.key)); });
   const keys = () => page.evaluate(() => globalThis.__keys.splice(0));
   const hidden = () => page.evaluate(() => document.getElementById('panel').hidden);

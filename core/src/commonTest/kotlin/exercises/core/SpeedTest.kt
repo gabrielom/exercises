@@ -225,6 +225,72 @@ class SpeedTest {
     }
 
     /**
+     * What milestone 7 added to the first frame and to every tick, on a log
+     * of the same size in which two séries were trained every other day: the
+     * plan for today, which goes through the whole log once, and what of it
+     * is worked out anew each time it is drawn. And the palette, which is
+     * asked at every letter.
+     */
+    @Test fun howLongTodayAndThePaletteTakeOnALargeLog() {
+        val storage = MemoryStorage()
+        val gym = Catalog.gymGroups.keys.toList()
+        val log = ArrayList<JsonObject>()
+        var day = 0
+        while (log.size < sets) {
+            var t = start + day * Calendar.DAY_MS + 10 * 60 * 60_000L
+            val both = List(2) { gym[(day + it) % gym.size] }
+            for (ex in Catalog.exercises) if (ex.cat == "gym" && ex.group in both) repeat(3) {
+                log += JsonObject.build {
+                    put("t", t)
+                    put("d", Calendar.dayString((t - 180 * 60_000L).floorDiv(Calendar.DAY_MS)))
+                    put("ex", ex.id)
+                    put("mode", "reps")
+                    put("v", 30)
+                    put("w", 42.5)
+                }
+                t += 120_000
+            }
+            day += 2
+        }
+        storage.map["exercises.log"] = Json.stringify(JsonArray(log))
+        storage.map["exercises.v"] = "1"
+        // The last day of the log is today, so that there is something to sum up.
+        val clock = FakeClock(start + (day - 2) * Calendar.DAY_MS + 20 * 60 * 60_000L, offsetMinutes = -180)
+        val store = Store(storage, clock, FakeDevice("Mac")).also { it.init(); it.log() }
+        fun appOn(): App {
+            val fx = RecordingEffects()
+            return App(storage, clock, FakeDevice("Mac"), fx.effects, fx.effects, stage = Stage.LIVE)
+        }
+        fun todayOn(): Today {
+            val fx = RecordingEffects()
+            val toast = Toast()
+            val screens = Screens()
+            val rules = Rules(store, fx, toast)
+            return Today(store, clock, English, screens, RoutineEngine(store, clock, fx.effects, toast), PlayerEngine(store, rules, clock, fx.effects, toast))
+        }
+
+        var plan: TodayPlan? = null
+        val first = measure(ready = ::todayOn) { plan = it.plan() }
+        assertEquals(2, plan!!.series.size)
+        assertTrue(plan!!.summary != null && plan!!.done == plan!!.of, "today has nothing to sum up: ${plan!!.status}")
+        val today = todayOn()
+        val again = measure { plan = today.plan() }
+
+        val app = appOn()
+        val opened = measure(ready = { app.palette.close() }) { app.palette.open() }
+        val everything = app.palette.state.value!!.items.size
+        assertTrue(everything > Catalog.exercises.size)
+        val letter = measure(ready = { while (app.palette.state.value!!.typed.isNotEmpty()) app.palette.erase() }) { app.palette.type('p') }
+        val found = app.palette.state.value!!.items.size
+        assertTrue(found in 1 until everything, "a letter finds $found of $everything")
+
+        println(
+            "speed of Today on ${log.size} sets: the plan at the first drawing after a start ${ms(first)} ms, at every drawing after it ${ms(again)} ms, " +
+                "the palette comes on in ${ms(opened)} ms, and a letter finds $found of $everything in ${ms(letter)} ms",
+        )
+    }
+
+    /**
      * The preview's start on the same log: what it costs to take in the
      * classic app's data ([Preview.follow]) before the first frame. A first
      * start brings all of it. A start at which the classic app's data stands

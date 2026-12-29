@@ -905,6 +905,13 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   // a minute of countdown takes a few seconds, and what a page shows at a
   // given moment does not depend on how busy this machine is.
   await context.clock.install();
+  // And the page keeps a list of what it makes sound with.
+  await page.addInitScript(() => {
+    const Sound = globalThis.AudioContext;
+    globalThis.__sounds = [];
+    globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
+  });
+  const sounds = () => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
   await page.goto(server.v2);
   await started(page);
   const { beside, appTop } = await classicBeside(context, page, server);
@@ -978,7 +985,12 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
 
   // ————— where nothing counts down, the next exercise slides in —————
   const first = (await settledTiles(page))[0][0];
+  // A browser lets a page start its sound inside a touch, and a countdown
+  // runs out by itself. So the tap that opens the player wakes the sound,
+  // before there is anything to chime.
+  expect(await sounds(), 'no sound before a tap').toEqual([]);
   await open(page, first);
+  await expect.poll(sounds, { message: 'the tap that opened the player has woken the sound' }).toEqual(['running']);
   await stop();
   const slid = await nameMoves(button(page, 'Done'));
   expect(slid.share, 'after Done on an exercise that is counted in reps the next one comes in from the side: this test can see a slide').toBeGreaterThan(0.02);
@@ -1025,12 +1037,12 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   const running = await clocks();
   expect(running.app, 'a second later both show a second less').toBe(running.classic);
   expect(seconds(running.app)).toBe(seconds(begun.app) - 1);
-  // A browser lets a page start its sound inside a touch, and a countdown
-  // runs out by itself. So the tap that opened the player has woken the
-  // sound: the app looks once a second while something counts down, and
-  // what it saw is that sound runs before anything has chimed.
+  // The app looks at its sound once a second while something counts down,
+  // and notes what it saw: it runs, and all that has chimed is the note at
+  // each of the two Done.
   const woken = await page.evaluate(() => globalThis.__exv2.values.effects || {});
-  expect.soft([woken.sound, woken.chimes], 'the tap that opened the player has woken the sound, before anything chimed').toEqual(['running', 0]);
+  expect.soft([woken.sound, woken.chimes], 'sound runs while the countdown does, and has played the notes at Done and nothing else').toEqual(['running', 2]);
+  expect.soft(await sounds(), 'the one sound of the page').toEqual(['running']);
   // And at each of those looks it notes what the browser has answered to
   // the wish that the screen stay on: a test browser refuses, a phone holds
   // it, and neither says nothing while a countdown runs.

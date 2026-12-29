@@ -206,14 +206,14 @@ const js_code = {
     'exercises.platform.jsTime' : (ctx) => (() => {
             try { const t = ctx.currentTime; return typeof t === 'number' && t >= 0 ? t : -1; } catch (e) { return -1; }
         })(),
-    'exercises.platform.jsTone' : (ctx, hertz, seconds, at) => (() => {
+    'exercises.platform.jsTone' : (ctx, hertz, seconds, peak, at) => (() => {
             try {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
                 osc.frequency.value = hertz;
                 osc.type = 'sine';
                 gain.gain.setValueAtTime(0.0001, at);
-                gain.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+                gain.gain.exponentialRampToValueAtTime(peak, at + 0.02);
                 gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
                 osc.connect(gain).connect(ctx.destination);
                 osc.start(at);
@@ -285,15 +285,33 @@ const js_code = {
             probe.remove();
             return width | 0;
         })(),
-    'exercises.platform.jsOnKeyDown' : (block) => void globalThis.addEventListener('keydown', e => {
-            if (!e || typeof e.key !== 'string' || !e.key) return;
-            const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-            const on = path.length ? path[0] : e.target;
-            const theirs = !!(on && typeof on.closest === 'function'
-                && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
-            block(e.key, !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs));
-        }),
-    'exercises.platform.__convertKotlinClosureToJsClosure_2' : (f, trampoline) => getCachedJsObject(f, (p0, p1) => trampoline(f, p0, p1)),
+    'exercises.platform.jsOnKey' : (block) => void (() => {
+            const ours = new Set();
+            const where = e => {
+                const path = e && typeof e.composedPath === 'function' ? e.composedPath() : [];
+                return path.length ? path[0] : e && e.target;
+            };
+            const place = e => e.code || e.key;
+            const onCanvas = e => { const on = where(e); return !!on && on.tagName === 'CANVAS'; };
+            const taken = e => {
+                if (!e || typeof e.key !== 'string' || !e.key) return false;
+                const on = where(e);
+                const theirs = !!(on && typeof on.closest === 'function'
+                    && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
+                const alone = !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs);
+                const command = e.ctrlKey !== e.metaKey && !(e.altKey || e.shiftKey || e.defaultPrevented);
+                const held = e.repeat === true;
+                if (!held) ours.delete(place(e));
+                if (block(e.key, alone, command, held)) ours.add(place(e));
+                if (!ours.has(place(e))) return false;
+                e.preventDefault();
+                return true;
+            };
+            globalThis.addEventListener('keydown', e => { if (onCanvas(e) && taken(e)) e.stopPropagation(); }, true);
+            globalThis.addEventListener('keyup', e => { if (e && ours.delete(place(e))) e.stopPropagation(); }, true);
+            globalThis.addEventListener('keydown', e => { if (!onCanvas(e)) taken(e); });
+        })(),
+    'exercises.platform.__convertKotlinClosureToJsClosure_4' : (f, trampoline) => getCachedJsObject(f, (p0, p1, p2, p3) => trampoline(f, p0, p1, p2, p3)),
     'exercises.platform.jsPixelRatio' : () => (() => {
             const ratio = Number(globalThis.devicePixelRatio);
             return ratio > 0 ? ratio : 1;

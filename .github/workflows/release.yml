@@ -1,0 +1,139 @@
+name: release
+
+# Makes a release out of a tag: the whole site as one zip that runs anywhere,
+# the same folder as one IPFS file with its address, the source with its
+# history, and their hashes (tools/release.mjs).
+#
+# Two jobs, for the reason that "v2 build" has three:
+#
+#   make      builds v2 from its source once more, holds the v2/ folder of the
+#             commit to it, and puts the release together. Read-only.
+#   publish   puts the files on the tag's page. It is the only job that may
+#             write, and it runs nothing out of the repository.
+#
+# Without a tag (started by hand, or by a change to what a release is made
+# with) the first job does all of its work, keeps the files with the run, and
+# nothing is published. No secrets are used.
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    # A tag is not asked for its paths: GitHub starts this for every one.
+    paths:
+      - 'tools/cid.mjs'
+      - 'tools/release.mjs'
+      - 'tests/release.test.mjs'
+      - 'THIRD-PARTY.txt'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Named, so that a step fails when any command in a pipe fails ("-o pipefail").
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  make:
+    name: Build it again and put it together
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0          # the source goes along with its history
+
+      # Before anything that takes minutes.
+      - name: Hold the tag to the version it names
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(jq -r .version v2/release.json)
+          case "$GITHUB_REF_NAME" in
+            "v$version"*) ;;
+            *) echo "::error::This tag is $GITHUB_REF_NAME, and the build in v2/ is $version."; exit 1 ;;
+          esac
+
+      - name: Test what a release is made of
+        run: node --test --test-reporter=spec tests/release.test.mjs
+
+      # Gradle's downloads, kept under a key of this workflow's own: its file
+      # is one of those the key is made from. The "v2 build" workflow says why.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle.properties
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/release.yml
+
+      - name: Build both WebAssembly modules
+        run: ./gradlew :spike:logic:wasmJsBrowserDistribution :app:wasmJsBrowserDistribution --stacktrace
+
+      # The v2/ folder in a commit was built by "v2 build", at another time and
+      # on another machine. One source makes one build, to the byte, or somebody
+      # has to look into why it does not. release.json also says which commit
+      # was built and when that was made, so this build is told the same two.
+      - name: Hold v2/ to what its source builds here
+        run: |
+          again="$RUNNER_TEMP/again/v2"
+          node tools/assemble-v2.mjs --out "$again" --commit "$(jq -r .commit v2/release.json)" --seq "$(jq -r .seq v2/release.json)" > "$RUNNER_TEMP/again.txt"
+          head -1 "$RUNNER_TEMP/again.txt"
+          if differ=$(diff -rq v2 "$again"); then
+            echo "v2/ in this commit and a build made here from its source are the same, byte for byte (build $(jq -r .id v2/release.json))." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            { echo 'v2/ in this commit is not what its source builds here:'; echo '```'; echo "$differ"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then
+              echo "::error::v2/ in this commit is not what its source builds. Nothing is released."
+              exit 1
+            fi
+            # On a branch the build of a commit is a commit of its own, a few minutes later.
+            echo "::warning::v2/ in this commit is not what its source builds. A tag here would not be released."
+          fi
+
+      - name: Put the release together
+        run: |
+          node tools/release.mjs --out "$RUNNER_TEMP/release"
+          cat "$RUNNER_TEMP/release/NOTES.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release
+          retention-days: 14
+          if-no-files-found: error
+          path: ${{ runner.temp }}/release
+
+  publish:
+    name: Publish it
+    needs: make
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: release
+
+      - name: Put it on the tag's page
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          # 2.0.0-m7 comes before 2.0.0, and is not what the page of the newest release should show.
+          case "$GITHUB_REF_NAME" in *-*) early=--prerelease ;; *) early=--latest ;; esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag "$early" \
+            --title "Exercises ${GITHUB_REF_NAME#v}" --notes-file NOTES.md exercises-* SHA256SUMS

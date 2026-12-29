@@ -22,7 +22,7 @@ installed app, and a switch leads from one to the other.
 | M5 | History, settings, sync | The rules are written in the core: the History screen with the sheet of an exercise and the swipe that uncovers a row's delete button, Settings with export, import and the resets, and the sync through a gist, with the browser's side of its requests. They agree with the classic app on 1,000 generated cases each and on the real page in Chromium, and days and numbers are written in the device's own language. What stands under "About" is asked of the shell: which build runs, whether there is a newer one, and the way to the classic app. The screen itself is not drawn yet. No build syncs before the owner has said how the preview joins the gist of the app in daily use. | [M5.md](M5.md) |
 | M6 | Cutover | The rules for the data are written in the core: what was logged in the preview gets into the classic app's data and nothing that is there is lost by it, and the two apps live on one set of data from then on. No build does it yet: it waits for the screens of M5, for two weeks of daily use, and for the owner's word on how the switch is made. | [M6.md](M6.md) |
 | M7 | Feel | The rules are written, in the core and for the browser: what to train today, the summary at the end of a list, the weeks in a row, the keyboard, a palette to find anything by typing, links to an exercise or a day, and a note at Done. The Diagnostics screen has the haptics experiment, which waits for an iPhone. No screen draws the new things yet. The motion pass belongs to the screens and is open. | [M7.md](M7.md) |
-| M8 | Portable, content-addressed | Not started | |
+| M8 | Portable, content-addressed | Everything that needs no account and no wallet is written and tested: a release out of a tag, with the whole site as one zip that runs from any host for plain files or from Python's own server with no internet, the same folder as one IPFS file with its address, the source with its history, and their hashes. Nothing has been released yet. Pins, an extra mirror and a copy on Nostr wait for the owner's decisions. | [M8.md](M8.md) |
 | M9 | Names, signed updates | Not started | |
 | M10 | Sync without a vendor | Not started | |
 | M11 | Native targets | Optional | |
@@ -75,6 +75,8 @@ Also decided on 17 December 2026:
 | `tools/assemble-v2.mjs` | Puts a build together as `v2/` and writes `release.json`. |
 | `tools/budget.mjs` | Holds a build to the roadmap's size budget. |
 | `tools/glyphs.mjs` | Holds every text the app can show to the font the app brings along. |
+| `tools/release.mjs`, `tools/cid.mjs` | Make a release: the site as a folder that runs anywhere, and that folder's address on IPFS. |
+| `THIRD-PARTY.txt` | Whose work is in v2, and their licences. |
 | `tools/thumbnails.mjs`, `img/thumb/` | The small copy of each figure that the grid shows, and what makes it. |
 | `tools/diff-gen.mjs`, `tools/diff/` | Run the classic app's own code on generated cases and write down what it does, for the core's tests. |
 | `tools/gen-catalog.mjs` | Writes the core's catalog from the classic app's `js/data.js`. |

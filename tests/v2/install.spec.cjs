@@ -82,6 +82,34 @@ test('first install: a bar that means it, one download per file, and the app sta
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// A release is a folder that any host for plain files can serve, and many of
+// those have never heard of .mjs or .wasm. A browser runs no module that is
+// called a row of bytes. It gets the app's modules from v2's worker, though,
+// which says what they are, also in the very first visit: the page waits for
+// that worker before it loads the app. Here it is late, as on a slow device.
+test('a host that does not know what .mjs and .wasm files are: the app is installed from it and starts', async ({ page, server, seen }) => {
+  const A = server.build('A', 1000);
+  await server.serve(A);
+  await server.ctl('/__untyped?on=1');
+  const said = await Promise.all([A.release.entry, 'boot.js'].map(async name => (await fetch(server.v2 + (A.release.names[name] || name))).headers.get('content-type')));
+  expect.soft(said, 'the host calls a module a row of bytes').toEqual(['application/octet-stream', 'application/javascript; charset=utf-8']);
+  await page.addInitScript(() => {
+    const register = ServiceWorkerContainer.prototype.register;
+    ServiceWorkerContainer.prototype.register = async function (...all) { await new Promise(r => setTimeout(r, 1500)); return register.apply(this, all); };
+  });
+  await page.goto(server.v2);
+  await started(page);
+  const s = await shellOf(page);
+  expect.soft(s.text, 'the app starts in the first visit').toBe('stand-in A · release ' + A.release.id);
+  expect.soft(s.values.standin, 'with its WebAssembly file and its fonts').toMatchObject({ wasm: 7, fonts: 2 });
+  await settled(page);
+  await page.reload();
+  await started(page);
+  expect.soft((await shellOf(page)).text, 'and in the next one').toBe('stand-in A · release ' + A.release.id);
+  expect.soft((await shellOf(page)).errors, 'nothing went wrong in the shell').toEqual([]);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('offline start: with no network at all the app starts from the device', async ({ context, page, server, seen }) => {
   const A = server.build('A', 1000);
   await server.serve(A);

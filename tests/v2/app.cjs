@@ -224,7 +224,9 @@ const awayAndBack = page => page.evaluate(() => {
 // Two readings that have to agree, each of which may be taken a moment before
 // its page has drawn its next frame: asked until they do. `read` answers
 // with whether they agree and with what it found, which a failure then shows.
-const agree = (read, message) => expect.poll(async () => {
+// Where the steps after it do not build on them, a test can go on with two
+// that do not agree (`soft`), and says all it finds at its end.
+const agree = (read, message, { soft = false } = {}) => expect.configure({ soft }).poll(async () => {
   const [ok, found] = await read();
   return ok ? 'they agree' : found;
 }, { message, timeout: 15000 }).toBe('they agree');

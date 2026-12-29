@@ -16,6 +16,8 @@
 //   soft     its edges lie in a shadow, and it is not measured
 //   beside   the names of things it belongs to, each of which comes before it
 
+const zlib = require('node:zlib');
+
 // ————— two pictures of one page, thing by thing —————
 //
 // The app and the classic app's page, written in one font, are still drawn by
@@ -133,11 +135,55 @@ function strangePixels(one, other, things, { scale, only, reach }) {
 // strange than two renderers leave over. That is a few at the round corners
 // of a field, more in a large picture, which each of the two makes smaller by
 // itself, and more in the letters of a long text.
-function drawnOtherwise(classic, app, things, { scale = 2, only = () => true, reach = 2 } = {}) {
+//   counted  a list that is handed in is given what was counted of each thing
+const wordsOf = ({ thing, of, strange, aside }) => `${thing.name}: ${strange} of ${of} pixels, laid ${aside.join(', ')} aside`;
+function drawnOtherwise(classic, app, things, { scale = 2, only = () => true, reach = 2, counted = [] } = {}) {
   const allowed = ({ thing, of }) => (thing.picture ? 8 * scale + of / 500 : thing.corners ? 24 * scale : 10 * scale + of / 500);
-  return strangePixels(classic, app, things, { scale, only, reach }).filter(found => found.strange > allowed(found)).sort((a, b) => b.strange - a.strange)
-    .map(({ thing, of, strange, aside }) => `${thing.name}: ${strange} of ${of} pixels, laid ${aside.join(', ')} aside`);
+  counted.push(...strangePixels(classic, app, things, { scale, only, reach }).map(found => ({ ...found, allowed: allowed(found) })).sort((a, b) => b.strange - a.strange));
+  return counted.filter(found => found.strange > found.allowed).map(wordsOf);
 }
+// A failure that comes about on another machine only is read from its log,
+// where there is room for text alone. So of each thing that is drawn
+// otherwise the two pictures are written down as such: the PNG file of the
+// thing and what is right around it, in base64, the classic app's and the app's.
+const crop = ({ data, width, height, channels }, [left, top, wide, high], scale) => {
+  const room = 3 * scale, within = (v, most) => Math.min(most, Math.max(0, Math.round(v)));
+  const [x0, y0, x1, y1] = [within(left * scale - room, width), within(top * scale - room, height), within((left + wide) * scale + room, width), within((top + high) * scale + room, height)];
+  const rows = Buffer.alloc((y1 - y0) * (1 + 3 * (x1 - x0)));
+  for (let y = y0, at = 0; y < y1; y++) {
+    at++;                                                // each row begins with the number of its filter: none
+    for (let x = x0; x < x1; x++) for (let i = 0; i < 3; i++) rows[at++] = data[(y * width + x) * channels + i];
+  }
+  const part = (kind, of) => {
+    const out = Buffer.alloc(of.length + 12);
+    out.writeUInt32BE(of.length, 0);
+    out.write(kind, 4, 'latin1');
+    of.copy(out, 8);
+    out.writeUInt32BE(zlib.crc32(out.subarray(4, of.length + 8)), of.length + 8);
+    return out;
+  };
+  const head = Buffer.alloc(13);
+  head.writeUInt32BE(x1 - x0, 0);
+  head.writeUInt32BE(y1 - y0, 4);
+  head.set([8, 2], 8);                                    // eight bits for each of red, green and blue
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), part('IHDR', head), part('IDAT', zlib.deflateSync(rows)), part('IEND', Buffer.alloc(0))]);
+};
+function cutOut(classic, app, counted, scale) {
+  const lines = [], done = new Set();
+  for (const found of counted) {
+    if (found.strange <= found.allowed) continue;
+    lines.push(wordsOf(found));
+    if (!found.thing.box || done.has(found.thing)) continue;         // the ground, or another corner of the same field
+    done.add(found.thing);
+    for (const [whose, picture] of [['the classic app', classic], ['the app', app]]) {
+      const file = crop(picture, found.thing.box, scale).toString('base64');
+      lines.push(`${whose}: ` + (file.length < 40000 ? 'data:image/png;base64,' + file : `a picture of ${file.length} letters, too large for a log`));
+    }
+  }
+  return lines.join('\n');
+}
+// What came near its limit and passed. The limits were measured on one machine, and another one can round otherwise.
+const nearALimit = counted => counted.filter(found => found.strange > 0.6 * found.allowed && found.strange <= found.allowed).map(found => `${wordsOf(found)}, and ${Math.floor(found.allowed)} may be`);
 
 // ————— two pictures of one page, measured —————
 //
@@ -401,4 +447,4 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
   return out;
 }
 
-module.exports = { drawnOtherwise, measuredOtherwise };
+module.exports = { drawnOtherwise, measuredOtherwise, cutOut, nearALimit };

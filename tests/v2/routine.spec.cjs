@@ -17,7 +17,7 @@ const {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, classicBeside, agree, lengthOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver,
   apart, drawnFine, canvasSized, inTheAppsFont, everythingTold, stopTheClock, tileOf,
 } = require('./app.cjs');
-const { drawnOtherwise, measuredOtherwise } = require('./pictures.cjs');
+const { drawnOtherwise, measuredOtherwise, cutOut, nearALimit } = require('./pictures.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
@@ -212,15 +212,23 @@ async function bothApps({ context, page, server, tmp }, holds, look = {}) {
   //   off      how many points further down the end of a long page may stand
   //   measure  which things are measured: the same ones, where it does not say
   const scale = await page.evaluate(() => devicePixelRatio), toMeasure = new Set(), measured = new Set();
-  const drawnAlike = (message, { only = () => true, off, measure = only } = {}) => agree(async () => {
-    await go(50);
-    const { width, height } = beside.viewportSize(), clip = { x: 0, y: 0, width, height };
-    const [there, here] = [await drawnFine(beside, clip), await drawnFine(page, { ...clip, y: appTop })], { things } = await classicPage(beside);
-    const found = drawnOtherwise(there, here, things, { scale, only, reach: off });
-    for (const thing of things) if (!thing.soft) toMeasure.add(thing.name);
-    found.push(...measuredOtherwise(there, here, things, { scale, only: measure, down: off, measured }));
-    return [found.length === 0, found.join(' · ')];
-  }, message);
+  const drawnAlike = async (message, { only = () => true, off, measure = only } = {}) => {
+    let last;
+    await agree(async () => {
+      await go(50);
+      const { width, height } = beside.viewportSize(), clip = { x: 0, y: 0, width, height }, counted = [];
+      const [there, here] = [await drawnFine(beside, clip), await drawnFine(page, { ...clip, y: appTop })], { things } = await classicPage(beside);
+      const found = drawnOtherwise(there, here, things, { scale, only, reach: off, counted });
+      for (const thing of things) if (!thing.soft) toMeasure.add(thing.name);
+      found.push(...measuredOtherwise(there, here, things, { scale, only: measure, down: off, measured }));
+      last = { there, here, counted };
+      return [found.length === 0, found.join(' · ')];
+    }, message, { soft: true });
+    const near = nearALimit(last.counted), pictures = cutOut(last.there, last.here, last.counted, scale);
+    if (near.length) console.log(`near a limit, ${message}: ${near.join(' · ')}`);
+    // What the workflow shows of a failed test (.github/workflows/v2-build.yml).
+    if (pictures) fs.appendFileSync(test.info().outputPath('pictures.txt'), `${message}\n${pictures}\n`);
+  };
   const neverMeasured = () => [...toMeasure].filter(name => !measured.has(name));
   // Parts of another screen, by the classic app's elements for them: figures, and what is written. What floats over the page hides what is under it.
   const measuredAlike = (message, { small = null, large = null, written = null, atLeast = 1 }) => agree(async () => {

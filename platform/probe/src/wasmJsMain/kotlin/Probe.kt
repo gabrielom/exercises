@@ -28,6 +28,7 @@ import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
@@ -145,6 +146,8 @@ fun main() {
     // The core's own sync over this browser's network, and the app without its screens, once a test has asked for them.
     var sync: GistSync? = null
     var app: App? = null
+    // How often the shell has said that something may have become otherwise.
+    var heard = 0
     fun came(of: SyncResult) {
         told.add(
             when (of) {
@@ -260,6 +263,29 @@ fun main() {
                 "shell.look" -> { Shell.look(a); "" }
                 "shell.since" -> Shell.sinceStartMs().toString()
 
+                // What the app runs in, as its Settings ask it: which build this is, what is known of a newer one, the ways out.
+                "host.version" -> BrowserHost.version
+                "host.build" -> BrowserHost.build
+                "host.looked" -> BrowserHost.looked()?.name ?: "none"
+                "host.lookedAt" -> BrowserHost.lookedAt()?.toString() ?: "none"
+                "host.coming" -> BrowserHost.coming() ?: "none"
+                "host.ready" -> BrowserHost.ready() ?: "none"
+                // What comes of a look is told. With `a`, whoever is told breaks with these words.
+                "host.look" -> {
+                    BrowserHost.look {
+                        told.add("the look: ${it.name}")
+                        if (a.isNotEmpty()) throw IllegalStateException(a)
+                    }
+                    ""
+                }
+                "host.start" -> { BrowserHost.startReady(); "" }
+                "host.classic" -> { BrowserHost.openClassic(); "" }
+                "host.diagnostics" -> { BrowserHost.openDiagnostics(); "" }
+                "host.first" -> BrowserHost.opensFirst.toString()
+                "host.first.set" -> { BrowserHost.opensFirst = a == "true"; "" }
+                "host.listen" -> { BrowserHost.listen { heard++ }; "" }
+                "host.heard" -> heard.toString()
+
                 // A file's bytes. The answer is a number to ask "files.result" with.
                 "files.fetch" -> {
                     val ticket = files.size
@@ -315,7 +341,7 @@ fun main() {
                 "sync.off" -> { sync!!.disconnect(); "" }
                 // The app starts on this browser, beside whatever the classic app has stored, and opens Settings.
                 "app.start" -> {
-                    app = App(storage, clock, device, player, routine, network = BrowserNetwork).also {
+                    app = App(storage, clock, device, player, routine, network = BrowserNetwork, host = BrowserHost).also {
                         it.screens.show(Screens.HISTORY)
                         it.history.openSettings()
                     }
@@ -329,6 +355,14 @@ fun main() {
                 }
                 "app.join" -> { app!!.settings.join(); "" }
                 "app.message" -> app!!.toast.state.value?.text ?: ""
+                // What stands under About there: a line for each thing.
+                "app.about" -> app!!.settings.about.value.let {
+                    listOf(it.version, it.says, if (it.ready) "ready" else "nothing ready", if (it.looking) "looking" else "not looking", if (it.opensFirst) "v2 first" else "classic first").joinToString("\n")
+                }
+                "app.check" -> { app!!.settings.check(); "" }
+                // An exercise is opened, so that something is going on, and closed.
+                "app.train" -> { app!!.screens.show(Screens.EXERCISES); app!!.player.open(listOf("push-up"), 0); "" }
+                "app.rest" -> { app!!.player.close(); app!!.screens.show(Screens.HISTORY); app!!.history.openSettings(); "" }
                 // Every set of the exercise in `b` is deleted, as the History screen deletes them.
                 "store.delete" -> Store(storage, clock, device, a).deleteEntries { ((it as JsonObject)["ex"] as? JsonString)?.value == b }.size.toString()
                 "store.device" -> Json.stringify(Store(storage, clock, device, a).device())

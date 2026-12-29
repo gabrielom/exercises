@@ -176,12 +176,12 @@ Sixty more, learned in milestone 3:
 - Nothing in `platform/` throws at the core but `StorageException`. A device
   without sound, vibration or a wake lock keeps silent, and what the browser
   refused is there to be asked for (`refusal()`, `state()`, the counts).
-- The app talks to the shell through `Shell` in `platform/` and through
-  nothing else, and that is tested against the shell itself: the probe is
-  assembled as the app of a real release (`probeApp` in
-  `tests/v2/platform.spec.cjs`) and runs under `shell/boot.js`. A change to
-  what the shell puts on the page for the app (`__exv2` in `shell/boot.js`) is
-  a change to `Shell` in the same pull request.
+- The app talks to the shell through `Shell` and `BrowserHost` in `platform/`
+  and through nothing else, and that is tested against the shell itself: the
+  probe is assembled as the app of a real release (`probeApp` in
+  `tests/v2/probe.cjs`) and runs under `shell/boot.js`. A change to what the
+  shell puts on the page for the app (`__exv2` in `shell/boot.js`) is a change
+  to one of the two in the same pull request.
 - Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
   The sound and the vibration in it are the page's. The say over the screen
   staying on is the engine's own, because the routine keeps running while the
@@ -832,6 +832,12 @@ Twenty-six more, learned in milestone 5:
   `tests/server.mjs`). The test runner's `bypassCSP` does not put a policy
   aside in WebKit, where the network's process asks it again. That the policy
   decides has its own test.
+- What stands under "About" is asked of what the app runs in (`Host`, which
+  `BrowserHost` asks of the shell), and is the one part of Settings that is
+  never out of date (`Settings.about`). `BrowserHost` knows the shell's words
+  for the end of a look for a newer build by name: a new word goes there and
+  into `tests/v2/host.spec.cjs`. Which app opens first is written in one place
+  (`opensFirst` in `shell/boot.js`), which tells everyone who shows it.
 
 ## Building v2
 
@@ -912,7 +918,7 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform network
+playwright test -c tests --project chromium platform network host
 ```
 
 `tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs`,

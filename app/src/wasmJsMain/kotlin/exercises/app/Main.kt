@@ -3,6 +3,7 @@ package exercises.app
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import exercises.core.App
+import exercises.core.Keys
 import exercises.core.json.Js
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
@@ -33,8 +34,11 @@ fun main() {
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
 
-    // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
-    BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
+    // A key of a keyboard, wherever on the page it was pressed. What it is for
+    // is the core's to say. The two that open the list to find things in stay
+    // the browser's until this build draws that list (App.palette): open and
+    // not to be seen, it would take every other key.
+    BrowserPage.onKey { press -> press.key != Keys.FIND && !press.command && app.keyboard(press) }
 
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.

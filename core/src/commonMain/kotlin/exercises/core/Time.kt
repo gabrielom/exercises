@@ -54,6 +54,9 @@ internal object Calendar {
         return era * 146_097 + yearOfEra * 365 + yearOfEra / 4 - yearOfEra / 100 + dayOfYear - 719_468 + (day - 1)
     }
 
+    /** The number of the week that a day is in, from Monday to Sunday: the next Monday begins the next number. */
+    fun weekOf(daysSinceEpoch: Long): Long = (daysSinceEpoch + 3).floorDiv(7L)
+
     /** Where a day stands in its week, from Monday, 0, to Sunday, 6. */
     fun weekday(daysSinceEpoch: Long): Int = (daysSinceEpoch + 3).mod(7L).toInt()
 

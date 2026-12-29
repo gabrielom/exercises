@@ -21,7 +21,7 @@ installed app, and a switch leads from one to the other.
 | M4 | Routine | The rules of the Routine screen are written in the core: its three pages, the bar at the foot that holds the routine's buttons while a série is live, and what a browser makes of the numbers the classic app writes. They agree with the classic app on 1,000 generated cases and on the real page in Chromium. The core also says the moment a hold ends, so that its chime can come on the boundary. The screen itself is not drawn yet. | [M4.md](M4.md) |
 | M5 | History, settings, sync | The rules are written in the core: the History screen with the sheet of an exercise and the swipe that uncovers a row's delete button, Settings with export, import and the resets, and the sync through a gist, with the browser's side of its requests. They agree with the classic app on 1,000 generated cases each and on the real page in Chromium, and days and numbers are written in the device's own language. What stands under "About" is asked of the shell: which build runs, whether there is a newer one, and the way to the classic app. The screen itself is not drawn yet. No build syncs before the owner has said how the preview joins the gist of the app in daily use. | [M5.md](M5.md) |
 | M6 | Cutover | The rules for the data are written in the core: what was logged in the preview gets into the classic app's data and nothing that is there is lost by it, and the two apps live on one set of data from then on. No build does it yet: it waits for the screens of M5, for two weeks of daily use, and for the owner's word on how the switch is made. | [M6.md](M6.md) |
-| M7 | Feel | Not started | |
+| M7 | Feel | The rules are written, in the core and for the browser: what to train today, the summary at the end of a list, the weeks in a row, the keyboard, a palette to find anything by typing, links to an exercise or a day, and a note at Done. The Diagnostics screen has the haptics experiment, which waits for an iPhone. No screen draws the new things yet. The motion pass belongs to the screens and is open. | [M7.md](M7.md) |
 | M8 | Portable, content-addressed | Not started | |
 | M9 | Names, signed updates | Not started | |
 | M10 | Sync without a vendor | Not started | |
@@ -60,6 +60,7 @@ Also decided on 17 December 2026:
 | | The roadmap | What was done | Why |
 | --- | --- | --- | --- |
 | Results | Each milestone writes what it found into the roadmap document | They are written into this folder | The roadmap document is left as it is for now |
+| The Today entry (05) | "The next série in your A to H rotation" | What usually came next, read off the log | The eight séries are halves of longer sessions, and nobody has to train all of them. [M7.md](M7.md#what-to-train-today) |
 | JSON (07) | kotlinx.serialization | The core has a JSON layer of its own | The stored text has to be, to the character, what the classic app's `JSON.stringify` writes. [M1.md](M1.md#decisions-taken-on-the-way) |
 
 ## Where things are
@@ -67,7 +68,7 @@ Also decided on 17 December 2026:
 | | |
 | --- | --- |
 | `shell/` | The start page, its script, the worker, the copy of the stored data and the Diagnostics screen. Hand-written. |
-| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, and what the Exercises, the Routine and the History screen show and do. No Compose and no browser. |
+| `core/` | The rules of the app in pure Kotlin: data, merging, the routine, the player, what the Exercises, the Routine and the History screen show and do, what to train today, the keyboard and links. No Compose and no browser. |
 | `platform/` | The browser's side of the core's ports: storage, the clock, the device's language, sound, vibration, the screen staying on. The one module that calls JavaScript. `platform/probe` is for its tests only. |
 | `app/` | The screens, drawn with Compose. What a screen shows and what a tap does is the core's to say, and what is asked of the browser goes through `platform/`. |
 | `spike/logic` | Milestone 0's module without Compose, which the Diagnostics screen still runs for comparison. The measuring app that stood beside it went when `app/` came. |

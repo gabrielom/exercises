@@ -181,6 +181,20 @@ class WayBackTest {
         assertEquals(listOf("player"), bench.onTop())
     }
 
+    @Test fun aKeypadThatADigitOfAKeyboardHasOpenedIsCountedFromThatDigit() {
+        val bench = Bench()
+        bench.app.grid.open(gym.id)
+        assertEquals(listOf("push 1"), bench.asked())
+        assertTrue(bench.app.keyboard("1", alone = true))
+        assertEquals(listOf("player", "keypad"), bench.onTop())
+        assertEquals(listOf("push 2"), bench.asked(), "a key is a touch as it goes down")
+        assertTrue(bench.app.keyboard("2", alone = true))
+        assertEquals(emptyList(), bench.asked())
+        bench.trail.back()
+        assertEquals(listOf("player"), bench.onTop())
+        assertNull(Js.prop(bench.app.store.pref(gym.id), "reps"), "Back is Cancel")
+    }
+
     @Test fun backOverARunningCountdownClosesThePlayerAsItsCrossDoes() {
         val bench = Bench()
         bench.app.grid.open(timed.id)

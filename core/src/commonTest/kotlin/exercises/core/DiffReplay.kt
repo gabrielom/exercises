@@ -341,8 +341,9 @@ internal class DiffReplay(line: String) {
         if (events != wantEvents) return "$events change events, and the classic app sent $wantEvents"
 
         val effects = fx.take()
-        val wantEffects = (op["fx"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
-        if (effects != wantEffects) return "effects $effects, and the classic app's were $wantEffects"
+        val classicEffects = (op["fx"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
+        val wantEffects = withTheNoteAtDone(classicEffects)
+        if (effects != wantEffects) return "effects $effects, and the classic app's were $classicEffects" + (if (wantEffects == classicEffects) "" else ", which with v2's note at Done makes $wantEffects")
 
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
@@ -1016,6 +1017,20 @@ internal class DiffReplay(line: String) {
         }
         trail.log.clear()
         return null
+    }
+
+    /**
+     * What the classic app did, with the one sound that is v2's own put in
+     * where it belongs: Done was taken and the list goes on. Done is the one
+     * thing in the classic app that vibrates for 30 ms, and after the last
+     * exercise of a list its chime follows at once. So every step of every
+     * case holds the note to sounding there, and nowhere else.
+     */
+    private fun withTheNoteAtDone(classic: List<String>): List<String> {
+        val whole = "chime " + PlayerEngine.LIST_DONE.joinToString(" ")
+        return classic.flatMapIndexed { i, effect ->
+            if (effect == "vibrate 30" && classic.getOrNull(i + 1) != whole) listOf(effect, "chime " + PlayerEngine.DONE.joinToString(" ")) else listOf(effect)
+        }
     }
 
     private fun ticks(op: JsonObject, list: String) {

@@ -5,6 +5,7 @@ import exercises.core.json.Json
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNotSame
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -622,5 +623,128 @@ class HistoryPageTest {
         val looked = counted.asked
         once.weekdayAndDay(day)
         assertEquals(looked + 1, counted.asked)
+    }
+
+    // ————— the weeks in a row, which are v2's own —————
+
+    @Test fun theWeeksInARowGoFromMondayToSunday() {
+        fun row(vararg days: String): String? = HistoryRig().apply { for (day in days) sets(day, push, 20) }.shown().drawn.inARow
+        assertNull(row("2027-01-15"), "one week is no row")
+        assertNull(row("2027-01-15", "2027-01-14", "2027-01-11"), "three days of one week")
+        assertEquals("2 weeks in a row", row("2027-01-15", "2027-01-04"), "a Friday, and the Monday of the week before")
+        assertEquals("2 weeks in a row", row("2027-01-11", "2027-01-10"), "a Monday, and the Sunday before it")
+        assertEquals("3 weeks in a row", row("2027-01-12", "2027-01-10", "2027-01-08", "2026-12-28"), "across the year")
+        assertEquals("2 weeks in a row", row("2027-01-15", "2027-01-08", "2026-12-27", "2026-12-20"), "up to the week without a set")
+
+        // A week that has only begun takes nothing away, and one that is over does.
+        assertEquals("2 weeks in a row", row("2027-01-10", "2027-01-03"))
+        assertNull(row("2027-01-03", "2026-12-27", "2026-12-20"))
+        // What a clock that was wrong has logged is not counted before its time.
+        assertNull(row("2027-01-15", "2027-01-20", "2027-01-27"))
+    }
+
+    @Test fun aLongRowIsCountedToItsEnd() {
+        val rig = HistoryRig()
+        // Every sixth day, for two years and across both ends of summer time in New York.
+        val monday = Calendar.dayOfDate(2027, 1, 11)
+        for (back in 0L until 122L) rig.sets(Calendar.dayString(monday - back * 6), push, 20)
+        assertEquals("105 weeks in a row", rig.shown().drawn.inARow)
+    }
+
+    @Test fun theWeeksInARowAreThoseOfTheSetsWhateverTheScreenShows() {
+        val rig = HistoryRig().sets("2027-01-14", push, 20).weight("2027-01-05", lat, 35.0, 37.5).shown()
+        assertNull(rig.drawn.inARow, "a weight that was changed is no training")
+        rig.sets("2027-01-06", push, 20)
+        assertNull(rig.drawn.inARow, "the page is what was drawn")
+        rig.shown()
+        assertEquals("2 weeks in a row", rig.drawn.inARow)
+        rig.history.toggleWeights()
+        assertTrue(rig.drawn.showsWeights)
+        assertEquals("2 weeks in a row", rig.drawn.inARow)
+
+        // A day that is none is in no week.
+        rig.stored("log", "[{\"d\":\"2027-01-14\",\"ex\":\"push-up\"},{\"d\":\"soon\",\"ex\":\"push-up\"},{\"ex\":\"push-up\"}]").shown()
+        assertNull(rig.drawn.inARow)
+    }
+
+    // ————— a day that a link leads to, which is v2's own —————
+
+    @Test fun aLinkOpensItsDayAndThePageSaysWhichItIsOnce() {
+        val rig = HistoryRig().sets("2027-01-14", push, 20).sets("2027-01-12", push, 20, 18).sets("2027-01-08", push, 15).shown()
+        assertNull(rig.drawn.goTo)
+        rig.history.toggleDay("2027-01-14")
+        rig.history.openAt("2027-01-12")
+        assertEquals("2027-01-12", rig.drawn.goTo)
+        assertEquals(listOf("2027-01-12"), rig.days.filter { it.open != null }.map { it.day }, "that day is open and no other")
+        val byTap = HistoryRig().sets("2027-01-14", push, 20).sets("2027-01-12", push, 20, 18).sets("2027-01-08", push, 15).shown()
+        byTap.history.toggleDay("2027-01-12")
+        assertEquals(byTap.day("2027-01-12"), rig.day("2027-01-12"), "as a tap opens it")
+        assertEquals(byTap.days.map { it.day }, rig.days.map { it.day })
+
+        // The next drawing says nothing of it, or the page would be pulled back to that day at every tap.
+        rig.shown()
+        assertNull(rig.drawn.goTo)
+        assertNotNull(rig.day("2027-01-12").open)
+        rig.history.toggleDay("2027-01-12")
+        assertNull(rig.drawn.goTo)
+        assertNull(rig.day("2027-01-12").open)
+    }
+
+    @Test fun aLinkedDayThatIsOlderThanTheLastThirtyStandsBelowThemUntilAnotherScreenComesOn() {
+        val rig = HistoryRig()
+        val first = Calendar.dayOfDate(2026, 11, 1)
+        for (n in 0L until 40L) rig.sets(Calendar.dayString(first + n), push, 20)
+        rig.shown()
+        val last = rig.days.map { it.day }
+        assertEquals(30, last.size)
+        assertEquals("2026-11-11", last.last())
+
+        rig.history.openAt("2026-11-03")
+        assertEquals(last + "2026-11-03", rig.days.map { it.day })
+        assertNotNull(rig.day("2026-11-03").open)
+        assertEquals("2026-11-03", rig.drawn.goTo)
+        // It stays while the screen does, closed or open. Another one takes its place.
+        rig.history.toggleDay(last.first())
+        assertEquals(last + "2026-11-03", rig.days.map { it.day })
+        assertNull(rig.day("2026-11-03").open)
+        rig.history.openAt("2026-11-01")
+        assertEquals(last + "2026-11-01", rig.days.map { it.day })
+        // One of the thirty is there once.
+        rig.history.openAt("2026-11-11")
+        assertEquals(last, rig.days.map { it.day })
+        rig.history.openAt("2026-11-10")
+        assertEquals(last + "2026-11-10", rig.days.map { it.day }, "the first one that is not")
+        rig.screens.show(Screens.EXERCISES)
+        rig.shown()
+        assertEquals(last, rig.days.map { it.day })
+        assertTrue(rig.days.all { it.open == null })
+    }
+
+    @Test fun aLinkedDayShowsAmongTheDaysWhateverShowedBefore() {
+        val rig = HistoryRig().sets("2027-01-14", push, 20).sets("2027-01-12", push, 20).weight("2027-01-05", lat, 35.0, 37.5).shown()
+        rig.history.toggleWeights()
+        assertTrue(rig.drawn.showsWeights)
+        rig.history.openAt("2027-01-12")
+        assertFalse(rig.drawn.showsWeights)
+        assertNotNull(rig.day("2027-01-12").open)
+    }
+
+    @Test fun aDayWithoutASetOpensNothing() {
+        val rig = HistoryRig().sets("2027-01-14", push, 20).weight("2027-01-05", lat, 35.0, 37.5).shown()
+        val page = rig.page
+        for (day in listOf("2027-01-13", "2027-01-05", "2031-01-01", "", "soon")) rig.history.openAt(day)
+        assertSame(page, rig.page)
+        // Nor does one while another screen shows.
+        rig.screens.show(Screens.EXERCISES)
+        rig.history.openAt("2027-01-14")
+        assertNull(rig.page)
+        assertTrue(rig.shown().days.all { it.open == null })
+        // What the log holds besides is of no matter to a link, and neither is a day whose sets are all taken away while it stands there.
+        rig.stored("log", """[null,7,"2027-01-14",{"ex":"push-up"},{"t":1,"d":"2027-01-14","ex":"push-up","mode":"reps","v":3}]""").shown()
+        rig.history.openAt("2027-01-14")
+        assertEquals("2027-01-14", rig.drawn.goTo)
+        rig.stored("log", """[{"t":1,"d":"2027-01-12","ex":"push-up","mode":"reps","v":3}]""").shown()
+        assertEquals(listOf("2027-01-12"), rig.days.map { it.day })
+        assertNull(rig.drawn.goTo)
     }
 }

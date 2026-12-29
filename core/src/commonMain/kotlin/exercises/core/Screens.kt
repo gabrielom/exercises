@@ -7,7 +7,7 @@ import kotlinx.coroutines.flow.StateFlow
 class ScreensState(
     /** "exercises", "routine" or "history". */
     val tab: String,
-    /** On the Exercises screen: "all", or a category of the catalog. */
+    /** On the Exercises screen: "all", a category of the catalog, or "today" ([Screens.showToday]). */
     val category: String,
     /** "all", or one of that category's sub-groups. */
     val group: String,
@@ -51,6 +51,9 @@ class Screens(private val routine: RoutineEngine? = null, private val history: H
 
         /** The chip for every category, and the one for every sub-group of a category. */
         const val ALL = "all"
+
+        /** In the place of a category while the Exercises screen shows what is to be trained today ([Today]). The classic app has no such view. */
+        const val TODAY = "today"
     }
 
     private val published = MutableStateFlow(ScreensState(EXERCISES, ALL, ALL))
@@ -105,6 +108,16 @@ class Screens(private val routine: RoutineEngine? = null, private val history: H
         if (id != ALL && id !in groups) return
         leftOn[now.category] = id
         published.value = ScreensState(now.tab, now.category, id)
+    }
+
+    /**
+     * The Exercises screen shows what is to be trained today and nothing
+     * else. That is a view of its own beside the categories, with a place of
+     * its own that it was scrolled to. [Today.open] is the tap that brings
+     * it on, and a tap on any chip leaves it.
+     */
+    internal fun showToday() {
+        if (published.value.tab == EXERCISES) published.value = ScreensState(EXERCISES, TODAY, ALL)
     }
 
     /** For tests: the sub-group of every category that was ever given one. */

@@ -75,6 +75,13 @@ class Preview(private val storage: Storage, private val store: Store, private va
          */
         const val ON_RESET = "This empties the preview only. The classic app keeps its data, and v2 takes that in again the next time it opens."
 
+        /**
+         * What is said before the preview's weight changes are cleared while
+         * it shares no gist. The classic app's words speak of one, and what
+         * is cleared here stays cleared here alone.
+         */
+        const val ON_CLEARING_WEIGHTS = "This clears them in the preview only. The classic app keeps its own."
+
         /** Merged into the preview's own. */
         val MERGED = listOf("log", "deleted", "prefs", "wlog")
 

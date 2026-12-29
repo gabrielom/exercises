@@ -162,6 +162,9 @@
     .row.check > b small { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; font-weight: 400; }
     .row.check > span { white-space: nowrap; }
     .row.check .marks { display: flex; gap: 8px; margin-top: 8px; }
+    /* A switch of the system's own that lies under what a finger taps: it is there, and shows nothing of itself. */
+    .over { position: relative; }
+    .over .under { position: absolute; left: 50%; top: 50%; opacity: 0; pointer-events: none; }
     /* How many frames took how long: one bar per span of time. */
     .row.bar-row { align-items: center; }
     .row.bar-row > b { flex: 0 0 7.5em; }

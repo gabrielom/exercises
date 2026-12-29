@@ -1,5 +1,7 @@
 package exercises.core
 
+import exercises.core.json.Js
+
 /**
  * The app without its screens: one of everything, made in the order in which
  * the parts need each other. A screen takes from here what it shows and what
@@ -88,29 +90,51 @@ class App(
     val sync = GistSync(store, clock, network)
 
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
-    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, if (preview != null) Preview.ON_RESET else null, { preview?.setupCode() }, host, ::quiet)
+    val settings = Settings(
+        store, clock, language, toast, theme, files, clipboard, sync,
+        resetNote = if (preview != null) Preview.ON_RESET else null,
+        weightsNote = if (preview != null) Preview.ON_CLEARING_WEIGHTS else null,
+        classicCode = { preview?.setupCode() },
+        host = host,
+        quiet = ::quiet,
+    )
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
     val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
 
     /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine and the History screen hear from it when theirs comes on. */
     val screens = Screens(routine, this.history)
-    val grid = Grid(screens, store, rules, player)
+
+    /** What to train today, for the top of the Exercises screen ([Today.entry]). */
+    val today = Today(store, clock, language, screens, routine, player)
+    val grid = Grid(screens, store, rules, player, today)
+
+    /**
+     * The ways to one thing in the app from outside its screens. A page
+     * hands a link on here ([Places.follow]): what stood behind the # of its
+     * address as the app started, and what comes to stand there later.
+     */
+    val places = Places(screens, player, routine, this.history, today, ::free)
+
+    /** Whatever the app has, found by typing. It is made for a keyboard ([keyboard]). */
+    val palette = Palette(places, today, ::free)
 
     /**
      * Back takes away what lies on top: the keypad, the figure full screen,
      * the player, the sheet of an exercise on the History screen, a question
-     * that Settings ask. It hears by itself when one of them comes on or
-     * goes, and a page says only when the browser has walked
+     * that Settings ask, the palette. It hears by itself when one of them
+     * comes on or goes, and a page says only when the browser has walked
      * ([WayBack.went]).
      */
-    val wayBack = WayBack(history, clock) { this.history.over() + player.over() + settings.questions.over() }
+    val wayBack = WayBack(history, clock) { this.history.over() + player.over() + settings.questions.over() + palette.over() }
 
     init {
         player.comeOrGone = wayBack::settle
         player.closed = this.history::redraw
+        player.summaryOf = today::summary
         this.history.comeOrGone = wayBack::settle
         settings.questions.comeOrGone = wayBack::settle
+        palette.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
         store.onChange = sync::changed
         takeover?.let { store.onReset = it::forget }
@@ -131,14 +155,23 @@ class App(
      * Nothing is going on that a new start would take away: no exercise is
      * open in the player or on the History screen's sheet, no figure is being
      * looked at in the viewer, no série of the routine is in its player, no
-     * question waits for its answer and no file is being chosen in Settings,
-     * and no message still offers an Undo. A number that is half typed is
-     * over an open player, and so is counted with it. This is the app's
-     * answer to the shell, which starts a waiting build only when it is true.
+     * question waits for its answer, no file is being chosen and GitHub is
+     * not being asked in Settings, nothing is being looked for in the
+     * palette, and no message still offers an Undo. A number that is half
+     * typed is over an open player, and so is counted with it. This is the
+     * app's answer to the shell, which starts a waiting build only when it is
+     * true.
      */
-    fun quiet(): Boolean =
+    fun quiet(): Boolean = free() && !settings.busy && toast.state.value?.undo == null
+
+    /**
+     * Nothing lies over the screens and nothing runs, so the palette can
+     * come on and a link can be followed. What Settings have under way with
+     * GitHub goes on behind any screen, as it does after a tap on a tab.
+     */
+    private fun free(): Boolean =
         player.state.value == null && viewer.state.value == null && routine.state.value == null && history.sheet.value == null &&
-            !settings.busy && toast.state.value?.undo == null
+            settings.questions.state.value == null && palette.state.value == null
 
     /**
      * A countdown is running, so [tick] is wanted about four times a second,
@@ -161,33 +194,102 @@ class App(
     }
 
     /**
-     * A key of a keyboard was pressed, under the name a browser gives it
-     * (`KeyboardEvent.key`). [alone] says that the key is nobody else's: it
-     * was pressed without Ctrl, Alt or a command key, which make a shortcut
-     * of a key, and nothing else on the page has taken it or has the
-     * keyboard. True if the key did something.
+     * A key of a keyboard went down. True if it was one for the app, and
+     * then the browser does nothing of its own with it.
      *
-     * While the [keypad] is open the keys are its own, as they are a
-     * browser's question's in the classic app: the digits, the point and
-     * the comma type, Backspace and Delete erase, and Enter is OK, each of
-     * them only when it was pressed alone. Escape is Cancel. With no keypad
-     * Escape is a no to the question that is open, or else closes the figure
-     * that is shown full screen, or else the sheet of an exercise on the
-     * History screen, and no key does anything else: the player stays, as in
-     * the classic app. Escape is taken however it was pressed, which is how
-     * the classic app takes it.
+     * What lies on top has the keys to itself. While the [keypad] is open
+     * the digits, the point and the comma type, Backspace and Delete erase,
+     * and Enter is OK, as in a browser's question in the classic app. In the
+     * [palette] every letter types, the arrows choose a line and Enter goes
+     * there. A question, the figure full screen and the sheet of an exercise
+     * take none but Escape: no key is a yes.
+     *
+     * Escape cancels the keypad, closes the palette, is a no to a question,
+     * or closes the figure or the sheet. The player stays, as in the classic
+     * app, whose one key this is, and it is taken however it was pressed,
+     * which is how the classic app takes it. Every other key is v2's own,
+     * and one that is somebody else's is left alone.
+     *
+     * In the player Space is Done for an exercise that is counted in reps,
+     * and pauses a countdown or lets it run. Enter is the large button
+     * whatever is counted. The arrows go to the exercise before and to the
+     * one after, and a digit begins the count of reps
+     * ([PlayerEngine.typeReps]). On the page after the last of them Space
+     * and Enter lead back. While a série of the routine is live Space pauses
+     * it or lets it run, and the arrows are its two buttons beside that.
+     *
+     * With nothing on top "/" opens the [palette], and so does the command
+     * key with K, or Ctrl with K where there is no command key.
+     *
+     * The browser tells of a key again and again while it is held. All of
+     * this happens once for each time a key goes down: no exercise is done
+     * twice because a finger was slow, and none is done by the Enter that
+     * was the keypad's OK. Only what erases, and the arrows in the palette,
+     * go on.
      */
-    fun keyboard(key: String, alone: Boolean): Boolean {
+    fun keyboard(press: KeyPress): Boolean {
+        val key = press.key
+        if (palette.state.value != null) return palette.key(press)
         val asking = keypad.state.value != null
         return when {
-            key == "Escape" -> if (asking) keypad.cancel() else settings.questions.no() || viewer.escape() || history.closeSheet()
-            !asking || !alone -> false
-            key == "Enter" -> { keypad.enter(); true }
-            // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.
-            key == "Backspace" || key == "Delete" -> keypad.erase().also { keypad.touched() }
-            else -> key.length == 1 && keypad.key(key[0]).also { keypad.touched() }
+            key == Keys.CLOSE -> if (asking) keypad.cancel() else settings.questions.no() || viewer.escape() || history.closeSheet()
+            asking -> press.alone && keypadKey(press)
+            press.command && key.lowercase() == Keys.FIND_WITH_COMMAND -> palette.open()
+            !press.alone -> false
+            key == Keys.FIND -> palette.open()
+            // The figure is the one thing without keys of its own that lies over something with keys.
+            viewer.state.value != null -> false
+            player.state.value != null -> playerKey(press)
+            routine.state.value != null -> routineKey(press)
+            else -> false
         }
     }
+
+    private fun keypadKey(press: KeyPress): Boolean = when {
+        press.key == Keys.ENTER -> { if (!press.held) keypad.enter(); true }
+        // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.
+        press.key == Keys.ERASE || press.key == Keys.DELETE -> keypad.erase().also { keypad.touched() }
+        press.key.length != 1 -> false
+        // The digit that has opened the keypad is often still down. It stands there once.
+        press.held -> press.key[0] in Keypad.TYPES
+        else -> keypad.key(press.key[0]).also { keypad.touched() }
+    }
+
+    private fun playerKey(press: KeyPress): Boolean {
+        val now = player.state.value!!
+        player.touched()
+        when (press.key) {
+            Keys.DONE, Keys.ENTER -> when {
+                press.held -> {}
+                now.finished -> player.close()
+                press.key == Keys.ENTER || Js.strictEquals(now.mode, "reps") -> player.done()
+                else -> player.pauseOrResume()
+            }
+            Keys.PREVIOUS -> if (!press.held) player.previous()
+            Keys.NEXT -> if (!press.held) player.next()
+            else -> return press.key.length == 1 && player.typeReps(press.key[0]).also { keypad.touched() }
+        }
+        return true
+    }
+
+    private fun routineKey(press: KeyPress): Boolean {
+        val act: () -> Unit = when (press.key) {
+            Keys.DONE -> routine::playPause
+            Keys.PREVIOUS -> routine::back
+            Keys.NEXT -> routine::skip
+            else -> return false
+        }
+        if (!press.held) act()
+        return true
+    }
+
+    /**
+     * A finger has lifted from the page. A screen says so at every lift: a
+     * player that a link opened, before anybody has touched the page, is
+     * counted among what Back takes away from the first touch on
+     * ([Layer.tapped]).
+     */
+    fun touched(): Unit = player.touched()
 
     /** The page went out of view, or is closing: the routine keeps where it stands, and what waits to be synced goes out at once. */
     fun away() {

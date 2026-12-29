@@ -94,6 +94,9 @@ internal class Roomy(private val under: MemoryStorage) : Storage {
     }
 }
 
+/** A key of a keyboard that is pressed once, by itself or with something else held, for a test that has no more to say of it. */
+internal fun App.keyboard(key: String, alone: Boolean = true): Boolean = keyboard(KeyPress(key, alone))
+
 /**
  * One device with the classic app's data on it, and the preview started on
  * it as often as a test likes. Every start is a new [App] on what the last

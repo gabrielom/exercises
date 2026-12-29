@@ -1,8 +1,7 @@
 // Settings of the real app (v2/, see real.spec.cjs), with the classic app's
 // own page open beside it at the same size, in the same font and on one clock
-// that the test stops and moves (beside.cjs, settings.cjs). Here the app
-// cannot sync, as the shell is built: it says so, and that is all there is of
-// sync. sync.spec.cjs has the rest.
+// that the test stops and moves (beside.cjs, settings.cjs). The device is not
+// connected to a gist here. sync.spec.cjs has the rest of the sync card.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -19,7 +18,7 @@ test('Settings say and draw what the classic app\'s do, from the top of the page
   test.setTimeout(300_000);
   const { build, beside, appTop, alike, same, open, show, onBoth, push, go, neverMeasured, itself, theme, place } = await bothSettings({ context, page, server, tmp });
   await open();
-  await alike('the page', () => true);
+  await alike('the page');
   const { version, says } = await itself();
   expect([version, says.replace(/checked \d\d?:\d\d( [AP]M)?$/, 'checked')], 'which build it is, and what is known of a newer one').toEqual([build.release.version, `Preview · build ${build.release.id.slice(0, 7)} · up to date · checked`]);
   await push(3000);
@@ -55,7 +54,7 @@ test('Settings say and draw what the classic app\'s do, from the top of the page
   await left('who comes back from another tab finds the days');
   await open();
   await same('and the gear leads to its top each time');
-  expect(neverMeasured(), 'and everything on it was measured').toEqual([]);
+  expect(neverMeasured().filter(name => !/Exercises|Routine|History/.test(name)), 'and everything on it was measured, but for the bar at the foot').toEqual([]);
   await nothingWentWrong(page, seen);
 });
 
@@ -222,6 +221,8 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   test.setTimeout(300_000);
   const { build, alike, open, go, row, says, itself, push } = await bothSettings({ context, page, server, tmp });
   await open();
+  // What the app says of itself stands at the end of the page, under the bar at the foot until it is brought up.
+  await push(3000);
   await tap(page, button(page, 'Check'));
   await says('Up to date · ' + build.release.version);
   await go(5000);
@@ -245,6 +246,7 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
   await go(450);
   expect(await launch(), 'the start page opens v2 from now on').toBe('1');
+  // The page was a line shorter while the app looked, and each of the two makes up for that in its own way.
   await push(3000);
   await alike('the page with the switch on');
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
@@ -272,12 +274,25 @@ test('under About the app looks for a newer build, starts one that lies ready, t
 
 test('from Settings there is a way to the classic app', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(120_000);
-  const { open, row } = await bothSettings({ context, page, server, tmp });
+  const { open, push, row } = await bothSettings({ context, page, server, tmp });
   await open();
+  await push(3000);
   await tap(page, row('Open the classic version'));
   await page.waitForSelector('nav.tabbar');
   expect(page.url()).toBe(server.classic);
   expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+// A copy of the site that does not name GitHub's addresses is one that does not sync. The page that is served names them (network.spec.cjs, sync.spec.cjs).
+test('where the page may not ask GitHub, the app says that it does not sync, and offers nothing that would', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(180_000);
+  const { alike, open } = await bothSettings({ context, page, server, tmp }, { sync: false });
+  await open();
+  // The page is short, and nothing of it lies behind the edge of the bar at the foot: so that is compared here.
+  await alike('two sentences in place of the steps, the field and its button', () => true);
+  await expect(button(page, 'Connect')).toHaveCount(0);
+  await expect(page.locator('#app > input')).toHaveCount(0);
+  await nothingWentWrong(page, seen);
 });
 
 test('a row and the arrow stand on their tint under the mouse until it is let go, as in the classic app', async ({ context, page, server, seen, tmp }) => {
@@ -299,6 +314,10 @@ test('a row and the arrow stand on their tint under the mouse until it is let go
 });
 
 // ————— in other windows —————
+//
+// Here the page may not ask GitHub, and its card on sync is two sentences: so
+// nothing of the page lies right behind the edges of the question. The whole
+// card is compared in such windows by sync.spec.cjs.
 test.describe('on other devices', () => {
   const HOME = [1194, 1240];
   test.use({ viewport: { width: HOME[0], height: HOME[1] } });
@@ -309,7 +328,7 @@ test.describe('on other devices', () => {
   ];
   test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on small ones Settings and their question stand as they are to', async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
-    const { beside, go, alike, same, open, resize, push, row, itself } = await bothSettings({ context, page, server, tmp }, { dark: true });
+    const { beside, go, alike, same, open, resize, push, row, itself } = await bothSettings({ context, page, server, tmp }, { dark: true, sync: false });
     await open();
     let dark = true;
     for (const [width, height, strip, darkNow, where] of WINDOWS) {
@@ -346,7 +365,7 @@ for (const { pixels, where, width, height, fine } of [
   test.use({ deviceScaleFactor: pixels, viewport: { width, height } });
   test(`${where} Settings and their question are drawn with the same five kinds of drawing`, async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
-    const { alike, same, open, go, row, theme, holdRow, letGo } = await bothSettings({ context, page, server, tmp });
+    const { alike, same, open, go, row, theme, holdRow, letGo } = await bothSettings({ context, page, server, tmp }, { sync: false });
     await open();
     if (fine) await alike('the page'); else await same('the page says what it is to say, and nearly where', 3);
     // Whatever a row's height comes to in pixels, its tint asks for no kind of drawing of its own.

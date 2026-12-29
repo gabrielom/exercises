@@ -663,7 +663,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Forty-three more, learned in milestone 5:
+Forty-four more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -798,15 +798,16 @@ Forty-three more, learned in milestone 5:
   answer can come when the connection it was asked with has gone. So a round
   asks whether that is still there (`still`) before it stores, writes or notes
   anything.
-- Whether the app syncs is for the policy of its page to say. `Main.kt` hands
-  it a network only where `connect-src` names GitHub's address
-  (`BrowserNetwork.mayAsk`), and `shell/index.html` does not name it before
-  the owner has said how v2 joins the gist of the app in daily use. Until then
-  Settings say that this preview does not sync. The tests of the sync card run
-  the same built app under a copy of that page which names it
-  (`shellThatMayAsk` in `tests/v2/github.cjs`). No test talks to GitHub: those
-  of the core have `FakeGitHub`, and those in a browser a server of their own,
-  or GitHub's addresses answered by the test.
+- Whether the app can sync is for the policy of its page to say. `Main.kt`
+  hands it a network only where `connect-src` names GitHub's address
+  (`BrowserNetwork.mayAsk`), as `shell/index.html` does. Under a page that
+  does not name it, Settings say that this preview does not sync, and a test
+  runs the built app that way (`shellThatMayAsk` in `tests/v2/github.cjs`).
+- v2 joins the gist of the app in daily use at one tap in its Settings, once
+  on each device, and never by itself: the owner chose so. A build asks GitHub
+  nothing before that tap. No test talks to GitHub: those of the core have
+  `FakeGitHub`, and those in a browser a server of their own, or GitHub's
+  addresses answered by the test.
 - What v2 does otherwise in a sync on purpose is in no case. The generator
   leaves out the steps that lead there and says why (`someReply`, `syncTime`
   and `syncStep` in `tools/diff/cases.mjs`), and a plain test holds v2's side

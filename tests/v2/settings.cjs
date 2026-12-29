@@ -11,6 +11,7 @@
 const { expect } = require('./support.cjs');
 const { tap, tab, button, said } = require('./app.cjs');
 const { bothApps } = require('./beside.cjs');
+const { shellThatMayAsk } = require('./github.cjs');
 
 // ————— what is v2's own —————
 const NO_SYNC = 'This preview does not sync yet. Each time it opens it takes in what the classic app has logged on this device, and what you log here stays here.';
@@ -233,9 +234,9 @@ const KEYS = ['log', 'wlog', 'prefs', 'settings', 'deleted'];
 // Down the page the heights of its lines, each a whole number of pixels in the app, add up to so many points.
 const DOWN = 2.5;
 
-//   sync   the app runs in a shell in which it can sync, and the classic app's own card is left as it is
-async function bothSettings(fixtures, { sync = false, ...look } = {}) {
-  const both = await bothApps(fixtures, { store: [holdsData, NOW], read: settingsPage, now: NOW, long: true, ...look }), { page } = fixtures, { beside, go, onBoth, show, told } = both;
+//   sync   whether the page may ask GitHub, as the one that is served may. Where it may not, the app says that it does not sync
+async function bothSettings(fixtures, { sync = true, ...look } = {}) {
+  const both = await bothApps(fixtures, { store: [holdsData, NOW], read: settingsPage, now: NOW, long: true, shell: sync ? null : shellThatMayAsk(fixtures.tmp), ...look }), { page } = fixtures, { beside, go, onBoth, show, told } = both;
   await beside.evaluate(dress, { noSync: sync ? null : NO_SYNC, rows: ROWS, styles: styles(Math.floor(1.5 * both.scale) / both.scale) });
   // The classic app has the browser ask, and the browser takes the answer that the test has ready.
   const asks = [];

@@ -362,7 +362,7 @@ test.describe('the network', () => {
 
   test('whether an address may be asked can be told before it is asked: the page\'s policy names it', async ({ page, server, hub, seen }) => {
     await open(page, server);
-    expect(await mayBeAsked(page, hub.address, ...GITHUB)).toEqual(['true', 'false', 'false']);
+    expect(await mayBeAsked(page, hub.address, ...GITHUB), 'as it is served, and with the address of the tests').toEqual(['true', 'true', 'true']);
     const under = policy => page.evaluate(policy => { document.querySelector('meta[http-equiv="Content-Security-Policy"]').content = policy; }, policy);
     await under(`connect-src 'self' ${GITHUB.join(' ')}; base-uri 'self'`);
     expect(await mayBeAsked(page, hub.address, ...GITHUB)).toEqual(['false', 'true', 'true']);
@@ -404,7 +404,6 @@ test.describe('the network', () => {
 
   test('one device with the classic app and one with the core over this module share a gist', async ({ browser, server }) => {
     const errors = [], gists = { files: {} };
-    await mayAsk(server, ...GITHUB);
     const classic = await withClassic(await device(browser, gists, errors), server), inClassic = classic.inClassic;
     // Nothing in the probe syncs by itself.
     const v2 = await device(browser, gists, errors);
@@ -467,7 +466,6 @@ test.describe('the network', () => {
 
   test('beside the classic app on one device, the app joins its gist at one tap and leaves its data alone', async ({ browser, server }) => {
     const errors = [], gists = { files: {} };
-    await mayAsk(server, ...GITHUB);
     const one = await withClassic(await device(browser, gists, errors), server), inClassic = one.inClassic;
     await inClassic('log', set('calf-press', 30), 2);
     // Another page of the same browser: the same storage, the same time.

@@ -2,10 +2,6 @@
 // app's own card open beside it (beside.cjs, settings.cjs) and a stand-in for
 // GitHub (github.cjs). Nothing in here talks to GitHub.
 //
-// The app runs in a copy of the shell whose page may ask GitHub. The page of
-// the shell as it is may not, so the app has no sync there and says so
-// (settings.spec.cjs).
-//
 // The field for a token and the setup code are the browser's own, laid over
 // the canvas (OverTheCanvas in platform/, which fields.spec.cjs tests). Here
 // they are looked at as a part of the page: a test asks what is drawn, what
@@ -17,7 +13,7 @@ const { test, expect, REPO } = require('./support.cjs');
 const { quiet, tap, tab, button, ticks, awayAndBack, fingersOn } = require('./app.cjs');
 const { nothingWentWrong } = require('./beside.cjs');
 const { bothSettings, NOW } = require('./settings.cjs');
-const { GITHUB, FILE, TOKEN, gitHubFor, shellThatMayAsk } = require('./github.cjs');
+const { GITHUB, FILE, TOKEN, gitHubFor } = require('./github.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo' });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
@@ -31,9 +27,9 @@ const shared = () => ({
 });
 
 async function bothSyncing(fixtures, look = {}) {
-  const { context, page, seen, tmp } = fixtures, gists = { files: { [GIST]: JSON.stringify(shared()) } }, asked = [];
+  const { context, page, seen } = fixtures, gists = { files: { [GIST]: JSON.stringify(shared()) } }, asked = [];
   await gitHubFor(context, gists, asked);
-  const both = await bothSettings(fixtures, { sync: true, shell: shellThatMayAsk(tmp, ...GITHUB), ...look }), { beside, go, says, classicSays } = both;
+  const both = await bothSettings(fixtures, look), { beside, go, says, classicSays } = both;
   // The field for a token, and the setup code.
   const field = page.locator('#app > input'), theirField = beside.locator('#syncToken'), code = page.locator('#app > div').filter({ hasText: /^exsync1:/ }), theirCode = beside.locator('#setupCode');
   // What is typed takes the place of what stood in the field.

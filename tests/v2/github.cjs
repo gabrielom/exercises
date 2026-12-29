@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { REPO } = require('./support.cjs');
 
-// The two addresses that sync asks, as the page's policy has to name them.
+// The two addresses that sync asks, as the page's policy names them.
 const GITHUB = ['https://api.github.com', 'https://gist.githubusercontent.com'];
 // What GitHub lets a page of another address send (its documentation: network.spec.cjs).
 const ALLOWED = 'Authorization, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Unmodified-Since, X-Requested-With';
@@ -50,13 +50,16 @@ async function gitHubFor(context, gists, log) {
   });
 }
 
-// A copy of shell/ whose page may ask these addresses as well. The page of a
-// release is one of its files, so it is made that way and not changed by the server.
+// A copy of shell/ whose page may ask these addresses and none of GitHub's
+// besides. The page of a release is one of its files, so it is made that way
+// and not changed by the server.
 function shellThatMayAsk(tmp, ...addresses) {
-  const dir = path.join(tmp, 'shell-' + addresses.join(' ').replace(/\W+/g, '-')), page = path.join(dir, 'index.html');
+  const dir = path.join(tmp, 'shell-' + (addresses.join(' ').replace(/\W+/g, '-') || 'alone')), page = path.join(dir, 'index.html');
   if (!fs.existsSync(dir)) {
+    const html = fs.readFileSync(path.join(REPO, 'shell', 'index.html'), 'utf8'), named = ["connect-src 'self'", ...GITHUB].join(' ');
+    if (html.split(named).length !== 2) throw new Error('the policy of shell/index.html does not say "' + named + '" once');
     fs.cpSync(path.join(REPO, 'shell'), dir, { recursive: true });
-    fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace("connect-src 'self'", "connect-src 'self' " + addresses.join(' ')));
+    fs.writeFileSync(page, html.replace(named, ["connect-src 'self'", ...addresses].join(' ')));
   }
   return dir;
 }

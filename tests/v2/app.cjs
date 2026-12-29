@@ -395,15 +395,18 @@ async function fingersOn(context, pages) {
 // so a test can compare all of a line and not only what no font decides. The
 // app's text has the font's contextual forms (the colon between two figures
 // stands higher), which Chromium leaves out where letters are set apart.
-async function inTheAppsFont(beside, build) {
-  const file = weight => `v2/${build.release.names[`fonts/Inter-${weight}.otf`]}`;
-  await beside.addStyleTag({ content: `
+//
+// On the app's own page this is for the elements that lie over its canvas
+// (`its`): a browser writes them in the font that the page around them has.
+async function inTheAppsFont(page, build, its = null) {
+  const at = await page.evaluate(() => (location.pathname.endsWith('/v2/') ? '' : 'v2/')), file = weight => at + build.release.names[`fonts/Inter-${weight}.otf`];
+  await page.addStyleTag({ content: `
     @font-face { font-family: TheApps; font-weight: 100 500; src: url(${file('Regular')}); }
     @font-face { font-family: TheApps; font-weight: 501 900; src: url(${file('SemiBold')}); }
-    :root, body, button, input { font-family: TheApps !important; font-feature-settings: "calt"; }
-    * { transition: none !important; }` });
-  const loaded = await beside.evaluate(async () => (await Promise.all(['400 12px TheApps', '600 12px TheApps'].map(font => document.fonts.load(font)))).map(faces => faces.length));
-  if (loaded.some(faces => faces !== 1)) throw new Error('the classic app\'s page has not taken the app\'s font: ' + loaded);
+    ${its ?? ':root, body, button, input'} { font-family: TheApps !important; font-feature-settings: "calt"; }
+    ${its ? '' : '* { transition: none !important; }'}` });
+  const loaded = await page.evaluate(async () => (await Promise.all(['400 12px TheApps', '600 12px TheApps'].map(font => document.fonts.load(font)))).map(faces => faces.length));
+  if (loaded.some(faces => faces !== 1)) throw new Error('the page has not taken the app\'s font: ' + loaded);
 }
 // Everything the app tells a screen reader, in its order: as what, in which
 // words, what is written there, whether it is chosen or on, and where it

@@ -555,7 +555,11 @@ private fun Clock(countdown: Countdown, look: Look, onTap: () -> Unit) {
     }
 }
 
-/** The page after the last exercise of a list: how many of them have a set today, and the way back. */
+/**
+ * The page after the last exercise of a list: how many of them have a set
+ * today, and the way back. Between the two stands what was done, and which
+ * weights went up on the way, which is v2's own.
+ */
 @Composable
 private fun Closing(page: ClosingPage, look: Look, onBack: () -> Unit) {
     Column(
@@ -566,6 +570,15 @@ private fun Closing(page: ClosingPage, look: Look, onBack: () -> Unit) {
         Spacer(Modifier.height(9.dp))
         // The flexed arm at its end is one of the characters that the app draws.
         Words(page.line, look.type.closingLine)
+        val summary = page.summary
+        if (summary != null) {
+            Spacer(Modifier.height(4.dp))
+            BasicText(summary.inOneLine().brokenAtItsDots(), style = look.type.closingSummary)
+            if (summary.up.isNotEmpty()) {
+                Spacer(Modifier.height(20.dp))
+                WentUp(summary.up, look, Modifier.lined(look.c.card, look.c.line, 1.dp, 14.dp).padding(horizontal = 15.dp, vertical = 13.dp))
+            }
+        }
         Spacer(Modifier.height(21.dp))
         WideButton(PlayerWords.BACK, look, onTap = onBack)
     }

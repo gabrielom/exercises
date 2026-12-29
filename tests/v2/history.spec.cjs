@@ -98,7 +98,8 @@ const historyPage = () => {
   if (one('.heat')) {
     const window = one('.heat-scroll').getBoundingClientRect(), legend = one('.heat-legend');
     field('the calendar', one('.heat'));
-    tell(one('.heat-top > span'), 'text', 'left');
+    // In a narrow window it goes over two lines, and the app's box of them has all the room.
+    tell(one('.heat-top > span'), 'text', 'left', { parts: true, roomy: true });
     // Two words with the four shades between them. A word that is nobody's element is given one, which changes nothing.
     for (const word of [...legend.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)) {
       const range = document.createRange();
@@ -211,6 +212,27 @@ const CHANGES = [
   // One of them is stored as a text, which the classic app takes for another weight than the number and says came to nothing.
   [31, 'rope-pulldown', 22.5, 25], [33, 'leg-press-horizontal', 40, '40'], [62, 'hip-thrust', 70, 80], [90, 'pec-deck', 37.5, 40],
 ];
+// Beside the squares stands in v2 how many weeks in a row something was
+// logged, from Monday to Sunday and up to this one or up to the last. The
+// classic app has no such line. It is written into its page, counted there.
+const weeksInARow = () => {
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '.heat-top { gap: 10px; } .heat-top b { font-weight: 600; color: var(--accent-dark); }' }));
+  const two = n => String(n).padStart(2, '0'), dayOf = at => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  const mondayOf = day => { const at = new Date(day + 'T12:00'); at.setDate(at.getDate() - (at.getDay() + 6) % 7); return at; };
+  const write = () => {
+    const since = document.querySelector('.heat-top > span');
+    if (!since || since.querySelector('b')) return;
+    const weeks = new Set(JSON.parse(localStorage.getItem('exercises.log') || '[]').map(({ d }) => dayOf(mondayOf(d)))), at = mondayOf(dayOf(new Date()));
+    if (!weeks.has(dayOf(at))) at.setDate(at.getDate() - 7);
+    let inARow = 0;
+    for (; weeks.has(dayOf(at)); at.setDate(at.getDate() - 7)) inARow += 1;
+    if (inARow < 2) return;
+    since.firstChild.appendData('\u00a0· ');
+    since.append(Object.assign(document.createElement('b'), { textContent: `${inARow} weeks in a row`.replaceAll(' ', '\u00a0') }));
+  };
+  new MutationObserver(write).observe(document.getElementById('view'), { childList: true, subtree: true });
+  write();
+};
 // Each row of a list is a fifth of a point higher in the app, whose lines are
 // whole pixels high: the fourteen of them on a screen come to three points.
 const LIST = 3.2, listIn = high => Math.max(LIST, high / 59 * 0.23);
@@ -220,6 +242,7 @@ const OnThePage = thing => !thing.foot;
 async function bothHistories(fixtures, { sessions = SESSIONS, changes = CHANGES, ...look } = {}) {
   const both = await bothApps(fixtures, { store: [holdsLog, { sessions, changes, now: NOW }], read: historyPage, now: NOW, long: true, ...look });
   const { page } = fixtures, { beside, onBoth, show } = both;
+  await beside.evaluate(weeksInARow);
   // A tap on both, on something that is on the screen of both: a row by how it begins, and a button by its name.
   const starting = words => page.getByRole('button', { name: new RegExp('^' + words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ') });
   const rowOn = words => beside.locator('.d-row, .x-row').filter({ has: beside.locator(`b:text-is("${words}")`) }).first();
@@ -806,8 +829,9 @@ test('of the chips of a day as many show as have the room, in windows of every w
     await resize(width, 1240);
     await drawnAnew();
     await push(400, [width / 2, 600]);
-    await same(`in a window ${width} wide each day shows the same chips`, 4);
-    // What the room cuts is cut in the same place, and says so. The page is at its end, which is up to three points further up in the app, so what lies in the days is looked at.
+    // The page is at its end. Fifteen days are 3.3 points higher in the app, and the classic app's page ends at a whole point.
+    await same(`in a window ${width} wide each day shows the same chips`, 4.7);
+    // What the room cuts is cut in the same place, and says so. So much further up as the page is, what lies in the days is looked at.
     if (width < 340) await alike(`in a window ${width} wide the days`, { only: thing => !!thing.within && !thing.name.startsWith('card ') });
     for (const day of await told()) if (/ sets? /.test(day.says)) seenAs.add(day.says.replace(/ · [\d,]+ (reps|kg)/g, ''));
     expect(await beside.evaluate(() => [...document.querySelectorAll('.d-row')].filter(row => row.getBoundingClientRect().bottom < innerHeight - 90).length), 'and all fifteen days are on the screen').toBeGreaterThan(13);

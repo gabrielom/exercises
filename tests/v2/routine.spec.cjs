@@ -609,7 +609,10 @@ for (const { pixels, where, width, height, fine, wide } of [
       await go(450);
     }
     // The grid and the player make their figures smaller as well, and the player writes the largest digits of the app.
+    // Under "All" v2 has what to train today above them (today.spec.cjs).
     await onBoth('.tabbar [data-tab="exercises"]', tab(page, 'Exercises'));
+    await go(450);
+    await onBoth('.chips [data-cat="gym"]', tab(page, 'Gym'));
     await go(450);
     await measuredAlike('the figures of the grid are no rougher than in the classic app', { small: '.gcard .g-img img', atLeast: 6 });
     // The row of a série showed some of these a third as wide. In a wide window the group that has them is a tap away.

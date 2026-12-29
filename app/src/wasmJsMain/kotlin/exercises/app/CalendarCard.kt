@@ -28,9 +28,12 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
@@ -68,8 +71,8 @@ internal fun CalendarCard(page: LogPage, look: Look, measurer: TextMeasurer, mod
     val c = look.c
     val type = look.type
     Column(modifier.padding(top = 12.dp).lined(c.card, c.line, 1.dp, 14.dp).padding(horizontal = 13.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth().height(type.heatSince.line), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BasicText(page.since?.let { HistoryWords.SINCE + it } ?: HistoryWords.LAST_WEEKS, style = type.heatSince, maxLines = 1)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { BasicText(sinceWhen(page, type), Modifier.eachLineOf(type.heatSince.line), style = type.heatSince) }
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(HistoryWords.LESS, style = type.heatSmall, maxLines = 1)
                 for (level in 0..3) Spacer(Modifier.size(9.dp).field(c.heat(level), 3.dp))
@@ -83,6 +86,19 @@ internal fun CalendarCard(page: LogPage, look: Look, measurer: TextMeasurer, mod
             }
         }
         Weeks(page.weeks, look, measurer)
+    }
+}
+
+/**
+ * Since when something is logged, and behind it how many weeks in a row it
+ * was by now, which is v2's own. Where there is no room for both beside the
+ * shades, the second goes over to a line of its own.
+ */
+private fun sinceWhen(page: LogPage, type: Type): AnnotatedString = buildAnnotatedString {
+    append(page.since?.let { HistoryWords.SINCE + it } ?: HistoryWords.LAST_WEEKS)
+    page.inARow?.let {
+        append("\u00a0· ")
+        withStyle(type.heatInARow) { append(it.replace(' ', '\u00a0')) }
     }
 }
 

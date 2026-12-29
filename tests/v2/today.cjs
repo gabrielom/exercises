@@ -1,11 +1,14 @@
 // The Exercises screen of the real app beside the classic app's, with what v2
-// has above the tiles: what is to be trained today (today.spec.cjs).
+// has above the tiles: what is to be trained today (today.spec.cjs). And the
+// page that the player ends a list with, where v2 says what was done.
 //
-// The classic app has nothing like it. So the card and its chip are written
-// into the classic app's page, in its own colours and letters (`dress`), and
-// after that the two pages have to be alike: the card says and shows what the
-// test says it should, and every tile stands as far below it as it does there.
+// The classic app has nothing like either. So the card and its chip are
+// written into the classic app's page, in its own colours and letters
+// (`dress`), and after that the two pages have to be alike: the card says and
+// shows what the test says it should, and every tile stands as far below it
+// as it does there.
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { REPO } = require('./support.cjs');
 const { bothApps } = require('./beside.cjs');
@@ -13,6 +16,9 @@ const { bothApps } = require('./beside.cjs');
 const DAY = 24 * 3600 * 1000;
 // A Friday, at ten in the morning where the tests are (America/Sao_Paulo).
 const NOW = Date.UTC(2026, 9, 16, 13);
+
+// The flexed arm, which a device draws in colours of its own and the app as a sign, as large as a letter and in the colour of the text.
+const ARM = [...fs.readFileSync(path.join(REPO, 'app', 'src', 'wasmJsMain', 'kotlin', 'exercises', 'app', 'Icons.kt'), 'utf8').match(/val flexedArm = Icon\(([^)]*)\)/)[1].matchAll(/"([^"]*)"/g)].map(([, part]) => part).join('');
 
 // ————— what is v2's own —————
 // The sun stays where it is while the words beside it are pushed, and a word
@@ -44,6 +50,11 @@ const styles = line => `
   .td-up p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; line-height: 21px; }
   .td-up p:nth-child(2) { margin-top: 3px; }
   .td-up b { font-weight: 600; color: var(--accent-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .p-done-screen p svg { width: 1em; height: 1em; vertical-align: -0.136em; }
+  .td-sum { font-size: 13px; line-height: 19px; margin-top: 1px; color: var(--muted2); font-variant-numeric: tabular-nums; }
+  .p-done-screen > .td-up { width: 100%; margin: 17px 0 0; padding: 12px 14px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; text-align: left; }
+  .p-done-screen .td-up p { margin-top: 0; color: inherit; }
+  .p-done-screen .td-up p:nth-child(2) { margin-top: 3px; }
   .td-part.opens:active:not(:has(.td-go:active)) { transform: scale(0.985); }
   .td-go:active span { transform: scale(0.97); }
   .topbar > .chips:not(.sub) { height: 50px; margin-right: calc(var(--edge) + 34px); padding-right: 0; }
@@ -56,7 +67,7 @@ const styles = line => `
     .td-part + .td-part { border-top: 0; border-left: 1px solid var(--line); }
   }
 `;
-const dress = styles => {
+const dress = ([styles, arm]) => {
   document.head.append(Object.assign(document.createElement('style'), { textContent: styles }));
   const made = (name, className, ...inside) => {
     const element = document.createElement(name);
@@ -85,12 +96,19 @@ const dress = styles => {
         made('div', 'td-line', made('span', 'td-name', title), made('span', 'td-status' + (done ? ' done' : ''), status)),
         made('div', 'td-about', atItsDots(about))),
       action ? button(action, 'td-go' + (first ? '' : ' soft')) : tick()),
-    bar(filled),
-    up.length ? made('div', 'td-up', made('div', 'td-label', 'Went up'), ...up.map(([name, change]) => made('p', '', made('span', '', name), made('b', '', change)))) : null);
+    bar(filled), wentUp(up));
+  const wentUp = up => (up.length ? made('div', 'td-up', made('div', 'td-label', 'Went up'), ...up.map(([name, change]) => made('p', '', made('span', '', name), made('b', '', change)))) : null);
   // What the card says at the moment, as the test finds it right, and in `view` the séries whose exercises the view of its own has, while that one shows.
   // The card stands there and under "All". Everything is written anew when what it says changes, and after each drawing of the classic app's.
-  globalThis.__its = { plan: null, corpo: null, view: null };
+  // In `last` is what the player's page after a list says besides what the classic app has there: what was done of it, and what went up.
+  globalThis.__its = { plan: null, corpo: null, view: null, last: null };
   globalThis.__dressed = () => {
+    const last = document.querySelector('.p-done-screen'), { last: sums } = globalThis.__its;
+    if (last && sums && !last.querySelector('.td-sum')) {
+      const line = last.querySelector('p');
+      line.innerHTML = line.textContent.replace('💪', `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="${arm}"/></svg>`);
+      last.lastElementChild.before(...[made('div', 'td-sum', atItsDots(sums.line)), wentUp(sums.up)].filter(Boolean));
+    }
     const topbar = document.querySelector('.topbar'), grid = document.querySelector('.grid'), its = globalThis.__its, now = JSON.stringify(its);
     if (!topbar || !grid) return;
     const chips = topbar.querySelector('.chips:not(.sub)');
@@ -120,7 +138,7 @@ const dress = styles => {
     }
     topbar.querySelector('.fades').hidden = chips.scrollWidth - chips.clientWidth - chips.scrollLeft < 1;
   };
-  new MutationObserver(globalThis.__dressed).observe(document.getElementById('view'), { childList: true, subtree: true });
+  for (const id of ['view', 'player']) new MutationObserver(globalThis.__dressed).observe(document.getElementById(id), { childList: true, subtree: true });
   globalThis.__dressed();
 };
 
@@ -129,6 +147,30 @@ const exercisesPage = () => {
   globalThis.__dressed();
   const { told, things, words, boxOf, write, tell, field, figure, one, all, withTheBar } = globalThis.__reader();
   const inWords = elements => elements.map(element => words(element.textContent)).filter(Boolean);
+
+  // The player's page after a list, which lies over all of that. In a wide window it is a card in the middle, and the screen under it is dimmed.
+  const player = document.getElementById('player'), last = player.querySelector('.p-done-screen');
+  if (!player.hidden) {
+    const card = player.querySelector('.p-card'), cross = player.querySelector('.iconbtn'), up = last.querySelector('.td-up'), back = last.querySelector('.donebtn');
+    if (parseFloat(getComputedStyle(card).borderTopWidth)) field('the player\'s card', card);
+    told.push({ role: 'button', says: cross.getAttribute('aria-label'), held: 'left', whole: true, box: boxOf(cross) });
+    things.push({ name: 'the cross', box: boxOf(cross.firstElementChild), sign: true });
+    tell(last.querySelector('h2'), 'heading', 'middle');
+    tell(last.querySelector('p'), 'text', 'middle', { says: words(last.querySelector('p').textContent) + ' 💪' });
+    if (last.querySelector('.td-sum')) tell(last.querySelector('.td-sum'), 'text', 'middle', { roomy: true });
+    if (up) {
+      field('the card of what went up', up);
+      tell(up.firstElementChild, 'text', 'left');
+      for (const row of up.querySelectorAll('p')) {
+        told.push({ role: 'text', says: inWords([...row.children]).join(' '), held: 'left', whole: true, box: boxOf(row) });
+        for (const part of row.children) write(`"${words(part.textContent)}"`, part);
+      }
+    }
+    told.push({ role: 'button', says: words(back.textContent), held: 'middle', whole: true, box: boxOf(back) });
+    field('the field of the way back', back);
+    write('the word on the way back', back, { beside: ['the field of the way back'] });
+    return { told, things };
+  }
 
   // The two bars. A word is told with all the room that takes the tap for it, so only what it says is compared here. Where it stands is seen in the picture.
   // One that goes in under the fade at the end of the bar is not measured.
@@ -240,7 +282,7 @@ const holds = stored => {
 };
 // Writes the card into a page of the classic app. What it gives back tells that page what the card is to say from here on.
 async function dressed(beside, scale = 1) {
-  await beside.evaluate(dress, styles(Math.floor(1.5 * scale) / scale));
+  await beside.evaluate(dress, [styles(Math.floor(1.5 * scale) / scale), ARM]);
   return its => beside.evaluate(its => { Object.assign(globalThis.__its, its); globalThis.__dressed(); }, its);
 }
 // Both apps, with what the classic app holds, on their Exercises screens, with `says` for what the card is to say.

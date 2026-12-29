@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -126,6 +127,13 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
     // A row that lies aside goes back when the page is scrolled.
     LaunchedEffect(place) {
         snapshotFlow { GridPlace(place.firstVisibleItemIndex, place.firstVisibleItemScrollOffset) }.collect { swipe.scrolled() }
+    }
+
+    // A link has led to a day: its row stands at the top of the screen, before the first frame with it. The page says so once.
+    DisposableEffect(page) {
+        val at = (page as? LogPage)?.goTo?.let { day -> keyOf(RowId(HistoryTarget.Day(day))) }?.let { key -> lines.indexOfFirst { it.key == key } } ?: -1
+        if (at >= 0) place.requestScrollToItem(at)
+        onDispose { }
     }
 
     // The tapped day stays where it is under the finger, also when a day above it closes.

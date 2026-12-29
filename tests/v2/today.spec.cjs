@@ -157,6 +157,41 @@ test('whoever trains with the routine only is offered that and no word in the ba
   await nothingWentWrong(page, seen);
 });
 
+// ————— the end of a list —————
+// All of série E but its last exercise, done from five past eight this morning on, three sets of ten each. Two weights went up on the way, and one went down.
+async function allButOne() {
+  const { ofSeries } = await catalog(), done = ofSeries('e').slice(0, -1), at = i => NOW - 115 * 60000 + i * 6 * 60000, change = (ex, from, to, i) => ({ t: at(i), d: '2026-10-16', ex, from, to });
+  return {
+    log: done.flatMap(ex => [0, 1, 2].map(() => ex)).map((ex, i) => ({ t: at(i), d: '2026-10-16', ex: ex.id, mode: 'reps', v: 10, w: ex.weight })),
+    wlog: [change('smith-bench-press', 27.5, 30, 1), change('crossover-single', 6, 5, 9), change('french-press-cable', 35, 40, 12)],
+  };
+}
+// Three sets of thirty with 20 kg come to that at ten o'clock.
+const LAST = { line: '18 sets · 240 reps · 5,490 kg · 1h 55', up: [['Smith Machine Bench Press', '27.5 → 30 kg'], ['Cable French Press', '35 → 40 kg']] };
+// Both apps on the page that comes after the last exercise of série E.
+async function atTheEnd(fixtures, look) {
+  const both = await bothExercises(fixtures, await allButOne(), look), { page } = fixtures, { says, go, onBoth } = both;
+  await says({ last: LAST });
+  await onBoth('.chip[data-cat="gym"]', tab(page, 'Gym'));
+  await go(300);
+  await onBoth('.chip[data-group="e"]', tab(page, 'Série E'));
+  await go(300);
+  await onBoth('.gcard[data-ex="french-press-single"]', tileOf(page, 'Single-arm French Press'));
+  await go(300);
+  await onBoth('#player .p-card > .donebtn', button(page, 'Done'));
+  await go(5600);
+  return both;
+}
+test('after the last exercise of a list its page says what was done of it, in how much time, and which weights went up', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  const both = await atTheEnd({ context, page, server, tmp }), { go, onBoth } = both, alike = compared(both);
+  await alike('the page after série E');
+  await onBoth('.p-done-screen .donebtn', button(page, 'Back to the list'));
+  await go(300);
+  await expect(page.getByRole('heading', { name: 'Done.' })).toHaveCount(0);
+  await nothingWentWrong(page, seen);
+});
+
 // ————— on other devices —————
 test.describe('on other devices', () => {
   const HOME = [1194, 834];
@@ -179,6 +214,21 @@ test.describe('on other devices', () => {
     for (const [of, down] of [[beside, 0], [page, both.appTop]]) { await of.mouse.move(gym.x + 10, 25 + down); await of.mouse.wheel(400, 0); }
     await go(1450);
     await alike('pushed to its end, the last word is whole', 3);
+    await nothingWentWrong(page, seen);
+  });
+});
+test.describe('on other devices by night', () => {
+  test.use({ viewport: { width: 1194, height: 834 } });
+  test('the page after a list is a card in the middle of a wide window, and scrolls on a phone that lies on its side', async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(240_000);
+    const both = await atTheEnd({ context, page, server, tmp }, { dark: true }), { same, drawnAlike, resize } = both;
+    for (const [width, height, where] of [[1194, 834, 'on a tablet'], [768, 1024, 'in a window that is just wide'], [844, 390, 'on a phone that lies on its side'], [320, 568, 'on the smallest phone']]) {
+      await resize(width, height);
+      const how = `${where}, ${width} by ${height}`;
+      await same(how);
+      // Under the card of a wide window lies the dimmed screen, which is looked at elsewhere.
+      await drawnAlike(how, { only: thing => thing.name !== 'the ground' });
+    }
     await nothingWentWrong(page, seen);
   });
 });

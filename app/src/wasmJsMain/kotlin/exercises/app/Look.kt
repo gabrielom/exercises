@@ -235,6 +235,7 @@ internal class Type(family: FontFamily, c: Palette) {
     val nextName = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
     val closingTitle = base.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
     val closingLine = base.copy(color = c.muted2, textAlign = TextAlign.Center)
+    val closingSummary = todayStatus.copy(fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
 
     // The routine's overview (css/style.css, "routine").
     val routineName = base.copy(fontSize = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
@@ -278,6 +279,7 @@ internal class Type(family: FontFamily, c: Palette) {
     val tileNumberLit = tileNumber.copy(color = c.accent)
     val tileSays = base.copy(color = c.muted, fontSize = 10.5.sp, lineHeight = 1.3.em)
     val heatSince = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val heatInARow = SpanStyle(color = c.accentDark, fontWeight = FontWeight.SemiBold)
     val heatSmall = base.copy(color = c.muted, fontSize = 9.5.sp)
     val heatWeekday = heatSmall.copy(textAlign = TextAlign.Center)
     val heatMonth = base.copy(color = c.muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)

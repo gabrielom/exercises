@@ -31,12 +31,13 @@ module.exports = defineConfig({
     serviceWorkers: 'allow',
   },
   projects: [
-    // Playwright's Chromium fits letters to whole pixels unless it is told not to:
-    // each is then as wide as a whole number of them, and a line of text comes out up
-    // to a twentieth wider or narrower than its font has it. No phone does that, and
-    // neither does the app, whose lines are compared with the classic app's
-    // (`inTheAppsFont` in v2/app.cjs).
-    { name: 'chromium', use: { browserName: 'chromium', launchOptions: { args: ['--font-render-hinting=none'] } } },
+    // Letters as a phone draws them, on every machine. By itself Playwright's Chromium
+    // fits them to whole pixels, so that a line of text comes out up to a twentieth
+    // wider or narrower than its font has it, and where the machine's font settings ask
+    // for it, as Ubuntu's do, it draws them with coloured edges, for the stripes of a
+    // flat screen. The app does neither, and its lines are compared with the classic
+    // app's (`inTheAppsFont` in v2/app.cjs).
+    { name: 'chromium', use: { browserName: 'chromium', launchOptions: { args: ['--font-render-hinting=none', '--disable-lcd-text'] } } },
     { name: 'webkit', use: { browserName: 'webkit' } },
   ],
 });

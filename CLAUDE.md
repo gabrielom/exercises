@@ -632,7 +632,8 @@ Nineteen more, learned in milestone 4:
   app's page write in the app's own font (`inTheAppsFont`), and then compare
   every line whole. Chromium is started for that with letters as the font has
   them (`tests/playwright.config.cjs`): by itself it makes each as wide as a
-  whole number of pixels. The two pages are read just before half a second and just
+  whole number of pixels, and on GitHub's machine draws it with coloured
+  edges. The two pages are read just before half a second and just
   before a full one after a phase began, and a tap that holds or carries on
   is made at one of the classic app's looks (`toALook`): the clock is shown
   rounded up, what is left to the nearest, and the classic app notices an end
@@ -644,6 +645,9 @@ Nineteen more, learned in milestone 4:
   least. A limit lies between what the two renderers come to by themselves
   and what the smallest planted mistake does: it is not widened without
   measuring both again.
+  A comparison that fails goes on to the next and writes down what differs as
+  two pictures in base64 (`pictures.txt` in the test's folder), which the
+  workflow puts into its log. Look at them before a limit is touched.
 - What the tests of the real app share is in `tests/v2/app.cjs`.
 - Mistakes in `app/` are planted all in one build, each as
   `m(<number>, <right>, <mistake>)` with the number handed over by the test

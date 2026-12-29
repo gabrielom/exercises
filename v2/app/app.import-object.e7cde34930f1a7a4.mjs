@@ -323,6 +323,21 @@ const js_code = {
                 return '';
             } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
         })(),
+    'exercises.platform.jsCount' : () => (() => {
+            try { return globalThis.localStorage.length | 0; } catch (e) { return -1; }
+        })(),
+    'exercises.platform.jsWhyNot' : () => (() => {
+            try {
+                void globalThis.localStorage.length;
+                return 'no reason given';
+            } catch (e) { return ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsKeyAt' : (index) => (() => {
+            try {
+                const key = globalThis.localStorage.key(index);
+                return key === null ? '' : '=' + key;
+            } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
     'exercises.platform.jsFetch' : (url) => (async () => {
             try {
                 const response = await fetch(url);

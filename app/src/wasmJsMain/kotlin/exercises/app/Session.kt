@@ -76,6 +76,20 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         app.grid.open(exercise)
     }
 
+    /** The button on what is to be trained today: the player opens on the first exercise that is still to do. A touch that leads to a chime, like a tap on a tile ([open]). */
+    fun startToday() {
+        if (measuring) return
+        effects.sound.prime()
+        app.today.start()
+    }
+
+    /** The same for the routine's série that is next: its screen comes on, and it begins. */
+    fun startCorpo() {
+        if (measuring) return
+        effects.sound.prime()
+        app.today.startCorpo()
+    }
+
     /** How far the Routine screen is scrolled. Its three pages have one place between them, as in the classic app. */
     val routinePlace = ScrollState(0)
 

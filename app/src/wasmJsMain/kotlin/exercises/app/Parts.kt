@@ -18,6 +18,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -309,4 +311,16 @@ internal fun TwoAnswers(no: String, yes: String, look: Look, modifier: Modifier 
 internal fun Modifier.fainter(under: Color, shows: Float, radius: Dp): Modifier = drawWithContent {
     drawContent()
     drawField(under.copy(alpha = 1f - shows), radius.toPx())
+}
+
+/**
+ * A bar with round ends, and what is filled of it.
+ *
+ * @param filled from 0 to 1
+ * @param radius of its corners, which are no rounder than the bar and its filling have the room for, as in CSS
+ */
+internal fun DrawScope.drawBar(filled: Double, c: Palette, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
+    drawField(c.track, radius, topLeft, size)
+    val width = size.width * filled.toFloat()
+    if (width > 0f) drawField(c.accent, radius, topLeft, Size(width, size.height))
 }

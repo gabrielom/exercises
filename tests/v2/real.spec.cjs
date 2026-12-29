@@ -37,6 +37,7 @@ const {
   pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
   countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
 } = require('./app.cjs');
+const { FIRST, dressed } = require('./today.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
@@ -411,6 +412,8 @@ test('the grid has two tiles to a row on a phone, four on a tablet and five in a
   const beside = await context.newPage();
   await beside.goto(server.classic + '?classic=1');
   await beside.waitForSelector('nav.tabbar');
+  // Above the tiles stands what is to be trained today, which the classic app has not (today.cjs).
+  await (await dressed(beside))({ plan: FIRST });
   const classicStands = () => beside.evaluate(() => {
     const ticks = [...document.querySelectorAll('.qlog')].map(tick => tick.getBoundingClientRect()), button = document.querySelector('nav.tabbar button').getBoundingClientRect();
     return { lefts: ticks.filter(tick => tick.top === ticks[0].top).map(tick => tick.left), top: ticks[0].top, tabsUnder: innerHeight - button.bottom, tabsHigh: button.height };

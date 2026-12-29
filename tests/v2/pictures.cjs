@@ -32,6 +32,7 @@
 //   soft     it is not measured: its edges lie in a shadow, or are none of its own
 //   foot     it is the bar at the foot or stands on it
 //   beside   the names of things it belongs to, each of which comes before it
+//   after    so many words stand in front of it in a row. The app makes each as wide as a whole number of pixels, and that adds up
 
 const zlib = require('node:zlib');
 
@@ -489,6 +490,7 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
   things.forEach((thing, at) => {
     const { box } = thing, [left, top, wide, high] = box, wrong = [], pictures = [classic, movedUp(app, thing.lower, scale)], both = what => pictures.map(what);
     if (left < 0 || top < 0 || (left + wide) * scale > width || (top + high) * scale > height || !thing.over && over.some(other => meets(box, other))) return;
+    const inARow = (thing.after ?? 0) / 2 / scale;
     const holds = (what, is, should, limit) => { if (!(Math.abs(is - should) <= limit)) wrong.push(`${what} ${r(is)}, in the classic app ${r(should)}`); };
     const coloured = (what, is, should) => { if (is.some((v, i) => Math.abs(v - should[i]) > LIMIT.colour)) wrong.push(`${what} ${is.join(' ')}, in the classic app ${should.join(' ')}`); };
     const lit = (what, is, should) => { if (is !== null || should !== null) holds(what, is ?? 0, should ?? 0, LIMIT.lit); };
@@ -527,7 +529,7 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       if (!thing.shadow && !thing.uneven && !thing.pressed && !(thing.lines || []).some(Boolean)) EDGES.forEach((where, i) => { if (here[i] !== null && Math.abs(here[i] * scale - Math.round(here[i] * scale)) > LIMIT.between) wrong.push(`its ${where} edge is drawn between two pixels, at ${r(here[i] * scale)}`); });
       if (has(0, 2)) {
         holds('its width is', here[2] - here[0], should[2] - should[0], LIMIT.size);
-        holds('its middle is across at', (here[0] + here[2]) / 2, (should[0] + should[2]) / 2, LIMIT.across);
+        holds('its middle is across at', (here[0] + here[2]) / 2, (should[0] + should[2]) / 2, LIMIT.across + inARow);
       }
       if (has(1, 3)) holds('its height is', here[3] - here[1], should[3] - should[1], thing.rows || LIMIT.size);
       for (const i of [1, 3]) if (has(i)) holds(`its ${EDGES[i]} edge is down at`, here[i], should[i], i === 3 && thing.rows || down);
@@ -564,7 +566,7 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
         coloured('its colour is', here.own, there.own);
         holds('its width is', here.wide, there.wide, limit.wide * (thing.close ? 1.4 : 1));
         if (limit.high) holds('its height is', here.high, there.high, limit.high);
-        holds('its middle is across at', here.x, there.x, limit.across);
+        holds('its middle is across at', here.x, there.x, limit.across + inARow);
         holds('its ink, in 100 parts of the classic app\'s, is', 100 * here.ink / there.ink, 100, limit.ink * (thing.bowed ? 1.6 : 1));
         aside.set(thing.name, [here.x - there.x, here.y - there.y]);
       }

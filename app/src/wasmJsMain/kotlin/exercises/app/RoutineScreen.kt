@@ -153,18 +153,6 @@ private fun Cycle(page: OverviewPage, look: Look) {
     }
 }
 
-/**
- * A bar with round ends, and what is filled of it.
- *
- * @param filled from 0 to 1
- * @param radius of its corners, which are no rounder than the bar and its filling have the room for, as in CSS
- */
-private fun DrawScope.drawBar(filled: Double, c: Palette, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
-    drawField(c.track, radius, topLeft, size)
-    val width = size.width * filled.toFloat()
-    if (width > 0f) drawField(c.accent, radius, topLeft, Size(width, size.height))
-}
-
 /** One série: what it is, how far it is, and the button that starts it, carries it on or does it once more. */
 @Composable
 private fun CardOf(card: SeriesCard, session: Session, look: Look, modifier: Modifier) {

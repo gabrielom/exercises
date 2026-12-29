@@ -43,9 +43,9 @@ const ticks = page => page.getByRole('button', { name: /^(Quick-log|Undo today�
 const tiles = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect();
   return [...grid.querySelectorAll('[role="button"][aria-label]')].map(tick => {
-    const box = tick.getBoundingClientRect();
-    return box.bottom > view.top && box.top < view.bottom
-      ? [tick.getAttribute('aria-label').replace(/^(Quick-log|Undo today’s set of) /, ''), Math.round(box.left), Math.round(box.top)] : null;
+    // The card above the tiles has a button as well.
+    const box = tick.getBoundingClientRect(), [, name] = /^(?:Quick-log|Undo today’s set of) (.*)$/.exec(tick.getAttribute('aria-label')) || [];
+    return name && box.bottom > view.top && box.top < view.bottom ? [name, Math.round(box.left), Math.round(box.top)] : null;
   }).filter(Boolean).sort((a, b) => a[2] - b[2] || a[1] - b[1]);
 });
 // The same answer twice in a row: what the app tells follows what it draws by a moment, and a grid that was pushed runs on for a while.
@@ -97,6 +97,8 @@ const onlyWhatShowsIsTold = (page, when) => expect.poll(() => toldBesideTheScree
 const linesOf = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect(), found = [];
   for (const tile of grid.querySelectorAll(':scope > [role="button"]')) {
+    // What is to be trained today stands above the tiles, and is none.
+    if (/^Today\b/.test(tile.textContent)) continue;
     const tick = tile.querySelector('[role="button"][aria-label]');
     if (!tick) throw new Error('a tile without a tick: ' + tile.textContent);
     const at = tick.getBoundingClientRect();

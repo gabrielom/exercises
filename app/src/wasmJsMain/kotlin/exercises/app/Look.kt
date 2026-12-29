@@ -185,6 +185,17 @@ internal class Type(family: FontFamily, c: Palette) {
     val tileName = base.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.25.em, textAlign = TextAlign.Center)
     val tileMeta = base.copy(color = c.muted, fontSize = 11.5.sp, fontFeatureSettings = "tnum", textAlign = TextAlign.Center)
     val tileWeight = tileMeta.copy(color = c.accent, fontWeight = FontWeight.SemiBold)
+
+    // What to train today, above the tiles, which is v2's own (TodayCard.kt).
+    val todayLabel = groupHead.copy(color = c.accentDark)
+    val todayName = base.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, lineHeight = 1.3.em)
+    val todayStatus = base.copy(color = c.muted2, fontSize = 12.sp, fontFeatureSettings = "tnum")
+    val todayStatusDone = todayStatus.copy(color = c.accentDark)
+    val todayGo = base.copy(color = c.doneInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val todayGoSoft = todayGo.copy(color = c.accentDark)
+    val upName = base.copy(fontSize = 12.5.sp, lineHeight = 1.7.em)
+    val upChange = upName.copy(color = c.accentDark, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+
     val tab = base.copy(color = c.muted2)
     val tabOn = base.copy(fontWeight = FontWeight.SemiBold)
     val toast = base.copy(color = c.toastInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

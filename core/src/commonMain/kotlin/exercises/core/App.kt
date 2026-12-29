@@ -12,6 +12,7 @@ package exercises.core
  *
  * Until the cutover this is the preview: its data is under
  * [Preview.DATA_PREFIX], and nothing under "exercises." is ever written.
+ * After it ([Stage.LIVE]) its data is the classic app's.
  *
  * @param playerEffects sound, vibration and the say over the screen staying
  *   on, for the player. The tick on a tile vibrates through these too.
@@ -30,6 +31,8 @@ package exercises.core
  *   ([NoSync]).
  * @param host what the app runs in: which build this is, a newer one, and
  *   the ways out of the app ([Settings.about]).
+ * @param stage whether this is the preview or the app that has taken the
+ *   classic one's place.
  */
 class App(
     storage: Storage,
@@ -43,10 +46,19 @@ class App(
     clipboard: Clipboard = NoClipboard,
     network: Network = NoNetwork,
     host: Host = NoHost,
+    stage: Stage = Stage.PREVIEW,
 ) {
     val toast = Toast()
-    val store = Store(storage, clock, PreviewDevice(device), Preview.DATA_PREFIX)
-    val preview = Preview(storage, store, clock)
+    val store = when (stage) {
+        Stage.PREVIEW -> Store(storage, clock, PreviewDevice(device), Preview.DATA_PREFIX)
+        Stage.LIVE -> Store(storage, clock, device)
+    }
+
+    /** What brings the preview's data up to the classic app's. Null after the cutover, when the two are one. */
+    val preview: Preview? = if (stage == Stage.PREVIEW) Preview(storage, store, clock) else null
+
+    /** What takes the preview's data in after the cutover, or null before it. */
+    private val takeover: Takeover? = if (stage == Stage.LIVE) Takeover(storage, store, clock, device) else null
 
     private val refused: String? = try {
         store.init()
@@ -57,7 +69,8 @@ class App(
 
     init {
         // Before the routine's engine is made, which reads where each série stands.
-        preview.follow()
+        preview?.follow()
+        takeover?.run()
     }
 
     val rules = Rules(store, playerEffects.haptics, toast)
@@ -75,7 +88,7 @@ class App(
     val sync = GistSync(store, clock, network)
 
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
-    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, Preview.ON_RESET, preview::setupCode, host, ::quiet)
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, if (preview != null) Preview.ON_RESET else null, { preview?.setupCode() }, host, ::quiet)
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
     val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
@@ -100,6 +113,7 @@ class App(
         settings.questions.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
         store.onChange = sync::changed
+        takeover?.let { store.onReset = it::forget }
         sync.started()
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
@@ -108,9 +122,10 @@ class App(
     /**
      * What stands in the way of the data being kept as it should, in a few
      * words, or null: storage that refused at the start, or something of
-     * the classic app's that the preview could not take in.
+     * the classic app's that the preview could not take in, or after the
+     * cutover something of the preview's.
      */
-    fun trouble(): String? = listOfNotNull(refused, preview.trouble).joinToString("; ").ifEmpty { null }
+    fun trouble(): String? = listOfNotNull(refused, preview?.trouble, takeover?.trouble).joinToString("; ").ifEmpty { null }
 
     /**
      * Nothing is going on that a new start would take away: no exercise is
@@ -183,16 +198,17 @@ class App(
     /**
      * The page is in view again. Time that passed while it was away is
      * caught up on, the screen stays on again if a série runs, and what the
-     * classic app logged meanwhile is taken in. True if something was, so
-     * that a screen can draw again. (It also hears of it by [Store.writes].)
-     * The History screen is drawn again here, if it shows. What the other
-     * devices have logged is fetched in a moment.
+     * classic app logged meanwhile is taken in, or read again where the two
+     * work on one set of data. True if something was, so that a screen can
+     * draw again. (It also hears of it by [Store.writes].) The History screen
+     * is drawn again here, if it shows. What the other devices have logged is
+     * fetched in a moment.
      */
     fun back(): Boolean {
         sync.back()
         routine.foreground()
         tick()
-        val taken = preview.follow(routineToo = false)
+        val taken = if (preview != null) preview.follow(routineToo = false) else store.changedOutside().also { if (it) routine.reread() }
         if (taken) history.redraw()
         return taken
     }

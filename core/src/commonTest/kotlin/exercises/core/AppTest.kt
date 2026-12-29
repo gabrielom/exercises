@@ -214,7 +214,7 @@ class AppTest {
         assertEquals(listOf("pull-up", "dip"), exercises(app.store))
         assertEquals("dark", Js.str(app.theme.current()))
         assertTrue(app.store.writes.value > writes, "a screen is not told to draw again")
-        assertEquals(rig.clock.now, app.preview.followedAt())
+        assertEquals(rig.clock.now, app.preview!!.followedAt())
         // Where the routine stands is in the engine's mind, so that waits for the next start.
         assertNotEquals(rig.theirs("routine"), rig.mine("routine"))
         assertFalse(app.back(), "the same was found twice")

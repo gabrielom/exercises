@@ -73,7 +73,7 @@ class RoutineEngine(
     private var progress: JsonObject = loadProgress()
 
     /** The séries finished in this cycle: { [seriesId]: finished at }. Cleared when all are done and one is started again. */
-    private var doneMap: JsonObject = (store.get("routineDone") as? JsonObject) ?: JsonObject.EMPTY
+    private var doneMap: JsonObject = loadDone()
 
     private var active: Series? = null
     private var run: Run? = null
@@ -97,6 +97,21 @@ class RoutineEngine(
      * as long as nothing on it changes.
      */
     val page: StateFlow<RoutinePage?> get() = shown
+
+    /**
+     * Another page of the site has written the data ([Store.changedOutside]),
+     * so what is kept here of where the séries stand may be out of date.
+     * While one is in the player it is left alone: that is what the user is
+     * at, and it is written when the série is left.
+     */
+    fun reread() {
+        if (run != null) return
+        progress = loadProgress()
+        doneMap = loadDone()
+        if (shown.value is OverviewPage) drawOverview()
+    }
+
+    private fun loadDone(): JsonObject = (store.get("routineDone") as? JsonObject) ?: JsonObject.EMPTY
 
     private fun loadProgress(): JsonObject {
         val raw = store.get("routine") as? JsonObject ?: return JsonObject.EMPTY

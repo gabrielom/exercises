@@ -78,7 +78,7 @@ fun main() {
         "Replace v2's data with the classic app's",
         ask = "Everything that was logged or changed in v2 alone is removed. v2 then starts again with the classic app's data as it is now.",
         restart = true,
-    ) { app.preview.replace() }
+    ) { app.preview?.replace() }
 
     // The shell owns the page. Compose gets the one element the shell keeps
     // for the app, by its name, and asks the browser for nothing itself.

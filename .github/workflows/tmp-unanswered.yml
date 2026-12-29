@@ -29,4 +29,11 @@ jobs:
           npx playwright install --with-deps webkit
       - name: Ask
         working-directory: tests
-        run: npx playwright test -c unanswered.config.cjs --project webkit --repeat-each 3 --workers 1
+        env:
+          DEBUG: pw:protocol
+          DEBUG_FILE: ${{ runner.temp }}/protocol.log
+        run: npx playwright test -c unanswered.config.cjs --project webkit --workers 1
+      - name: What the two said to each other
+        if: always()
+        working-directory: tests
+        run: node unanswered.read.cjs "$RUNNER_TEMP/protocol.log"

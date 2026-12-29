@@ -333,6 +333,18 @@ const canvasSized = (page, width, height) => until(page, ([across, down]) => {
   const canvas = [...document.querySelectorAll('#app *')].find(element => element.shadowRoot).shadowRoot.querySelector('canvas');
   return canvas.width === across * devicePixelRatio && canvas.height === down * devicePixelRatio;
 }, [width, height]);
+// The window of a page made another size, and the page told of it (`resize`).
+// The browser tells it at its next frame as well. The classic app then puts
+// its bar in its place at the frame after, and that one is of the clock that a
+// test moves: a test that lets this clock go on before the page was told finds
+// the bar where it was, for as long as the clock stands still again.
+const windowSized = async (of, width, height) => {
+  const had = of.viewportSize();
+  if (had.width === width && had.height === height) return;
+  await of.evaluate(() => { globalThis.__toldOfItsSize = new Promise(told => addEventListener('resize', told, { once: true })); });
+  await of.setViewportSize({ width, height });
+  await of.evaluate(() => globalThis.__toldOfItsSize);
+};
 // A page that counts the touches it hears, and a touch that is sent to it
 // and waited for until the page has heard it. The count is taken where a
 // touch arrives first, so whatever the page does with the touch is done in
@@ -443,6 +455,6 @@ module.exports = {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
-  classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, hearsTouches, heard, fingersOn,
+  classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn,
   classicColour, inTheAppsFont, everythingTold, stopTheClock,
 };

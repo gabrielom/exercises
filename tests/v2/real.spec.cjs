@@ -35,7 +35,7 @@ const {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn, LIGHT, DARK, near, rgb,
   pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
-  countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
+  countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
 } = require('./app.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
@@ -1446,7 +1446,7 @@ async function twoViewers(context, page, server) {
   // is waited for.
   const resize = async (width, height, classicToo = true) => {
     await page.setViewportSize({ width, height: height + appTop });
-    if (classicToo) await beside.setViewportSize({ width, height });
+    if (classicToo) await windowSized(beside, width, height);
     await canvasSized(page, width, height);
   };
   // A mouse, on both pages alike.
@@ -2518,7 +2518,7 @@ test.describe('on a touch screen', () => {
     // A phone on its side keeps a part of the right edge. The classic app's
     // cross stands 8 clear of that part, and the app's does the same.
     for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 47, rightMax: 47 } });
-    await beside.setViewportSize({ width: 760, height: 390 - appTop });
+    await windowSized(beside, 760, 390 - appTop);
     await sized(760, 390 - appTop);
     // With the keypad gone, the turn of the wheel that pushed nothing under it
     // does push the player's page: this test can see a page move. A turn back
@@ -2544,7 +2544,7 @@ test.describe('on a touch screen', () => {
     await go(200);
     expect([await classicViewer(beside), await appViewer(page, appTop)], 'and a tap on it there closes the figure\'s screen at once, in both').toEqual([null, null]);
     for (const of of [page, beside]) await (await context.newCDPSession(of)).send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 0, rightMax: 0 } });
-    await beside.setViewportSize(size);
+    await windowSized(beside, size.width, size.height);
     await sized(size.width, size.height);
     await stands('back in a phone\'s window, the two players stand alike as before');
     expect.soft(appAsked, 'the app has never had the browser ask anything').toEqual([]);

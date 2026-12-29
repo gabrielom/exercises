@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const { test, expect } = require('./support.cjs');
 const {
-  realBuild, started, shellOf, tap, tab, classicBeside, agree, countKindsOfDrawing, kindsOfDrawing, pixelsOf, canvasSized, inTheAppsFont, everythingTold, stopTheClock,
+  realBuild, started, shellOf, tap, tab, classicBeside, agree, countKindsOfDrawing, kindsOfDrawing, pixelsOf, canvasSized, windowSized, inTheAppsFont, everythingTold, stopTheClock,
 } = require('./app.cjs');
 const { drawnOtherwise, measuredOtherwise, cutOut, nearALimit } = require('./pictures.cjs');
 
@@ -282,7 +282,7 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
       kept = strip;
       await resize(width, height - 40, strip);
     }
-    await beside.setViewportSize({ width, height: height - appTop });
+    await windowSized(beside, width, height - appTop);
     await page.setViewportSize({ width, height });
     await canvasSized(page, width, height - appTop);
     await go(450);

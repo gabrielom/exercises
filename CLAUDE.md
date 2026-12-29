@@ -886,7 +886,9 @@ Forty-four more, learned in milestone 5:
 - A test takes its picture of the whole window and cuts out of it what it
   needs. Asked for a part (`clip`), Chromium draws that part anew, some
   hundredths of a pixel aside. And it changes the window with `resize`
-  (`tests/v2/beside.cjs`), which waits until the canvas has the new size.
+  (`tests/v2/beside.cjs`), which waits until the canvas has the new size and
+  the classic app's page has been told of its own (`windowSized`): both come
+  with a frame of the browser's, which no clock of a test moves.
 
 Five more, learned in milestone 6:
 

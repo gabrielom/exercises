@@ -2,22 +2,34 @@
 
 package exercises.platform.probe
 
+import exercises.core.App
 import exercises.core.CalendarDay
 import exercises.core.Chips
 import exercises.core.Drawn
+import exercises.core.GistSync
 import exercises.core.Layer
 import exercises.core.Note
+import exercises.core.Request
+import exercises.core.Screens
+import exercises.core.SettingsPage
 import exercises.core.StorageException
 import exercises.core.Store
+import exercises.core.SyncResult
+import exercises.core.SyncSetup
+import exercises.core.SyncStatus
 import exercises.core.WayBack
 import exercises.core.json.Json
+import exercises.core.json.JsonArray
 import exercises.core.json.JsonObject
+import exercises.core.json.JsonString
+import exercises.core.json.JsonValue
 import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
 import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
 import exercises.platform.BrowserUserFiles
@@ -78,6 +90,18 @@ private fun days(text: String): List<CalendarDay> = text.split(' ').map { day ->
     CalendarDay(year, month, of)
 }
 
+/** `{ "method", "address", "headers": [[name, value], …], "body" }`: a request, where the last two may be missing. */
+private fun request(text: String): Request {
+    val asked = Json.parse(text) as JsonObject
+    fun words(value: JsonValue?): String = (value as JsonString).value
+    return Request(
+        words(asked["method"]),
+        words(asked["address"]),
+        (asked["headers"] as? JsonArray)?.items.orEmpty().map { header -> (header as JsonArray).items.let { (name, value) -> words(name) to words(value) } },
+        asked["body"]?.let(::words),
+    )
+}
+
 /** What a page took of a number: the number, or "none". */
 private fun taken(text: String): Double? = if (text == "none") null else number(text)
 
@@ -116,8 +140,20 @@ fun main() {
     // Files that were asked for, by the number each asking was given: nothing
     // yet, "=" with size and fingerprint, or "!" with what went wrong.
     val files = ArrayList<String?>()
-    // What became of the user's own files and of the clipboard, in order.
+    // What became of what is answered later (the user's own files, the clipboard, the network, a sync), in order.
     val told = ArrayList<String>()
+    // The core's own sync over this browser's network, and the app without its screens, once a test has asked for them.
+    var sync: GistSync? = null
+    var app: App? = null
+    fun came(of: SyncResult) {
+        told.add(
+            when (of) {
+                is SyncResult.Done -> "synced, ${of.pulled} came in"
+                is SyncResult.Failed -> "failed: ${of.why}"
+                SyncResult.Dropped -> "nothing came of it"
+            },
+        )
+    }
     val scope = CoroutineScope(Dispatchers.Default)
 
     jsExpose { what, a, b ->
@@ -247,6 +283,14 @@ fun main() {
                     ""
                 }
                 "clipboard.copy" -> { BrowserClipboard.copy(a) { told.add(if (it) "copied" else "not copied") }; "" }
+                // The request in `a` goes out: what is told of it is the status and the text as JSON, or "no answer". With `b`, whoever is told breaks with these words.
+                "network.send" -> {
+                    BrowserNetwork.send(request(a)) {
+                        told.add(if (it == null) "no answer" else "${it.status} ${Json.stringify(JsonString(it.text))}")
+                        if (b.isNotEmpty()) throw IllegalStateException(b)
+                    }
+                    ""
+                }
                 // What became of them, each on a line of its own.
                 "told" -> told.joinToString("\n").also { told.clear() }
 
@@ -263,6 +307,30 @@ fun main() {
                     Store(storage, clock, device, a).logSets(Json.parse(b.substringAfter(' ')) as JsonObject, sets)
                     ""
                 }
+                // The core's own sync on the store under the prefix in `a`. What comes of a sync is told.
+                "sync.start" -> { sync = GistSync(Store(storage, clock, device, a), clock, BrowserNetwork); "" }
+                "sync.connect" -> { sync!!.connect(a, ::came); "" }
+                "sync.now" -> { sync!!.syncNow(::came); "" }
+                "sync.code" -> sync!!.setupCode() ?: ""
+                "sync.off" -> { sync!!.disconnect(); "" }
+                // The app starts on this browser, beside whatever the classic app has stored, and opens Settings.
+                "app.start" -> {
+                    app = App(storage, clock, device, player, routine, network = BrowserNetwork).also {
+                        it.screens.show(Screens.HISTORY)
+                        it.history.openSettings()
+                    }
+                    ""
+                }
+                // What Settings say of sync: whether they offer the classic app's gist, or who syncs.
+                "app.sync" -> when (val card = (app!!.history.page.value as? SettingsPage)?.sync) {
+                    is SyncSetup -> if (card.classicSyncs) "the classic app's is offered" else "nothing is offered"
+                    is SyncStatus -> card.devices.joinToString(", ") { it.name }
+                    else -> card.toString()
+                }
+                "app.join" -> { app!!.settings.join(); "" }
+                "app.message" -> app!!.toast.state.value?.text ?: ""
+                // Every set of the exercise in `b` is deleted, as the History screen deletes them.
+                "store.delete" -> Store(storage, clock, device, a).deleteEntries { ((it as JsonObject)["ex"] as? JsonString)?.value == b }.size.toString()
                 "store.device" -> Json.stringify(Store(storage, clock, device, a).device())
                 "store.today" -> Store(storage, clock, device, a).today()
                 "store.failed" -> {

@@ -43,6 +43,9 @@ internal object ValueVectors {
                 "Y" -> same("toLocaleString", hexOf(English.number(double(f[1]))), f[2])
                 "Z" -> storedDay(f)
                 "V" -> same("monthName", hexOf(monthName(double(f[1]))), f[2])
+                // What a pasted setup code goes through.
+                "W" -> same("trim", hexOf(Js.trim(text(f[1]))), f[2])
+                "B" -> same("atob", Js.atob(text(f[1]))?.let(::hexOf) ?: "!", f[2])
                 else -> "unknown kind of vector"
             }
         } catch (e: Exception) {

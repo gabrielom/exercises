@@ -86,8 +86,12 @@ class Store(
      */
     val writes: StateFlow<Int> get() = written
 
+    /** Called when [revision] has gone up, for the sync that follows a change ([GistSync.changed]). */
+    internal var onChange: () -> Unit = {}
+
     private fun changed() {
         changes.value += 1
+        onChange()
     }
 
     // ————— keys —————

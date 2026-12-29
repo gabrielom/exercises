@@ -1,19 +1,27 @@
 package exercises.core.fakes
 
+import exercises.core.Answer
 import exercises.core.Calendar
 import exercises.core.CalendarDay
 import exercises.core.Clipboard
 import exercises.core.Clock
 import exercises.core.DeviceIdentity
 import exercises.core.Effects
+import exercises.core.GistSync
 import exercises.core.Haptics
+import exercises.core.Network
 import exercises.core.Note
 import exercises.core.PageHistory
+import exercises.core.Request
 import exercises.core.Sound
 import exercises.core.Storage
 import exercises.core.StorageException
 import exercises.core.UserFiles
 import exercises.core.WakeLock
+import exercises.core.json.Js
+import exercises.core.json.Json
+import exercises.core.json.JsonArray
+import exercises.core.json.JsonObject
 
 /**
  * Stand-ins for the ports, for tests of the core and of anything built on it.
@@ -194,6 +202,107 @@ class FakeClipboard : Clipboard {
     override fun copy(text: String, done: (copied: Boolean) -> Unit) {
         if (takes) holds = text
         done(takes)
+    }
+}
+
+/**
+ * GitHub, as far as sync knows it: the gists of one account. A request waits
+ * until a test has it answered, as GitHub would ([answer]) or otherwise
+ * ([say], [lose]). Several devices can ask the same one.
+ */
+class FakeGitHub(private val token: String = "ghp_notARealToken") : Network {
+    private class Asked(val request: Request, val answered: (Answer?) -> Unit)
+
+    private val asked = ArrayList<Asked>()
+    private var made = 0
+
+    /** The text of the shared file in each gist, by the gist's name. Null for a gist that holds another file. */
+    val gists = LinkedHashMap<String, String?>()
+
+    /** Of a longer file GitHub's answer holds only how it begins. */
+    var longest = 1_000_000
+
+    /** Every request that came, in order: "GET /gists/g1". */
+    val log = ArrayList<String>()
+
+    /** What came last, whole. */
+    var last: Request? = null
+        private set
+
+    /** How many requests wait for an answer. */
+    val waiting: Int get() = asked.size
+
+    override fun send(request: Request, answered: (Answer?) -> Unit) {
+        log += request.method + " " + request.address.removePrefix(GistSync.API)
+        last = request
+        asked += Asked(request, answered)
+    }
+
+    /** The requests since the last call. */
+    fun take(): List<String> = log.toList().also { log.clear() }
+
+    private fun next(): Asked = if (asked.isEmpty()) error("nobody has asked GitHub for anything") else asked.removeAt(0)
+
+    /** GitHub answers the request that has waited longest. */
+    fun answer() = next().let { it.answered(answerTo(it.request)) }
+
+    /** It answers every request, and those that are sent on its answers. */
+    fun answerAll() {
+        while (asked.isNotEmpty()) answer()
+    }
+
+    /** The request that has waited longest is answered with this. */
+    fun say(status: Int, text: String = "{}") = next().answered(Answer(status, text))
+
+    /** The request that has waited longest is never answered. */
+    fun lose() = next().answered(null)
+
+    private fun answerTo(request: Request): Answer {
+        if (request.address.startsWith(RAW)) return gists[request.address.removePrefix(RAW)]?.let { Answer(200, it) } ?: Answer(404, "404: Not Found")
+        if (request.headers.none { it.first == "Authorization" && it.second == "Bearer $token" }) return Answer(401, """{"message":"Bad credentials"}""")
+        val path = request.address.removePrefix(GistSync.API)
+        val name = path.removePrefix("/gists/")
+        return when {
+            request.method == "GET" && path == "/gists?per_page=100" -> Answer(200, Json.stringify(JsonArray(gists.keys.map { about(it, whole = false) })))
+            request.method == "POST" && path == "/gists" -> "made-${++made}".let {
+                gists[it] = textIn(request)
+                Answer(201, Json.stringify(about(it)))
+            }
+            name !in gists -> Answer(404, """{"message":"Not Found"}""")
+            request.method == "GET" -> Answer(200, Json.stringify(about(name)))
+            request.method == "PATCH" -> {
+                gists[name] = textIn(request)
+                Answer(200, Json.stringify(about(name)))
+            }
+            else -> Answer(405, "{}")
+        }
+    }
+
+    private fun textIn(request: Request): String =
+        Js.str(Js.prop(Js.prop(Js.prop(Json.parse(request.body!!), "files"), GistSync.FILE), "content"))
+
+    /** What GitHub says of a gist. In a list of gists it says of a file only that it is there. */
+    private fun about(name: String, whole: Boolean = true): JsonObject = JsonObject.build {
+        val text = gists[name]
+        put("id", name)
+        put("public", false)
+        put("files", JsonObject.build {
+            if (text == null) put("notes.md", JsonObject.build { put("filename", "notes.md") })
+            else put(GistSync.FILE, JsonObject.build {
+                put("filename", GistSync.FILE)
+                put("raw_url", RAW + name)
+                put("size", text.length)
+                if (whole) {
+                    put("truncated", text.length > longest)
+                    put("content", text.take(longest))
+                }
+            })
+        })
+    }
+
+    companion object {
+        /** Where a whole file is to be had, without a token. */
+        const val RAW = "https://gist.githubusercontent.com/somebody/raw/"
     }
 }
 

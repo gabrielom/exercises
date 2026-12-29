@@ -25,6 +25,9 @@ package exercises.core
  * @param files the way to the user's own files, for a backup that goes out
  *   and one that comes in ([Settings]).
  * @param clipboard where the setup code of sync is copied to.
+ * @param network the way to GitHub, through which devices sync ([GistSync]).
+ *   Without one there is no connection to be had, and Settings say so
+ *   ([NoSync]).
  */
 class App(
     storage: Storage,
@@ -36,9 +39,10 @@ class App(
     language: Language = English,
     files: UserFiles = NoUserFiles,
     clipboard: Clipboard = NoClipboard,
+    network: Network = NoNetwork,
 ) {
     val toast = Toast()
-    val store = Store(storage, clock, device, Preview.DATA_PREFIX)
+    val store = Store(storage, clock, PreviewDevice(device), Preview.DATA_PREFIX)
     val preview = Preview(storage, store, clock)
 
     private val refused: String? = try {
@@ -64,8 +68,11 @@ class App(
     val routine = RoutineEngine(store, clock, routineEffects, toast)
     val theme = Theme(store, toast)
 
+    /** Sync with the user's other devices. It begins by itself at the moment it names ([GistSync.dueAt]), and wants a [tick] then. */
+    val sync = GistSync(store, clock, network)
+
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
-    val settings = Settings(store, clock, language, toast, theme, files, clipboard, Preview.ON_RESET)
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, Preview.ON_RESET, preview::setupCode)
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
     val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
@@ -89,6 +96,8 @@ class App(
         this.history.comeOrGone = wayBack::settle
         settings.questions.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
+        store.onChange = sync::changed
+        sync.started()
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
     }
@@ -120,15 +129,17 @@ class App(
      * then and not at the next look: the player's countdown and the routine
      * name that moment ([PlayerTimer.endsAt], [RoutineState.endsAt]). The
      * viewer's wait after a single tap is not counted here: it is short and
-     * ends at a moment that the viewer names ([ViewerState.settlesAt]).
+     * ends at a moment that the viewer names ([ViewerState.settlesAt]). Nor
+     * is a sync that is to begin by itself ([GistSync.dueAt]).
      */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 
-    /** Lets time pass, in the player, in the viewer and in the routine. Does nothing where nothing runs. */
+    /** Lets time pass, in the player, in the viewer, in the routine and for sync. Does nothing where nothing runs. */
     fun tick() {
         player.tick()
         viewer.tick()
         routine.tick()
+        sync.tick()
     }
 
     /**
@@ -160,8 +171,9 @@ class App(
         }
     }
 
-    /** The page went out of view, or is closing: the routine keeps where it stands. */
+    /** The page went out of view, or is closing: the routine keeps where it stands, and what waits to be synced goes out at once. */
     fun away() {
+        sync.away()
         routine.background()
     }
 
@@ -170,9 +182,11 @@ class App(
      * caught up on, the screen stays on again if a série runs, and what the
      * classic app logged meanwhile is taken in. True if something was, so
      * that a screen can draw again. (It also hears of it by [Store.writes].)
-     * The History screen is drawn again here, if it shows.
+     * The History screen is drawn again here, if it shows. What the other
+     * devices have logged is fetched in a moment.
      */
     fun back(): Boolean {
+        sync.back()
         routine.foreground()
         tick()
         val taken = preview.follow(routineToo = false)

@@ -431,9 +431,46 @@ function historyTexts(r, count, own) {
 }
 
 /**
+ * What a pasted setup code goes through: the blanks around it are taken off
+ * (`trim`), and its Base64 is read (`atob`), which is forgiving about blanks
+ * inside and about what ends it, and about nothing else.
+ */
+function pastedTexts(r, count) {
+  const lines = [];
+  const blanks = [' ', '\t', '\n', '\v', '\f', '\r', '\u00a0', '\u1680', '\u2000', '\u2007', '\u200a', '\u2028', '\u2029', '\u202f', '\u205f', '\u3000', '\ufeff'];
+  const noBlanks = ['\u0000', '\u001c', '\u0085', '\u180e', '\u200b', '\u200d', '\u2060', '\u00ad', 'x'];
+  const some = (from, most) => Array.from({ length: r.between(0, most) }, () => r.pick(from)).join('');
+  const texts = ['', ' ', ...blanks, ...noBlanks, ...blanks.map(c => `${c}a${c}b${c}`)];
+  for (let i = 0; i < count; i++) texts.push(some(r.chance(0.8) ? blanks : [...blanks, ...noBlanks], 4) + r.pick(['', 'ghp_x', 'a b', 'exsync1:YQ==']) + some(r.chance(0.8) ? blanks : [...blanks, ...noBlanks], 4));
+  for (const t of texts) lines.push(`W\t${hex(t)}\t${hex(t.trim())}`);
+
+  const codes = ['', '=', '==', '===', '====', 'Y', 'YQ', 'YQ=', 'YQ==', 'YQ===', 'YQ====', 'YWI', 'YWI=', 'YWI==', 'YWJj', 'YWJj=', 'YWJj==', 'YWJjZ', 'YR==', 'YWJ=', 'YWJ', 'Y===', 'Y=Q=', '=YQ=',
+    'YQ==YQ==', 'YQ==\n', ' Y Q = = ', '\tY\fW\rJ\nj ', 'YWJj\u00a0', 'YWJj\v', '\ufeffYWJj', '-_-_', '+/+/', '//8=', '/w==', 'YWJj\u0142', 'Y\ud83dWJ', 'AAAA', 'AA', '%%%%', 'YWJj%'];
+  for (let i = 0; i < count; i++) {
+    const bytes = Array.from({ length: r.between(0, 60) }, () => String.fromCharCode(r.chance(0.7) ? r.between(32, 126) : r.int(256))).join('');
+    let text = btoa(bytes);
+    if (r.chance(0.3)) text = text.replace(/=+$/, '');
+    // Broken over several lines, as by a mail program, or damaged.
+    if (r.chance(0.3)) text = text.replace(/.{1,20}/g, line => line + r.pick(['\n', '\r\n', ' ', '']));
+    if (r.chance(0.25) && text.length > 1) {
+      const at = r.int(text.length);
+      text = r.weighted([[2, text.slice(0, at)], [2, text.slice(0, at) + text.slice(at + 1)], [2, text.slice(0, at) + r.pick(['=', '-', '_', '\u00a0', '.', 'A', '\u0101']) + text.slice(at)]]);
+    }
+    codes.push(text);
+  }
+  for (const t of codes) {
+    let out;
+    try { out = hex(atob(t)); } catch { out = '!'; }
+    lines.push(`B\t${hex(t)}\t${out}`);
+  }
+  return lines;
+}
+
+/**
  * Every vector, in a fixed order for a given seed. The times come after the
- * rest, then what the Routine screen writes, and what the History screen
- * writes comes last, so that the vectors before them stay what they were.
+ * rest, then what the Routine screen writes, what the History screen writes,
+ * and last what a pasted setup code goes through, so that the vectors before
+ * them stay what they were.
  * `own` holds the classic app's own functions: fmtTime; the routine's
  * fmtLong, fmtLeft and agoShort, the last as (now, the stored value as JSON
  * text or as a number); and the History screen's monthName, and dayTexts,
@@ -450,5 +487,6 @@ export function valueVectors(r, scale, own) {
     ...times(r, scale, own.fmtTime),
     ...routineTexts(r, scale, own),
     ...historyTexts(r, scale, own),
+    ...pastedTexts(r, scale),
   ];
 }

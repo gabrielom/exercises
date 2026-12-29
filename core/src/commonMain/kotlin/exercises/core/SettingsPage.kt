@@ -26,7 +26,18 @@ object SettingsWords {
     /** In the field, while nothing is typed. What is typed there is hidden, like a password. */
     const val ASKS_FOR = "Setup code or ghp_… token"
     const val CONNECT = "Connect"
+    /** On the button in its place, for as long as [SyncWork.CONNECTING] goes on. */
+    const val CONNECTING = "Connecting…"
     const val WHERE_IT_GOES = "Either one stays on this device and is only ever sent to api.github.com."
+
+    // Until the cutover: the classic app is on this device as well, and may sync already ([SyncSetup.classicSyncs]). These words are v2's own.
+    const val CLASSIC_SYNCS = "The classic app on this device syncs already. Join its gist, and what you log in either app shows up in both."
+    const val JOIN = "Join its sync"
+    /** On the button in its place, for as long as [SyncWork.JOINING] goes on. */
+    const val JOINING = CONNECTING
+
+    // And for a build that has no way to GitHub ([NoSync]).
+    const val NO_SYNC = "This preview does not sync yet. Each time it opens it takes in what the classic app has logged on this device, and what you log here stays here."
 
     // Sync, on a device that does ([SyncStatus]).
     /** In front of when that was. */
@@ -35,6 +46,8 @@ object SettingsWords {
     const val GIST = "Secret gist "
     const val GIST_HOLDS = " — your history only, no servers, no account."
     const val SYNC_NOW = "Sync now"
+    /** In its place, for as long as [SyncWork.SYNCING] goes on. */
+    const val SYNCING = "Syncing…"
     const val SHOW_CODE = "Setup code"
     const val HIDE_CODE = "Hide setup code"
     const val DISCONNECT = "Disconnect"
@@ -79,8 +92,17 @@ class SettingsPage(
 /** What Settings say of sync. */
 sealed interface SyncCard
 
+/** This build cannot sync, and says only that. */
+data object NoSync : SyncCard
+
+/** What a tap in Settings has begun and GitHub has to answer ([Settings.work]). */
+enum class SyncWork { CONNECTING, JOINING, SYNCING, CLEARING }
+
 /** This device does not sync: how to begin, and a field for a token or for another device's setup code. */
-data object SyncSetup : SyncCard
+class SyncSetup(
+    /** The classic app on this device does. Then one tap is enough ([Settings.join]), and that is offered first. */
+    val classicSyncs: Boolean,
+) : SyncCard
 
 /** This device syncs. */
 class SyncStatus(

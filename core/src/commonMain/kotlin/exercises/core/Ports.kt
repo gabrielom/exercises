@@ -156,6 +156,37 @@ object NoClipboard : Clipboard {
 }
 
 /**
+ * The network, as far as the app uses it: one request to one address, and the
+ * whole answer as text. Which addresses a page may ask is the shell's to say
+ * (its content security policy).
+ */
+interface Network {
+    /**
+     * Sends a request.
+     *
+     * @param answered called once, with the answer, whatever its status is,
+     *   or with null where none came: there is no network, the page may not
+     *   ask that address, the request cannot be sent as it is, or nothing
+     *   was heard for a minute.
+     */
+    fun send(request: Request, answered: (Answer?) -> Unit)
+}
+
+/** What is sent, to a whole address with its "https://". */
+class Request(val method: String, val address: String, val headers: List<Pair<String, String>> = emptyList(), val body: String? = null)
+
+/** What came back. */
+class Answer(val status: Int, val text: String) {
+    /** The status says that it went well. */
+    val ok: Boolean get() = status in 200..299
+}
+
+/** For an app that was handed no network. */
+object NoNetwork : Network {
+    override fun send(request: Request, answered: (Answer?) -> Unit) = answered(null)
+}
+
+/**
  * The trail of entries that a browser keeps for a page, and that its Back
  * button walks. Each entry can be told how deep the app was when the entry
  * was made: how many things lay over its screens. An entry that was told
@@ -198,15 +229,4 @@ object NoPageHistory : PageHistory {
     override fun push(depth: Int): Boolean = false
     override fun mark(depth: Int): Boolean = false
     override fun go(by: Int): Boolean = false
-}
-
-/**
- * The shared file that devices sync through: one text, read and replaced as a
- * whole. Today that is a file in a private gist.
- */
-interface SyncTransport {
-    /** The file's text, or null if there is no file yet. */
-    suspend fun pull(): String?
-
-    suspend fun push(content: String)
 }

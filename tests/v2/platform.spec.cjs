@@ -17,23 +17,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, sleep, until, settled, checkForUpdate } = require('./support.cjs');
+const { SKIP, address, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
 
-const PROBE = path.join(REPO, 'platform', 'probe', 'build', 'dist', 'wasmJs', 'productionExecutable', 'probe.mjs');
-// On a machine of one's own the probe may not be built yet. On GitHub it has
-// to be there: a build that leaves it out must not pass for lack of it.
-test.skip(() => !fs.existsSync(PROBE) && !process.env.CI,
-  'the probe is not built: ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution');
-
-const address = server => server.origin + '/exercises/tests/platform/';
-
-async function open(page, server) {
-  await page.goto(address(server));
-  await until(page, () => document.getElementById('state').textContent !== 'loading');
-  expect(await page.textContent('#state'), 'the probe loads under the page\'s policy').toBe('ready');
-}
-
-// One call into the probe. An answer that starts with "!" is a refusal.
-const run = (page, what, a = '', b = '') => page.evaluate(([what, a, b]) => globalThis.__probe.run(what, a, b), [what, a, b]);
+test.skip(...SKIP);
 
 // A context of its own, for a test that needs another time zone or another
 // device. Its pages' errors are gathered like those of the test's own page.
@@ -1674,13 +1660,6 @@ async function classicAtATap(page, what, ...args) {
   return page.evaluate(async () => document.getElementById('tap').answer);
 }
 
-// What the module has said of the files and the clipboard since the last asking, once it has said something.
-async function toldSoon(page) {
-  let told = '';
-  await expect.poll(async () => told = await run(page, 'told'), { message: 'the module says what became of it' }).not.toBe('');
-  return told;
-}
-
 // What an export could hold: a figure outside the basic plane, both line separators, quotes, and a size of a few years.
 const BACKUP = JSON.stringify({ app: 'exercises', note: 'Elevação · 🏋️ · \u2028 · "x"', log: Array.from({ length: 20000 }, (_, i) => ({ t: 1.7e12 + i, ex: 'calf-press', v: 30 })) }, null, 2) + '\n';
 
@@ -2481,21 +2460,6 @@ test('the shell: what the app says reaches it as said, what it offers can be ask
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-// The probe as the app of a real release: its files as Gradle built them,
-// behind a start module of the name the shell loads. The label is written
-// into that module, so that one such build is not the other.
-function probeApp(tmp, label) {
-  const app = path.join(tmp, 'probe-app-' + label);
-  if (!fs.existsSync(app)) {
-    fs.cpSync(path.dirname(PROBE), app, { recursive: true });
-    fs.writeFileSync(path.join(app, 'app.mjs'), `import "./probe.mjs";\nglobalThis.__probe.label = ${JSON.stringify(label)};\n`);
-  }
-  return app;
-}
-// A window in which the shell has loaded that app, and the app has not yet said that it has drawn.
-async function loaded(page, label) {
-  await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
-}
 const splashShows = page => page.evaluate(() => !document.getElementById('splash').hidden);
 
 test('in a real release: the app reads from the shell what the build holds, and says when it has drawn', async ({ page, context, server, seen, browserName }) => {

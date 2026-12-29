@@ -5,8 +5,11 @@
 // tests run a server of their own on another port (`hub`). It answers what a
 // browser asks beforehand (CORS) as GitHub's documentation says GitHub does:
 //   https://docs.github.com/en/rest/using-the-rest-api/using-cors-and-jsonp-to-make-cross-origin-requests
-// and the page is opened with its policy put aside, because no policy names
-// that address. That the policy decides is a test of its own.
+// and the page's policy names that address for as long as such a test runs
+// (`mayAsk`), as it will name GitHub's two. That the policy decides is a test
+// of its own. The test runner's way around a policy (`bypassCSP`) is none in its
+// WebKit: the page's process lets the request pass, and then the network's
+// process asks the policy again (WebKit, NetworkLoadChecker.cpp, checkRequest).
 //
 // Nothing in here talks to GitHub.
 
@@ -66,6 +69,16 @@ function classicAsking(hub) {
   })();`;
 }
 
+// What the probe's page may ask beside its own address, until the next test begins.
+const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
+// A copy of shell/ whose page may ask this address as well. The page of a release is one of its files, so it is made that way and not changed by the server.
+function shellThatMayAsk(tmp, address) {
+  const dir = path.join(tmp, 'shell-' + address.replace(/\W+/g, '-')), page = path.join(dir, 'index.html');
+  fs.cpSync(path.join(REPO, 'shell'), dir, { recursive: true });
+  fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace("connect-src 'self'", "connect-src 'self' " + address));
+  return dir;
+}
+
 const send = (page, request, breaking = '') => run(page, 'network.send', JSON.stringify(request), breaking);
 // One request through the module, and what is told of it: the status and the text, or null for "no answer".
 async function answered(page, request) {
@@ -79,10 +92,11 @@ function read(told) {
   return { status: Number(found[1]), text: JSON.parse(found[2]) };
 }
 
-// WebKit writes a request that did not go through to the console as well. The lines about `address`, which a
-// test has made fail, are the browser's own remarks. Everything else stays an error.
+// WebKit writes a request that the other side does not let the page make to the console as well: "Fetch API cannot
+// load http://… due to access control checks." (WebCore, ThreadableLoader.cpp, logError). The lines about `address`,
+// which a test has made fail, are the browser's own remarks. Everything else stays an error. (For "http: /" see `seen` in support.cjs.)
 function withoutRemarksOn(address, errors) {
-  const remark = 'Fetch API cannot load ' + address.replace(/^(https?:)/, '$1 ');
+  const remark = 'Fetch API cannot load ' + address.replace(/^(https?):\/\//, '$1: /');
   const [remarks, others] = [[], []];
   for (const error of errors) (error.startsWith(remark) ? remarks : others).push(error);
   if (remarks.length) console.log('the browser remarked: ' + remarks.join(' | '));
@@ -99,6 +113,7 @@ const asCore = (hub, method, at, token, body) => ({
 
 // GitHub, as far as the two apps ask it, at its real addresses: one account with its gists, and in `log` what
 // this device has asked. Playwright answers for it, so a page that asks it must have no worker.
+const GITHUB = ['https://api.github.com', 'https://gist.githubusercontent.com'];
 async function gitHubFor(context, gists, log) {
   const FILES = 'https://gist.githubusercontent.com/somebody/raw/', LONGEST = 1_000_000;
   const about = (id, whole) => ({ id, public: false, files: { [FILE]: { filename: FILE, raw_url: FILES + id, size: gists.files[id].length,
@@ -129,7 +144,7 @@ async function gitHubFor(context, gists, log) {
 }
 
 test.describe('the network', () => {
-  test.use({ bypassCSP: true });
+  test.beforeEach(({ server, hub }) => mayAsk(server, hub.address));
 
   test('what goes out is what the classic app sends, to the character, but that the browser is told to ask each time', async ({ page, server, hub, seen }) => {
     await open(page, server);
@@ -162,7 +177,8 @@ test.describe('the network', () => {
       if (body !== undefined) expect(ours.body.equals(Buffer.from(body, 'utf8')), 'the text as it was handed over').toBe(true);
       else expect(ours.body.length).toBe(0);
       expect(without(ours.headers), about).toEqual(without(classic.headers));
-      expect(ours.headers.authorization, 'a browser takes the blanks off the end').toBe('Bearer ' + token.trimEnd());
+      // How letters beyond ASCII cross the line is the browser's affair, and both apps leave it to the browser.
+      if (/^[\t -~]*$/.test(token)) expect(ours.headers.authorization, 'a browser takes the blanks off the end').toBe('Bearer ' + token.trimEnd());
       expect(ours.headers['cache-control'], 'the browser asks for what the server has now').toBe('max-age=0');
       // Asked beforehand for the same, and for nothing that GitHub would not allow.
       expect(oursBefore, about).toEqual(before);
@@ -385,7 +401,7 @@ test.describe('the network', () => {
 
   // A device: a browser of its own, in front of the same GitHub. `asked` is what it has asked GitHub since the last call.
   async function device(browser, gists, errors) {
-    const context = await browser.newContext({ bypassCSP: true, serviceWorkers: 'block' }), asked = [];
+    const context = await browser.newContext({ serviceWorkers: 'block' }), asked = [];
     context.on('page', page => { page.on('pageerror', e => errors.push(String(e))); });
     await gitHubFor(context, gists, asked);
     return { context, asked: () => asked.splice(0) };
@@ -410,6 +426,7 @@ test.describe('the network', () => {
 
   test('one device with the classic app and one with the core over this module share a gist', async ({ browser, server }) => {
     const errors = [], gists = { files: {} };
+    await mayAsk(server, ...GITHUB);
     const classic = await withClassic(await device(browser, gists, errors), server), inClassic = classic.inClassic;
     // Nothing in the probe syncs by itself.
     const v2 = await device(browser, gists, errors);
@@ -472,6 +489,7 @@ test.describe('the network', () => {
 
   test('beside the classic app on one device, the app joins its gist at one tap and leaves its data alone', async ({ browser, server }) => {
     const errors = [], gists = { files: {} };
+    await mayAsk(server, ...GITHUB);
     const one = await withClassic(await device(browser, gists, errors), server), inClassic = one.inClassic;
     await inClassic('log', set('calf-press', 30), 2);
     // Another page of the same browser: the same storage, the same time.
@@ -502,8 +520,8 @@ test.describe('the network', () => {
     await one.context.close();
   });
 
-  test('in a real release: v2\'s own worker lets such a request pass and keeps nothing of it', async ({ page, server, hub, seen }) => {
-    const A = server.build('A', 1000, { app: probeApp });
+  test('in a real release: v2\'s own worker lets such a request pass and keeps nothing of it', async ({ page, server, hub, seen, tmp }) => {
+    const A = server.build('A', 1000, { app: probeApp, shell: shellThatMayAsk(tmp, hub.address) });
     await server.serve(A);
     await page.goto(server.v2);
     await loaded(page, 'A');

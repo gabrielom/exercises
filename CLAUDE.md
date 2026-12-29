@@ -827,8 +827,11 @@ Twenty-six more, learned in milestone 5:
   the cutover that name goes.
 - What the tests of the platform module share about its probe is in
   `tests/v2/probe.cjs`. What needs an address other than the page's has a
-  server of its own (`hub` in `tests/v2/network.spec.cjs`) and puts the page's
-  policy aside (`bypassCSP`). That the policy decides has its own test.
+  server of its own (`hub` in `tests/v2/network.spec.cjs`), and the page's
+  policy names it for as long as the test runs (`/__connect` in
+  `tests/server.mjs`). The test runner's `bypassCSP` does not put a policy
+  aside in WebKit, where the network's process asks it again. That the policy
+  decides has its own test.
 
 ## Building v2
 

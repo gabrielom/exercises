@@ -23,7 +23,7 @@ installed app, and a switch leads from one to the other.
 | M6 | Cutover | The rules for the data are written in the core: what was logged in the preview gets into the classic app's data and nothing that is there is lost by it, and the two apps live on one set of data from then on. No build does it yet: it waits for the screens of M5, for two weeks of daily use, and for the owner's word on how the switch is made. | [M6.md](M6.md) |
 | M7 | Feel | The rules are written, in the core and for the browser: what to train today, the summary at the end of a list, the weeks in a row, the keyboard, a palette to find anything by typing, links to an exercise or a day, and a note at Done. The Diagnostics screen has the haptics experiment, which waits for an iPhone. No screen draws the new things yet. The motion pass belongs to the screens and is open. | [M7.md](M7.md) |
 | M8 | Portable, content-addressed | Everything that needs no account and no wallet is written and tested: a release out of a tag, with the whole site as one zip that runs from any host for plain files or from Python's own server with no internet, the same folder as one IPFS file with its address, the source with its history, and their hashes. Nothing has been released yet. Pins, an extra mirror and a copy on Nostr wait for the owner's decisions. | [M8.md](M8.md) |
-| M9 | Names, signed updates | Not started | |
+| M9 | Names, signed updates | The part that needs no decision is written and tested in Chromium and WebKit: an installed app that finds its own address gone takes a newer build from another one, if the owner has signed it, and nothing else. The signature is made with a command that every Mac has. No key has been made and no other address is listed, so nothing changes on a device yet. The long-term address waits for the owner's decision, and with it DNSLink and a helper for moving. | [M9.md](M9.md) |
 | M10 | Sync without a vendor | Not started | |
 | M11 | Native targets | Optional | |
 
@@ -62,6 +62,7 @@ Also decided on 17 December 2026:
 | Results | Each milestone writes what it found into the roadmap document | They are written into this folder | The roadmap document is left as it is for now |
 | The Today entry (05) | "The next série in your A to H rotation" | What usually came next, read off the log | The eight séries are halves of longer sessions, and nobody has to train all of them. [M7.md](M7.md#what-to-train-today) |
 | JSON (07) | kotlinx.serialization | The core has a JSON layer of its own | The stored text has to be, to the character, what the classic app's `JSON.stringify` writes. [M1.md](M1.md#decisions-taken-on-the-way) |
+| Signed updates (12) | "The worker refuses anything that is not signed and newer" | The page does it, and only for what comes from an address that is not the app's own | The app's own address hands out the worker, and the browser takes that without asking. [M9.md](M9.md#where-this-is-not-what-the-roadmap-says) |
 
 ## Where things are
 
@@ -76,6 +77,7 @@ Also decided on 17 December 2026:
 | `tools/budget.mjs` | Holds a build to the roadmap's size budget. |
 | `tools/glyphs.mjs` | Holds every text the app can show to the font the app brings along. |
 | `tools/release.mjs`, `tools/cid.mjs` | Make a release: the site as a folder that runs anywhere, and that folder's address on IPFS. |
+| `shell/elsewhere.js` | The other addresses that a newer build may come from, the keys it has to be signed with, and how that is checked. |
 | `THIRD-PARTY.txt` | Whose work is in v2, and their licences. |
 | `tools/thumbnails.mjs`, `img/thumb/` | The small copy of each figure that the grid shows, and what makes it. |
 | `tools/diff-gen.mjs`, `tools/diff/` | Run the classic app's own code on generated cases and write down what it does, for the core's tests. |

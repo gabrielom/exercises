@@ -1,15 +1,19 @@
 // Static server for local tests. It serves a folder at /exercises/ the way
-// GitHub Pages does: same path, "cache-control: max-age=600", an ETag, and gzip
-// for text and WebAssembly.
+// GitHub Pages does: same path, "cache-control: max-age=600", an ETag, gzip
+// for text and WebAssembly, and leave for every other site to read it.
 //
-//   node tests/server.mjs [folder] [port]        default: this repository, 8765
+//   node tests/server.mjs [folder] [port]        default: this repository, 8765. Port 0: one that is free
 //
 // Tests steer it through a few addresses outside /exercises/:
 //   /__root?to=<folder>    serve another folder (an older checkout, say)
 //   /__v2?to=<folder>      serve /exercises/v2/ from this folder instead ("" to stop)
 //   /__dead?on=1           cut every open connection, and each new one once its request has
 //                          arrived, as if the network were gone (logged with status 0)
-//   /__slow?ms=<n>         spread each response body over n milliseconds
+//   /__mute?on=1           take each request and never answer it, as when a host's packets are dropped
+//                          on the way (logged with status 0). Off again, those are cut
+//   /__closed?on=1         let no other site read what is handed out
+//   /__slow?ms=<n>         spread each response body over n milliseconds, in twenty pieces. With
+//                          &path=<end> only those of files whose path ends this way
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
 //   /__refuse?path=<end>   answer requests for such files with 503 and nothing else ("" to stop)
@@ -33,7 +37,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '', drop = '', refuse = '', connect = '', untyped = false;
+let dead = false, mute = false, closed = false, slow = 0, slowed = '', tamper = '', drop = '', refuse = '', connect = '', untyped = false;
 const log = [];
 // For a test that failed: what arrived last and when, whoever has read the log since.
 const recent = [];
@@ -51,15 +55,15 @@ const NEWER = new Set(['.mjs', '.wasm', '.webmanifest', '.webp', '.otf']);
 const GZIP = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.wasm', '.svg', '.map', '.txt', '.otf', '.ttf']);
 const gz = new Map();
 
-function send(res, body) {
-  if (!slow) { res.end(body); return; }
+function send(res, body, over) {
+  if (!over) { res.end(body); return; }
   const parts = 20, step = Math.ceil(body.length / parts);
   let i = 0;
   const next = () => {
     if (res.destroyed) return;
     res.write(body.subarray(i, i + step));
     i += step;
-    if (i >= body.length) res.end(); else setTimeout(next, slow / parts);
+    if (i >= body.length) res.end(); else setTimeout(next, over / parts);
   };
   next();
 }
@@ -67,6 +71,7 @@ function send(res, body) {
 // The connections that are open, so that playing dead can cut them. The ones
 // a test steers the server through are left alone.
 const sockets = new Set();
+const waiting = [];                                 // and those that get no answer while the server is mute
 
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x');
@@ -88,7 +93,14 @@ const server = http.createServer((req, res) => {
     res.end(String(dead));
     return;
   }
-  if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; res.end(String(slow)); return; }
+  if (u.pathname === '/__mute') {
+    mute = q('on') === '1';
+    if (!mute) for (const socket of waiting.splice(0)) socket.destroy();
+    res.end(String(mute));
+    return;
+  }
+  if (u.pathname === '/__closed') { closed = q('on') === '1'; res.end(String(closed)); return; }
+  if (u.pathname === '/__slow') { slow = Number(q('ms')) || 0; slowed = q('path'); res.end(String(slow)); return; }
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
@@ -96,6 +108,8 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__connect') { connect = q('to'); res.end(connect); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
   if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
+  if (mute) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); waiting.push(req.socket); return; }
+  if (!closed) res.setHeader('access-control-allow-origin', '*');
   if (refuse && u.pathname.endsWith(refuse)) {
     // An answer, and the connection stays as it is. To cut it for this one
     // file would be to cut a connection that the browser has kept, which is
@@ -143,7 +157,7 @@ const server = http.createServer((req, res) => {
       res.write(body.subarray(0, body.length >> 1), () => req.socket.destroy());
       return;
     }
-    send(res, body);
+    send(res, body, u.pathname.endsWith(slowed) ? slow : 0);
   });
 });
 server.on('connection', socket => { sockets.add(socket); socket.once('close', () => sockets.delete(socket)); });
@@ -151,4 +165,4 @@ server.on('connection', socket => { sockets.add(socket); socket.once('close', ()
 // that asks again at that very moment gets no answer either, so the quiet ones
 // are kept for as long as a test can last.
 server.keepAliveTimeout = 10 * 60 * 1000;
-server.listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + port + '/exercises/'));
+server.listen(port, '127.0.0.1', () => console.log('serving ' + root + ' at http://localhost:' + server.address().port + '/exercises/'));

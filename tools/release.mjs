@@ -1,7 +1,7 @@
 // Puts a release together: what somebody needs to run the app from any other
 // host, or from none, to see that it is the real one, and to go on with it.
 //
-//   node tools/release.mjs [--out <folder>]        from this checkout, into release/
+//   node tools/release.mjs [--out <folder>] [--unsigned]        from this checkout, into release/
 //
 // What comes out, named after the build of v2 that is in it:
 //
@@ -17,6 +17,12 @@
 // release. The zip and the CAR file follow from the site's files alone, so the
 // same site gives the same two files on every machine. That is why the zip is
 // not compressed: two compressors need not agree.
+//
+// A build that names keys (shell/elsewhere.js) has to be signed with one of
+// them, or an app that is installed will not take it from another address. The
+// signature is v2/release.json.sig, committed beside what it is for, and it is
+// checked here as that app would check it. --unsigned does without one, for
+// trying things out: nothing does without a wrong one.
 //
 // No dependencies: Node's own modules, and git for the source.
 
@@ -75,9 +81,11 @@ export function site(root = ROOT) {
   if (!list) throw new Error('sw.js no longer has the list of the classic app\'s files (SHELL)');
   for (const [, name] of list[1].matchAll(/"([^"]+)"/g)) if (name !== './') add(name);
 
-  // v2 is what its release.json lists. That list and the worker are the two files it cannot hold.
+  // v2 is what its release.json lists. That list and the worker are two files it cannot hold, and
+  // the signature under the list is the third, if there is one (signer, below).
   add('v2/sw.js');
   add('v2/release.json');
+  if (fs.existsSync(path.join(root, 'v2/release.json.sig'))) add('v2/release.json.sig');
   const release = JSON.parse(files.get('v2/release.json'));
   const groups = [{ files: release.files }, { files: release.optional }, release.figures, release.thumbs];
   for (const { base = '', files: listed } of groups) {
@@ -98,6 +106,20 @@ export function site(root = ROOT) {
   if (!files.get('THIRD-PARTY.txt').includes(drawing)) throw new Error(`THIRD-PARTY.txt was not written for ${drawing}: see what that one is built with, and name it there`);
   files.set('README.txt', Buffer.from(README));
   return [...files].sort(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+}
+
+/**
+ * The keys that the build names, and the one of them that has signed it, if it
+ * is signed: a line each, as in shell/elsewhere.js. It is asked with the code
+ * that is in the build. A signature that is not right is an error.
+ */
+export async function signer(files) {
+  const all = new Map(files), list = all.get('v2/release.json'), signature = all.get('v2/release.json.sig');
+  const code = all.get('v2/' + (JSON.parse(list).names || {})['elsewhere.js']);
+  const { SIGNERS: keys, signedBy } = code ? await import('data:text/javascript;base64,' + code.toString('base64')) : { SIGNERS: [] };
+  if (!signature) return { keys, by: null };
+  if (!keys.length) throw new Error('v2/release.json.sig is there, and this build names no key to check it with');
+  return { keys, by: await signedBy(list, String(signature)).catch(e => { throw new Error(`v2/release.json.sig: ${e.message}`); }) };
 }
 
 /** Files as a zip that unpacks into one folder. `seconds` is the time that all of them are given, since 1970. */
@@ -129,11 +151,14 @@ export function zip(files, folder, seconds) {
 
 const git = (...args) => execFileSync('git', args, { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-function main(args) {
-  if (args.length && (args.length !== 2 || args[0] !== '--out')) throw new Error('node tools/release.mjs [--out <folder>]');
-  const out = path.resolve(args[1] || path.join(ROOT, 'release'));
+async function main(args) {
+  const rest = args.filter(arg => arg !== '--unsigned');
+  if (rest.length && (rest.length !== 2 || rest[0] !== '--out')) throw new Error('node tools/release.mjs [--out <folder>] [--unsigned]');
+  const out = path.resolve(rest[1] || path.join(ROOT, 'release'));
 
   const files = site();
+  const { keys, by } = await signer(files);
+  if (keys.length && !by && rest.length === args.length) throw new Error('v2/release.json is not signed, and this build names keys: ssh-keygen -Y sign -f <the key> -n exercises-release v2/release.json');
   const release = JSON.parse(new Map(files).get('v2/release.json'));
   const classic = String(new Map(files).get('js/app.js')).match(/const RELEASE = '([^']+)'/)[1];
   const name = `exercises-${release.version}-${release.id}`;
@@ -168,10 +193,19 @@ ${cid}
 \`\`\`
 
 To hold what you downloaded to this release: \`sha256sum -c SHA256SUMS\` (on a Mac \`shasum -a 256 -c SHA256SUMS\`).
-`);
+${!keys.length ? '' : !by ? `
+v2 is not signed in this release. An app that is installed takes it from its own address and from no other.
+` : `
+v2 is signed. An app that is installed takes this build from any address that it knows, on the word of that signature. To check it by hand, in the folder:
+
+\`\`\`
+echo 'exercises ${by}' > signers
+ssh-keygen -Y verify -f signers -I exercises -n exercises-release -s v2/release.json.sig < v2/release.json
+\`\`\`
+`}`);
   console.log(`${name}, ${files.length} files, from ${commit.slice(0, 7)}\n${cid}`);
   for (const file of made) console.log(`  ${size(file).padStart(8)}  ${file}`);
 }
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  try { main(process.argv.slice(2)); } catch (e) { console.error(e.message); process.exit(1); }
+  main(process.argv.slice(2)).catch(e => { console.error(e.message); process.exitCode = 1; });
 }

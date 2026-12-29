@@ -863,6 +863,36 @@ Eight more, learned in milestone 8:
   (`Page.getInstallabilityErrors`), also one without a manifest. A test asks for
   the manifest and for the real sizes of the icons.
 
+Eight more, learned in milestone 9:
+
+- What a build trusts comes with it: the keys and the other addresses in
+  `shell/elsewhere.js`. A device takes the next build on the word of a key that
+  its present build has. So a new key comes in a build that the old key has
+  signed, and an old one is dropped only when no device can still need it.
+- No key that signs lies in this repository, not even one for tests. The tests
+  make theirs when they need one (`newKey` in `tests/signing.cjs`).
+- What is signed is `v2/release.json`, to the byte. Nothing touches that file
+  after it was signed. A new build takes `v2/release.json.sig` away with
+  everything else in `v2/`. A build is signed only after the "release" job has
+  made the same one from its source.
+- The app's own address needs no signature, because it hands out the worker,
+  which the browser takes from there without asking the app. Anything else
+  needs one, and it is checked before a word of the list is read.
+- No other address is asked by itself while the app's own answers. A question
+  to one goes through `read` in `shell/boot.js`, with the time it may be silent
+  and the bytes it may send: a host that is blocked says nothing at all.
+- The page's policy names every address that is asked, and
+  `tools/assemble-v2.mjs` writes them in from the lists. An address stands in
+  the lists or nowhere.
+- A build from elsewhere brings no worker along. So a new page can meet an old
+  worker for as long as the app's own address is gone, and not only for a
+  moment: what the page asks of the worker needs an answer for a worker that
+  does not know the question.
+- A test that needs other hosts gets them from `mirror` and `store` in
+  `tests/v2/elsewhere.spec.cjs`, each a server of its own on a free port, and
+  builds that know them from a copy of `shell/` with the lists filled in
+  (`shellWith` in `tests/signing.cjs`).
+
 ## Building v2
 
 ```
@@ -891,7 +921,8 @@ before it is pushed, assemble into `v2/`, run the tests, and put the folder
 back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A release, from a checkout with nothing changed in it and with its whole
-history (`docs/rewrite/M8.md`):
+history (`docs/rewrite/M8.md`). A build that names keys has to be signed for it
+(`docs/rewrite/M9.md`); `--unsigned` is for trying things out:
 
 ```
 node tools/release.mjs            # writes release/: the zip, the IPFS file, the source, their hashes and the notes
@@ -957,10 +988,11 @@ playwright test -c tests --project chromium platform network host
 milestone 0 shipped it: the tests install it and then update to today's. Do
 not change it.
 
-What a release is made with, without a browser (Node, git and Python 3):
+What a release is made with, and whose signature counts, without a browser
+(Node, git, Python 3 and `ssh-keygen`):
 
 ```
-node --test tests/release.test.mjs
+node --test tests/release.test.mjs tests/signed.test.mjs
 ```
 
 The classic app, as plain scripts against a server started by hand:

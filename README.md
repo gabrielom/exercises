@@ -34,9 +34,8 @@ https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
 - In v2, **‹ Classic** leads back, and **Diagnostics** has a switch, "Open v2
   when the app starts". If v2 ever fails to start, the app opens the classic
   version again by itself.
-- For now v2 is milestone 2: the real shell around a small app that exists to
-  be measured on real devices. It keeps a copy of your stored data on the
-  device before a new build first runs, and changes none of it.
+- For now v2 is a preview. It works on a copy of your data, which it brings up
+  to date whenever it is opened, and changes nothing of the classic app's.
 
 What each milestone found is in [`docs/rewrite/`](docs/rewrite/README.md).
 Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).
@@ -60,6 +59,10 @@ python3 -m http.server 8000        # in the folder, then open http://localhost:8
 there are the same folder as one IPFS file, whose address says whether a copy
 is the real one, the source with its history, and the hashes of all three. More
 in [`docs/rewrite/M8.md`](docs/rewrite/M8.md).
+
+An installed v2 can take a newer build from other addresses than its own, if the
+owner has signed it ([`docs/rewrite/M9.md`](docs/rewrite/M9.md)). None is listed
+yet.
 
 ## Exercise figures (Gemini "Nano Banana")
 
@@ -109,7 +112,9 @@ docs/HANDOFF.md       initial reference handoff (from the original build thread)
 
 shell/                v2: hand-written start page, start script, worker, copy of the data, diagnostics
 core/                 v2: the rules of the app in pure Kotlin, checked against the classic's own code
-spike/                v2: the small app for the gate and its Kotlin modules (logic, platform, compose)
+platform/             v2: the browser's side of what the core asks for, the one module that calls JavaScript
+app/                  v2: the screens, drawn with Compose
+spike/logic           v2: a small module without Compose, for comparison on the Diagnostics screen
 img/thumb/            v2: a 320 px copy of each figure, for the grid (tools/thumbnails.mjs makes them)
 tools/assemble-v2.mjs v2: builds the v2/ folder and its release.json
 tools/budget.mjs      v2: fails a build whose first install or update is over the size limit

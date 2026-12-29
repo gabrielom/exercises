@@ -24,6 +24,11 @@ on:
       - 'tools/cid.mjs'
       - 'tools/release.mjs'
       - 'tests/release.test.mjs'
+      # The signature under a build, and what checks it.
+      - 'v2/release.json.sig'
+      - 'shell/elsewhere.js'
+      - 'tests/signed.test.mjs'
+      - 'tests/signing.cjs'
       - 'THIRD-PARTY.txt'
       - '.github/workflows/release.yml'
   workflow_dispatch:
@@ -61,7 +66,7 @@ jobs:
           esac
 
       - name: Test what a release is made of
-        run: node --test --test-reporter=spec tests/release.test.mjs
+        run: node --test --test-reporter=spec tests/release.test.mjs tests/signed.test.mjs
 
       # Gradle's downloads, kept under a key of this workflow's own: its file
       # is one of those the key is made from. The "v2 build" workflow says why.
@@ -84,12 +89,13 @@ jobs:
       # on another machine. One source makes one build, to the byte, or somebody
       # has to look into why it does not. release.json also says which commit
       # was built and when that was made, so this build is told the same two.
+      # The one file that no build makes is the signature: that is checked below.
       - name: Hold v2/ to what its source builds here
         run: |
           again="$RUNNER_TEMP/again/v2"
           node tools/assemble-v2.mjs --out "$again" --commit "$(jq -r .commit v2/release.json)" --seq "$(jq -r .seq v2/release.json)" > "$RUNNER_TEMP/again.txt"
           head -1 "$RUNNER_TEMP/again.txt"
-          if differ=$(diff -rq v2 "$again"); then
+          if differ=$(diff -rq --exclude=release.json.sig v2 "$again"); then
             echo "v2/ in this commit and a build made here from its source are the same, byte for byte (build $(jq -r .id v2/release.json))." | tee -a "$GITHUB_STEP_SUMMARY"
           else
             { echo 'v2/ in this commit is not what its source builds here:'; echo '```'; echo "$differ"; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -101,9 +107,12 @@ jobs:
             echo "::warning::v2/ in this commit is not what its source builds. A tag here would not be released."
           fi
 
+      # The key is on the owner's machine and nowhere else. A tag needs its
+      # signature. On a branch there may be none yet, and a wrong one stops it too.
       - name: Put the release together
         run: |
-          node tools/release.mjs --out "$RUNNER_TEMP/release"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then allowed=(); else allowed=(--unsigned); fi
+          node tools/release.mjs --out "$RUNNER_TEMP/release" "${allowed[@]}"
           cat "$RUNNER_TEMP/release/NOTES.md" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/upload-artifact@v7

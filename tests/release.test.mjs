@@ -15,7 +15,8 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { filesIn, pack, unpack } from '../tools/cid.mjs';
-import { site, zip } from '../tools/release.mjs';
+import { signer, site, zip } from '../tools/release.mjs';
+import signing from './signing.cjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'exercises-release-'));
@@ -141,7 +142,7 @@ function checkout(name) {
   git(root, 'commit', '-q', '-m', 'A build');
   return root;
 }
-const make = (root, out, zone = 'UTC') => spawnSync(process.execPath, [path.join(root, 'tools', 'release.mjs'), '--out', out], { cwd: tmp, encoding: 'utf8', env: { ...process.env, TZ: zone } });
+const make = (root, out, { zone = 'UTC', more = [] } = {}) => spawnSync(process.execPath, [path.join(root, 'tools', 'release.mjs'), '--out', out, ...more], { cwd: tmp, encoding: 'utf8', env: { ...process.env, TZ: zone } });
 
 test('the site is what the two apps ask for, and nothing else of the repository', () => {
   const files = new Map(site(REPO)), names = [...files.keys()];
@@ -198,7 +199,7 @@ with zipfile.ZipFile(sys.argv[1]) as z:
   assert.match(make(root, 'dirty').stderr, /changes that are not committed/);
   assert.ok(!fs.existsSync(path.join(tmp, 'dirty')), 'and nothing is written then');
   git(root, 'commit', '-q', '-a', '-m', 'Other words');
-  assert.equal(make(root, 'second', 'Asia/Tokyo').status, 0);
+  assert.equal(make(root, 'second', { zone: 'Asia/Tokyo' }).status, 0);
   for (const end of ['zip', 'car']) assert.ok(read(`${name}.${end}`).equals(fs.readFileSync(path.join(tmp, 'second', `${name}.${end}`))), end);
 
   // Without the whole history there is no source to pass on.
@@ -226,6 +227,57 @@ test('no release of a site that is not what its lists say', () => {
   refused('a drawing code that the licences do not speak of', 'THIRD-PARTY.txt', (at, before) => fs.writeFileSync(at, String(before).replace(/skiko\.[0-9a-f]{16}\.wasm/, 'skiko.wasm')), /THIRD-PARTY\.txt was not written for app\/skiko\.[0-9a-f]{16}\.wasm/);
   refused('a worker without its list', 'sw.js', at => fs.writeFileSync(at, 'const FILES = [];'), /no longer has the list/);
   assert.ok(site(root).length > 250, 'and put back, it is one again');
+});
+
+test('a build that names keys is released with a signature of one of them, and the notes say how to check it', async () => {
+  const root = checkout('signed'), v2 = path.join(root, 'v2'), list = path.join(v2, 'release.json'), its = list + '.sig';
+  const { newKey, signature, shellWith } = signing, key = newKey('exercises-release');
+  const commit = () => { git(root, 'add', '-A'); git(root, 'commit', '-q', '--allow-empty', '-m', 'Another build'); };
+  const refused = (out, why, ...more) => {
+    commit();
+    const { status, stderr } = make(root, out, { more });
+    assert.equal(status, 1, stderr);
+    assert.match(stderr, why);
+    assert.ok(!fs.existsSync(path.join(tmp, out)), 'and nothing is written');
+  };
+  const notes = out => fs.readFileSync(path.join(tmp, out, 'NOTES.md'), 'utf8');
+
+  // The build of this repository names no key while there is none.
+  const { keys } = await signer(site(root));
+  if (!keys.length) {
+    assert.equal(make(root, 'no-keys').status, 0);
+    assert.doesNotMatch(notes('no-keys'), /signed/);
+    fs.writeFileSync(its, signature(fs.readFileSync(list), key));
+    refused('no-key-for-it', /names no key to check it with/, '--unsigned');
+  }
+
+  fs.rmSync(v2, { recursive: true });
+  execFileSync(process.execPath, [path.join(REPO, 'tools', 'assemble-v2.mjs'), '--prebuilt', 'v2', '--quick', '--shell', shellWith({ SIGNERS: [newKey('another').line, key.line] }, path.join(tmp, 'its-shell')), '--out', v2], { cwd: REPO });
+  refused('without', /is not signed, and this build names keys: ssh-keygen -Y sign /);
+  assert.equal(make(root, 'tried', { more: ['--unsigned'] }).status, 0, 'only to try it out');
+  assert.match(notes('tried'), /v2 is not signed in this release/);
+  fs.writeFileSync(its, signature(fs.readFileSync(list), newKey('exercises-release')));
+  refused('by-another', /release\.json\.sig: no key that this build knows has signed it/);
+  refused('by-another-still', /release\.json\.sig: no key that this build knows has signed it/, '--unsigned');
+  fs.writeFileSync(its, signature(Buffer.concat([fs.readFileSync(list), Buffer.from('\n')]), key));
+  refused('of-another', /release\.json\.sig: its signature is not right/, '--unsigned');
+
+  fs.writeFileSync(its, signature(fs.readFileSync(list), key));
+  commit();
+  const { status, stderr } = make(root, 'right');
+  assert.equal(status, 0, stderr);
+  const files = site(root), { version, id } = JSON.parse(fs.readFileSync(list)), name = `exercises-${version}-${id}`;
+  assert.deepEqual(await signer(files), { keys: (await signer(files)).keys, by: key.line });
+  assert.ok(files.some(([file]) => file === 'v2/release.json.sig'), 'it goes along, for whoever has the folder');
+  execFileSync('python3', ['-I', '-m', 'zipfile', '-e', path.join(tmp, 'right', name + '.zip'), path.join(tmp, 'signed-zip')]);
+  // The two lines in the notes, as somebody would type them who has unpacked the zip.
+  const typed = notes('right').match(/```\n(echo [\s\S]*?)```/)[1];
+  assert.match(typed, new RegExp(key.line.split(' ')[1].replaceAll('+', '\\+')));
+  if (!process.env.CI && spawnSync('ssh-keygen', ['-?']).error) return;
+  const check = () => spawnSync('sh', ['-e', '-c', typed], { cwd: path.join(tmp, 'signed-zip', name), encoding: 'utf8' });
+  assert.deepEqual([check().status, /^Good "exercises-release" signature for exercises/.test(check().stdout)], [0, true], check().stderr);
+  fs.appendFileSync(path.join(tmp, 'signed-zip', name, 'v2', 'release.json'), ' ');
+  assert.notEqual(check().status, 0);
 });
 
 test('a zip is written as its format says', () => {

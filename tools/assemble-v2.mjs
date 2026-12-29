@@ -20,8 +20,10 @@
 //   1. gathers shell/ (without its probe sources), the app's files (following
 //      the imports from its entry module, so that only files the browser will
 //      ask for are shipped) and the logic-only build;
-//   2. applies the Safari workaround to the Skia runtime's loader, and gives
-//      Compose scattered numbers to tell objects apart by (see below for both);
+//   2. applies the Safari workaround to the Skia runtime's loader, gives
+//      Compose scattered numbers to tell objects apart by, and names the other
+//      addresses a build may come from in the page's policy (see below for all
+//      three);
 //   3. names every file after its content, and rewrites the references between
 //      them to match (see "names" below);
 //   4. hashes every file, figure and thumbnail, measures them compressed, and
@@ -226,6 +228,33 @@ function withScatteredNumbers(source) {
     + "return { get(it) { let n = numbers.get(it); if (n === undefined) numbers.set(it, n = " + SCATTER + "); return n }, set(it, n) { numbers.set(it, n) } } },");
 }
 
+// ————— the other addresses a build may come from —————
+// shell/elsewhere.js lists them, with the keys that a build from there has to
+// be signed with. A page asks nobody whom its policy does not name, and that
+// line is in the page (shell/index.html), so what the one lists is written
+// into the other here. Both are files of the build, so a new address or a new
+// key is a new build.
+//
+// What is wrong in the lists stops the build. An address that is not https, or
+// has a character in it that ends the line, would open the policy to more than
+// it says.
+async function withOtherAddresses(page, source, { local = false } = {}) {
+  const { SIGNERS, MIRRORS, STORES } = await import("data:text/javascript;base64," + Buffer.from(source).toString("base64"));
+  for (const line of SIGNERS) {
+    const [, base64] = line.match(/^ssh-ed25519 ([A-Za-z0-9+/]{68})( [^\n]*)?$/) || [];
+    if (!base64 || !Buffer.from(base64, "base64").subarray(4, 15).equals(Buffer.from("ssh-ed25519"))) throw new Error(`shell/elsewhere.js: this is not the line of an Ed25519 key's .pub file: ${line}`);
+  }
+  const addresses = [...MIRRORS, ...STORES];
+  for (const at of addresses) {
+    const right = local ? /^https?:\/\/[a-z0-9.:-]+\/([\w./~%-]+\/)?$/ : /^https:\/\/[a-z0-9.-]+\/([\w./~%-]+\/)?$/;
+    if (!right.test(at) || new URL(at).href !== at) throw new Error(`shell/elsewhere.js: an address begins with https:// and ends with a slash, and this one does not, or has something in it that has no place there: ${at}`);
+  }
+  if (addresses.length && !SIGNERS.length) throw new Error("shell/elsewhere.js lists other addresses and no key to tell a build by");
+  const line = "connect-src 'self'";
+  if (page.split(line).length !== 2) throw new Error("shell/index.html does not say once what the page may ask (connect-src)");
+  return page.replace(line, () => [line, ...addresses].join(" "));
+}
+
 // ————— 0. a clean output folder —————
 // Only ever wipe a folder this script made.
 if (exists(OUT)) {
@@ -249,6 +278,8 @@ const NOT_SHIPPED = /^probes\//;                  // sources of the tiny test mo
 for (const rel of listFiles(SHELL)) {
   if (!NOT_SHIPPED.test(rel)) gather(rel, read(path.join(SHELL, rel)), KEEPS_ITS_NAME.has(rel) ? rel : undefined);
 }
+const page = gathered.get("index.html").bytes.toString("utf8");
+gather("index.html", Buffer.from(await withOtherAddresses(page, gathered.get("elsewhere.js").bytes, { local: args.standin }), "utf8"), "index.html");
 
 // A prebuilt folder is either one this script assembled (its release.json says
 // which file is which) or one from milestone 0, whose files have plain names.

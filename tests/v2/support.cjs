@@ -125,6 +125,16 @@ function assembleM0(tmp, label, seq) {
   return { dir: out, label, release: JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
 
+// tests/server.mjs as a program of its own. On port 0 it takes one that is free.
+async function startServer(port) {
+  const child = spawn(process.execPath, [path.join(REPO, 'tests', 'server.mjs'), REPO, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
+  const origin = await new Promise((resolve, reject) => {
+    child.stdout.once('data', told => resolve(String(told).match(/http:\/\/localhost:\d+/)[0]));
+    child.once('exit', code => reject(new Error('tests/server.mjs stopped with code ' + code + ' (is port ' + port + ' taken?)')));
+  });
+  return { origin, stop: () => child.kill() };
+}
+
 // ————— questions to a page —————
 // page.waitForFunction does not await an async predicate (a pending promise is
 // truthy), so poll with page.evaluate, which does.
@@ -330,14 +340,9 @@ const test = base.test.extend({
   // tests/server.mjs, one per worker, on a port of its own: 8770 and up. Two runs at once on one
   // machine would take the same ports, so the second is given another first port (EXV2_TEST_PORT).
   serverProcess: [async ({}, use, info) => {
-    const port = Number(process.env.EXV2_TEST_PORT || 8770) + info.parallelIndex;
-    const child = spawn(process.execPath, [path.join(REPO, 'tests', 'server.mjs'), REPO, String(port)], { stdio: ['ignore', 'pipe', 'inherit'] });
-    await new Promise((resolve, reject) => {
-      child.stdout.once('data', resolve);
-      child.once('exit', code => reject(new Error('tests/server.mjs stopped with code ' + code + ' (is port ' + port + ' taken?)')));
-    });
-    await use('http://localhost:' + port);
-    child.kill();
+    const { origin, stop } = await startServer(Number(process.env.EXV2_TEST_PORT || 8770) + info.parallelIndex);
+    await use(origin);
+    stop();
   }, { scope: 'worker' }],
 
   // The server, as each test finds it: serving this repository, with nothing
@@ -345,7 +350,7 @@ const test = base.test.extend({
   server: async ({ serverProcess, tmp }, use) => {
     const origin = serverProcess;
     const ctl = p => fetch(origin + p).then(r => r.text());
-    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=', '/__refuse?path=', '/__untyped?on=0', '/__connect?to=']) await ctl(p); };
+    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=', '/__refuse?path=', '/__untyped?on=0', '/__connect?to=', '/__mute?on=0', '/__closed?on=0']) await ctl(p); };
     await ctl('/__root?to=' + encodeURIComponent(REPO));
     await ctl('/__v2?to=');
     await calm();
@@ -452,6 +457,6 @@ const test = base.test.extend({
 });
 
 module.exports = {
-  test, expect: base.expect, REPO, sleep, until, started, failed, settled, shellOf, storeOf, copiesOf, copiesIn, hasFile, storedAs,
+  test, expect: base.expect, REPO, startServer, sleep, until, started, failed, settled, shellOf, storeOf, copiesOf, copiesIn, hasFile, storedAs,
   writeMeta, lateOf, checkForUpdate, closePanel, openPanel, panelText, copiedReport, workerOf, served, fetched, otherShell, withPicture, sha256,
 };

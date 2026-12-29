@@ -35,19 +35,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import exercises.core.About
-import exercises.core.NoSync
 import exercises.core.Settings
 import exercises.core.SettingsPage
 import exercises.core.SettingsRow
 import exercises.core.SettingsWords
-import exercises.core.SyncCard
 import kotlin.math.roundToInt
 
 // Settings, a page of the History screen: sync, the user's data, the theme,
 // and what the app says of itself. What stands there and what its buttons do
 // is the core's (SettingsPage, Settings). This file draws it after the
-// classic app's (css/style.css, "settings") and hands taps on. A question
-// that one of the buttons asks is drawn in QuestionScreen.kt.
+// classic app's (css/style.css, "settings") and hands taps on. What stands
+// under "Sync" is drawn in SyncPart.kt, and a question that one of the buttons
+// asks in QuestionScreen.kt.
 //
 // Files and the clipboard are asked within the tap: a browser opens a list of
 // files and hands one out only while it answers one. So every button calls
@@ -58,17 +57,19 @@ private val ROUND = 16.dp
 
 /** @param onBack the arrow beside the title, which leads to the days */
 @Composable
-internal fun SettingsScreen(settings: Settings, page: SettingsPage, look: Look, safeBottom: Dp, onBack: () -> Unit) {
+internal fun SettingsScreen(session: Session, page: SettingsPage, look: Look, safeBottom: Dp, onBack: () -> Unit) {
+    val settings = session.app.settings
     val about by settings.about.collectAsState()
     // It opens at its top each time.
     val place = remember { ScrollState(0) }
+    val foot = look.sizes.underContent + safeBottom
     Box(Modifier.fillMaxSize().verticalScroll(place), contentAlignment = Alignment.TopCenter) {
         val edge = look.sizes.edge
-        Column(Modifier.widthIn(max = MOST_WIDE).fillMaxWidth().padding(top = 4.dp, bottom = 32.dp + look.sizes.underContent + safeBottom)) {
+        Column(Modifier.widthIn(max = MOST_WIDE).fillMaxWidth().padding(top = 4.dp, bottom = 32.dp + foot)) {
             Head(look, onBack)
             Column(Modifier.fillMaxWidth().padding(horizontal = edge)) {
                 Part(SettingsWords.SYNC, look)
-                Sync(page.sync, look)
+                Card(look) { SyncPart(session, page.sync, look, foot) }
                 Part(SettingsWords.YOUR_DATA, look)
                 YourData(settings, page, look)
                 Part(SettingsWords.APPEARANCE, look)
@@ -167,18 +168,6 @@ private fun RowButton(row: SettingsRow, icon: Icon, among: Among, look: Look, va
     )
 }
 
-// ————— sync —————
-
-/** What Settings say of sync. This build has no way to GitHub, and the core hands out nothing else ([NoSync]). */
-@Composable
-private fun Sync(sync: SyncCard, look: Look) {
-    Card(look) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 13.dp)) {
-            if (sync is NoSync) BasicText(SettingsWords.NO_SYNC, Modifier.eachLineOf(look.type.settingsNote.line), style = look.type.settingsNote)
-        }
-    }
-}
-
 // ————— your data —————
 
 @Composable
@@ -233,7 +222,9 @@ private fun AboutIt(settings: Settings, about: About, look: Look) {
                 BasicText(SettingsWords.VERSION + about.version, style = look.type.settingsVersion)
                 BasicText(about.says, style = look.type.settingsHelp)
             },
-            end = { Pill(if (about.ready) SettingsWords.UPDATE else SettingsWords.CHECK, look, lit = about.ready, idle = about.looking) { settings.check() } },
+            end = {
+                Pill(if (about.ready) SettingsWords.UPDATE else SettingsWords.CHECK, look, if (about.ready) PillOn.LIT_LINE else PillOn.LINE, idle = about.looking) { settings.check() }
+            },
         )
         RowButton(SettingsWords.CLASSIC, Icons.toAndFro, Among.MIDDLE, look) { settings.openClassic() }
         val c = look.c
@@ -248,27 +239,35 @@ private fun AboutIt(settings: Settings, about: About, look: Look) {
     }
 }
 
+/** What a small button stands on: the soft tint, or the card with a line around it, which is lit where the button is what there is to do now. */
+internal enum class PillOn { TINT, LINE, LIT_LINE }
+
 /**
- * A small button with a line around it.
+ * A small button.
  *
- * @param lit it is what there is to do now
+ * @param sign stands in front of its word
  * @param idle it takes no tap for the moment, and is pale
  */
 @Composable
-private fun Pill(words: String, look: Look, lit: Boolean, idle: Boolean, onTap: () -> Unit) {
+internal fun Pill(words: String, look: Look, on: PillOn, modifier: Modifier = Modifier, sign: Icon? = null, idle: Boolean = false, onTap: () -> Unit) {
     val c = look.c
-    val line = with(LocalDensity.current) { border(1.5.dp).toDp() }
-    val style = if (lit) look.type.pillOn else look.type.pill
-    BasicText(
-        words,
-        Modifier
+    val line = if (on == PillOn.TINT) 0.dp else with(LocalDensity.current) { border(1.5.dp).toDp() }
+    val style = when (on) {
+        PillOn.TINT -> look.type.pillOnTint
+        PillOn.LINE -> look.type.pill
+        PillOn.LIT_LINE -> look.type.pillOn
+    }
+    Row(
+        modifier
             .clickable(interactionSource = null, indication = null, enabled = !idle, role = Role.Button, onClick = onTap)
             .then(if (idle) Modifier.fainter(c.card, 0.6f, 999.dp) else Modifier)
-            .lined(c.card, if (lit) c.accent else c.lineStrong, 1.5.dp, 999.dp)
-            .padding(horizontal = 15.dp + line, vertical = 7.dp + line)
-            .lineOf(style.line),
-        style = style, maxLines = 1,
-    )
+            .then(if (on == PillOn.TINT) Modifier.field(c.accentSoft, 999.dp) else Modifier.lined(c.card, if (on == PillOn.LINE) c.lineStrong else c.accent, 1.5.dp, 999.dp))
+            .padding(horizontal = 15.dp + line, vertical = 7.dp + line),
+        horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (sign != null) Spacer(Modifier.size(13.dp).drawBehind { draw(sign, style.color) })
+        BasicText(words, Modifier.lineOf(style.line), style = style, maxLines = 1)
+    }
 }
 
 /** Whether something is on. It is there and there at once: nothing slides. The row that it stands in is what takes the tap and what a screen reader is told. */

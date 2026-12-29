@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
 import exercises.core.App
 import exercises.core.Clock
 import exercises.core.RoutineEngine
@@ -190,12 +191,19 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     /** The grid that is on the screen, for the scroll test. */
     var grid: LazyGridState? = null
 
+    /** Something stands in the field for a token in Settings, and would be gone with the page. */
+    var typing = false
+
+    /** Where the bar at the foot lies, in the pixels of the canvas, and where the last message did. An element of the page that lies over the canvas is cut out there ([exercises.platform.OverTheCanvas]). */
+    var barAt by mutableStateOf<Rect?>(null)
+    var messageAt by mutableStateOf<Rect?>(null)
+
     /** A test is driving the screen. Taps are left alone meanwhile, and no newer build starts. */
     var measuring by mutableStateOf(false)
         private set
 
     /** Nothing is running that a reload would take along: the shell asks before it starts a newer build. */
-    fun quiet(): Boolean = app.quiet() && !measuring
+    fun quiet(): Boolean = app.quiet() && !measuring && !typing
 
     /**
      * Says what is running. The shell keeps it across visits: a phone that

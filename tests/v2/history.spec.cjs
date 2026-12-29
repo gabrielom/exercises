@@ -819,7 +819,7 @@ test('of the chips of a day as many show as have the room, in windows of every w
 test('the chips of a day that is open go on to a further line where the classic app\'s do', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
   const six = ['cat-cow', 'calf-stretch', 'low-lunge', 'forward-fold', 'pigeon', 'pancake-fold'].map(id => [id, ...HOLD]);
-  const { same, history, row, resize, drawnAnew, beside } = await bothHistories({ context, page, server, tmp }, { sessions: [[0, ['push-up', 1, 30]], [1, ...six]], changes: [] });
+  const { same, drawnAlike, history, row, resize, drawnAnew, beside } = await bothHistories({ context, page, server, tmp }, { sessions: [[0, ['push-up', 1, 30]], [1, ...six]], changes: [] });
   await history();
   await row('Yesterday');
   // The widths at which the classic app's come to stand on fewer lines than in a window that is a point narrower.
@@ -845,6 +845,12 @@ test('the chips of a day that is open go on to a further line where the classic 
       await same(`in a window ${width} wide they stand on as many lines`, LIST, 2);
     }
   }
+  // In the narrowest one there is less room than the words of some of them need.
+  await resize(320, 900);
+  await drawnAnew();
+  expect(await beside.evaluate(() => [...document.querySelectorAll('.d-row.head .d-chip')].filter(chip => chip.scrollWidth > chip.clientWidth).length)).toBeGreaterThan(1);
+  const ofTheChips = thing => /chip \d/.test(thing.name);
+  await drawnAlike('those that are cut are drawn as in the classic app', { only: ofTheChips, measure: ofTheChips });
   await nothingWentWrong(page, seen);
 });
 

@@ -155,10 +155,11 @@ Sixteen more, learned in milestone 2:
   a tap is handled at once: whatever a tap makes the app read from a field is
   read through `afterPendingInput` (`platform/`). What a screen reader is
   told lives in a shadow root and follows the frame by a moment: a test finds
-  it with Playwright's locators and waits for it. The app has no field yet.
-  A new one is tested in the built app (`tests/v2/real.spec.cjs`), as the
-  measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
-  typed in one breath, and typed and tapped with nothing in between.
+  it with Playwright's locators and waits for it. The one field that the app
+  has is not Compose's but the browser's own (`BrowserField`, milestone 5
+  below). One that Compose draws is tested in the built app, as the measuring
+  app's was (`git show 5b540ea:tests/v2/real.spec.cjs`): typed in one breath,
+  and typed and tapped with nothing in between.
 
 Sixty more, learned in milestone 3:
 
@@ -662,7 +663,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Thirty-nine more, learned in milestone 5:
+Forty-three more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -797,11 +798,15 @@ Thirty-nine more, learned in milestone 5:
   answer can come when the connection it was asked with has gone. So a round
   asks whether that is still there (`still`) before it stores, writes or notes
   anything.
-- No build is handed a network (`App(network = …)`) before the owner has said
-  how v2 joins the gist of the app in daily use. A build without one says in
-  Settings that it does not sync. No test talks to GitHub: those of the core
-  have `FakeGitHub`, and those in a browser a server of their own, or GitHub's
-  addresses answered by the test.
+- Whether the app syncs is for the policy of its page to say. `Main.kt` hands
+  it a network only where `connect-src` names GitHub's address
+  (`BrowserNetwork.mayAsk`), and `shell/index.html` does not name it before
+  the owner has said how v2 joins the gist of the app in daily use. Until then
+  Settings say that this preview does not sync. The tests of the sync card run
+  the same built app under a copy of that page which names it
+  (`shellThatMayAsk` in `tests/v2/github.cjs`). No test talks to GitHub: those
+  of the core have `FakeGitHub`, and those in a browser a server of their own,
+  or GitHub's addresses answered by the test.
 - What v2 does otherwise in a sync on purpose is in no case. The generator
   leaves out the steps that lead there and says why (`someReply`, `syncTime`
   and `syncStep` in `tools/diff/cases.mjs`), and a plain test holds v2's side
@@ -843,7 +848,7 @@ Thirty-nine more, learned in milestone 5:
   the classic app has the browser ask, v2 asks by itself. That is no reason to
   leave it out of the comparison: the test writes v2's words into the classic
   app's page, in that page's own elements and styles (`dress` in
-  `tests/v2/settings.spec.cjs`), and compares the two whole.
+  `tests/v2/settings.cjs`), and compares the two whole.
 - A soft shadow is said in the three numbers that CSS has for it
   (`throwsShadow` in `Kept.kt`) and never handed to Compose as it is: the two
   mean other things by them. Its radius is a whole number of pixels. Any other
@@ -856,6 +861,30 @@ Thirty-nine more, learned in milestone 5:
   planted mistake does (`LIMIT` in `tests/v2/pictures.cjs`). A new limit is
   run on all the screens before it is believed: small figures and thin ones
   vary by more than large ones.
+- What the browser has to know for what it is, a field that a token is pasted
+  into or a code that is selected and taken along, is an element of the page
+  that lies over the canvas (`OverTheCanvas` in `platform/`, laid by `Laid` in
+  `SyncPart.kt`). It shows its letters and nothing else, and the app draws what
+  they stand on. The element knows nothing of what the app draws over it and
+  would lie on top. So the bar at the foot and the message say where they are
+  (`barAt`, `messageAt` in `Session.kt`) and are cut out of it, and while a
+  question is open it is not there. Whatever else comes to lie over such a page
+  is one more thing to tell it.
+- What such an element hears of a finger or of the wheel it says again to the
+  canvas under it, or the page could not be scrolled from there. The finger has
+  another number then, and is heard within the canvas's own tree (its shadow
+  root) and not around it, where the shell counts fingers. Its tests need no
+  app and run in both browsers (`tests/v2/fields.spec.cjs`).
+- How wide the line around a field is, is measured (`widthsAround` in
+  `tests/v2/pictures.cjs`): whoever reads a thing off the classic app's page
+  says of each side how many points it has (`linesOf` in
+  `tests/v2/beside.cjs`), or `true` where the test browser draws another width
+  than a phone. A field whose edge falls between two pixels fails as well,
+  unless its reader says why it may (`shadow`, `uneven`, `pressed`).
+- A test takes its picture of the whole window and cuts out of it what it
+  needs. Asked for a part (`clip`), Chromium draws that part anew, some
+  hundredths of a pixel aside. And it changes the window with `resize`
+  (`tests/v2/beside.cjs`), which waits until the canvas has the new size.
 
 Five more, learned in milestone 6:
 
@@ -910,7 +939,7 @@ Where Compose can be built, the app is looked at before it is pushed:
 `node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
 workflow and by nothing else. To run the tests of the screens
-(`real`, `routine`, `history` and `settings.spec.cjs` in `tests/v2/`) on a
+(`real`, `routine`, `history`, `settings` and `sync.spec.cjs` in `tests/v2/`) on a
 change before it is pushed, assemble into `v2/`, run the tests, and put the
 folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
@@ -965,13 +994,14 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform network host
+playwright test -c tests --project chromium platform network host fields
 ```
 
-The tests of the screens (`real`, `routine`, `history` and `settings.spec.cjs`
-in `tests/v2/`) and `tests/v2/numbers.spec.cjs` run the built app committed in
-`v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as milestone 0
-shipped it: the tests install it and then update to today's. Do not change it.
+The tests of the screens (`real`, `routine`, `history`, `settings` and
+`sync.spec.cjs` in `tests/v2/`) and `tests/v2/numbers.spec.cjs` run the built
+app committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
+milestone 0 shipped it: the tests install it and then update to today's. Do
+not change it.
 
 The classic app, as plain scripts against a server started by hand:
 

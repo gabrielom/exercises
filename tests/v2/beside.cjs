@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const { test, expect } = require('./support.cjs');
 const {
-  realBuild, started, shellOf, tap, tab, classicBeside, agree, countKindsOfDrawing, kindsOfDrawing, drawnFine, canvasSized, inTheAppsFont, everythingTold, stopTheClock,
+  realBuild, started, shellOf, tap, tab, classicBeside, agree, countKindsOfDrawing, kindsOfDrawing, pixelsOf, canvasSized, inTheAppsFont, everythingTold, stopTheClock,
 } = require('./app.cjs');
 const { drawnOtherwise, measuredOtherwise, cutOut, nearALimit } = require('./pictures.cjs');
 
@@ -67,8 +67,15 @@ const giveWords = () => {
       return thing;
     };
     const roundOf = element => parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0;
-    // At which of its sides a field has a line, from the left one on clockwise.
-    const linesOf = element => { const style = getComputedStyle(element); return ['Left', 'Top', 'Right', 'Bottom'].map(side => parseFloat(style[`border${side}Width`]) > 0); };
+    // At which of its sides a field has a line, from the left one on clockwise,
+    // and how wide. A line within the field is a shadow that goes inwards. Of a
+    // line of a point and a half the test browser makes one of a point, unlike
+    // a phone, and says so as well: that it is another one is in its style.
+    const halves = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).filter(rule => rule.selectorText && /^\d*\.\d/.test(rule.style.border || rule.style.borderTopWidth)).map(rule => rule.selectorText);
+    const linesOf = element => {
+      const style = getComputedStyle(element), within = /^\S+\([^)]*\) 0px 0px 0px ([\d.]+)px inset$/.exec(style.boxShadow), half = halves.some(selector => element.matches(selector));
+      return ['Left', 'Top', 'Right', 'Bottom'].map(side => (within ? Number(within[1]) : parseFloat(style[`border${side}Width`]))).map(line => (line && half && !within ? true : line));
+    };
     const field = (name, element, more = {}) => things.push({ name, box: boxOf(element), corners: true, round: roundOf(element), lines: linesOf(element), ...more });
     const figure = (name, element, picture, more = {}) => things.push({ name, box: boxOf(element), corners: true, picture, ...more });
     const one = selector => view.querySelector(selector), all = selector => [...view.querySelectorAll(selector)];
@@ -93,7 +100,7 @@ const giveWords = () => {
       for (const thing of things.slice(page)) thing.over = thing.foot = true;
       return { told, things };
     };
-    return { told, things, words, boxOf, wordsOf, inTheirLine, write, tell, field, figure, one, all, withTheBar };
+    return { told, things, words, boxOf, wordsOf, linesOf, inTheirLine, write, tell, field, figure, one, all, withTheBar };
   };
 };
 
@@ -151,8 +158,9 @@ function toldOtherwise(model, app, off = 2, high = null, loose = 1) {
 //   dark    whether the device is dark
 //   now     what the clock says when the two start, in milliseconds. The moment it is, where nothing is said
 //   long    the page can be longer than the window
-async function bothApps({ context, page, server, tmp }, { store: [store, holds], read, dark = false, now: starts, long = false }) {
-  const build = realBuild(tmp);
+//   shell   another copy of the shell than shell/, for the app to run in
+async function bothApps({ context, page, server, tmp }, { store: [store, holds], read, dark = false, now: starts, long = false, shell = null }) {
+  const build = realBuild(tmp, shell);
   await server.serve(build);
   await countKindsOfDrawing(page);
   // A button that the app does not show is said at once, not at the end of the test's time.
@@ -203,13 +211,17 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
   // part of it (`only`) where something does.
   //   off      how many points further down the end of a long page may stand
   //   measure  which things are measured: the same ones, where it does not say
+  // The page of the app is taken whole, and what the shell has above the app
+  // is cut off here: of a page that is asked for from there on, Chromium's test
+  // browser draws the lower part some hundredths of a pixel off.
   const scale = await page.evaluate(() => devicePixelRatio), toMeasure = new Set(), measured = new Set();
+  const under = ({ width, height, channels, data }, rows) => ({ width, height: height - rows, channels, data: data.subarray(rows * width * channels) });
   const drawnAlike = async (message, { only = () => true, off, measure = only } = {}) => {
     let last;
     await agree(async () => {
       await go(50);
-      const { width, height } = beside.viewportSize(), clip = { x: 0, y: 0, width, height }, counted = [];
-      const [there, here] = [await drawnFine(beside, clip), await drawnFine(page, { ...clip, y: appTop })], things = await inItsRow((await classicPage()).things);
+      const counted = [];
+      const [there, here] = [pixelsOf(await beside.screenshot()), under(pixelsOf(await page.screenshot()), Math.round(appTop * scale))], things = await inItsRow((await classicPage()).things);
       const found = drawnOtherwise(there, here, things, { scale, only, reach: off, counted });
       for (const thing of things) if (!thing.soft) toMeasure.add(thing.name);
       found.push(...measuredOtherwise(there, here, things, { scale, only: measure, down: off, measured }));

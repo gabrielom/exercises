@@ -30,11 +30,27 @@ object BrowserNetwork : Network {
     /** How long nothing may be heard. */
     private const val SILENCE_MS = 60_000
 
+    /**
+     * The page's policy names [address] among those that it lets the app ask
+     * ("https://" and a name, as the policy writes one). An app that may not
+     * ask is better told so than left to find out: it has no way to GitHub
+     * then, and says that it does not sync.
+     */
+    fun mayAsk(address: String): Boolean = jsMayAsk(address)
+
     override fun send(request: Request, answered: (Answer?) -> Unit) {
         val headers = request.headers.flatMap { (name, value) -> listOf(name.toJsString(), value.toJsString()) }.toJsArray()
         jsSend(request.method, request.address, headers, request.body, SILENCE_MS) { status, text -> answered(if (status < 0) null else Answer(status, text)) }
     }
 }
+
+private fun jsMayAsk(address: String): Boolean = js(
+    """(() => {
+        const policy = globalThis.document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+        const asked = /(?:^|;)\s*connect-src\s([^;]*)/.exec(policy ? policy.content : '');
+        return !!asked && asked[1].split(/\s+/).includes(address);
+    })()"""
+)
 
 /**
  * Sends it and says what came of it, once: the status and the whole text, or

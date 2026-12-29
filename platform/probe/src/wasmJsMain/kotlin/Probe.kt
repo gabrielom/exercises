@@ -27,14 +27,17 @@ import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
+import exercises.platform.BrowserField
 import exercises.platform.BrowserHistory
 import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.BrowserText
 import exercises.platform.BrowserUserFiles
 import exercises.platform.Files
+import exercises.platform.OverTheCanvas
 import exercises.platform.Shell
 import exercises.platform.afterPendingInput
 import exercises.platform.every
@@ -103,6 +106,9 @@ private fun request(text: String): Request {
     )
 }
 
+/** How the letters look in the elements that a test lays over the page. */
+private const val STYLE = "padding:9px 12px;font-size:16px;line-height:1.5"
+
 /** What a page took of a number: the number, or "none". */
 private fun taken(text: String): Double? = if (text == "none") null else number(text)
 
@@ -148,6 +154,9 @@ fun main() {
     var app: App? = null
     // How often the shell has said that something may have become otherwise.
     var heard = 0
+    // The element that a test has laid over the page last, by the name it gave, and what the fields among them have said, in order.
+    val laid = HashMap<String, OverTheCanvas>()
+    val fieldsSaid = ArrayList<String>()
     fun came(of: SyncResult) {
         told.add(
             when (of) {
@@ -317,12 +326,30 @@ fun main() {
                     }
                     ""
                 }
+                // Whether the page's policy names the address in `a`.
+                "network.mayAsk" -> BrowserNetwork.mayAsk(a).toString()
                 // What became of them, each on a line of its own.
                 "told" -> told.joinToString("\n").also { told.clear() }
 
                 "tick.start" -> { stopTicking?.invoke(); ticks = 0; stopTicking = every(a.toInt()) { ticks++ }; "" }
                 "tick.stop" -> { stopTicking?.invoke(); stopTicking = null; "" }
                 "tick.count" -> ticks.toString()
+
+                // An element over what the app draws, in the element of the page that `b` names: a field, one for a secret, or the text behind that name.
+                "over.field" -> { laid[a] = BrowserField(b, "The name of $a", secret = false, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
+                "over.secret" -> { laid[a] = BrowserField(b, "The name of $a", secret = true, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
+                "over.text" -> { laid[a] = BrowserText(b.substringBefore(' '), b.substringAfter(' '), STYLE); "" }
+                // `b` holds four numbers, left, top, width and height, and then four for each thing that lies over it, left, top, right and bottom.
+                "over.place" -> {
+                    val at = b.split(' ').map(::number).chunked(4)
+                    at[0].let { (left, top, width, height) -> laid[a]!!.place(left, top, width, height, at.drop(1).map { OverTheCanvas.Cover(it[0], it[1], it[2], it[3]) }) }
+                    ""
+                }
+                "over.hide" -> { laid[a]!!.hide(); "" }
+                "over.remove" -> { laid.remove(a)!!.remove(); "" }
+                "over.holds" -> (laid[a] as BrowserField).text
+                "over.height" -> (laid[a] as BrowserText).heightAt(number(b)).toString()
+                "over.said" -> fieldsSaid.joinToString("\n").also { fieldsSaid.clear() }
 
                 // The core's own store on this browser's storage, clock and
                 // device, under the prefix in `a`. What it writes can then be

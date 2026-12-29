@@ -42,7 +42,7 @@ object SettingsWords {
     // Sync, on a device that does ([SyncStatus]).
     /** In front of when that was. */
     const val SYNCED = "Synced "
-    /** In front of the gist's name and behind it. The name stands in letters of one width. */
+    /** In front of the gist's name and behind it. The name stands between them on a field of its own. */
     const val GIST = "Secret gist "
     const val GIST_HOLDS = " — your history only, no servers, no account."
     const val SYNC_NOW = "Sync now"

@@ -312,6 +312,16 @@ internal class Type(family: FontFamily, c: Palette) {
     val settingsNote = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 1.5.em)
     val pill = base.copy(color = c.muted2, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
     val pillOn = pill.copy(color = c.accent)
+    val pillOnTint = pill.copy(color = c.accentDark)
+
+    // Sync, there (css/style.css, "gist sync").
+    val syncNumber = base.copy(color = c.accentDark, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val syncStrong = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
+    val syncFine = base.copy(color = c.muted, fontSize = 10.5.sp)
+    /** In the field for a token, while nothing stands in it. The browser writes what is typed there as large. */
+    val syncAsks = base.copy(color = c.muted, fontSize = 16.sp, lineHeight = 1.4.em)
+    val syncDevices = base.copy(color = c.muted, fontSize = 11.sp)
+    val syncGist = SpanStyle(color = c.accentDark)
 
     // A question that Settings ask, which is v2's own: what is asked, and what there is to know.
     val questionAsks = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.35.em)

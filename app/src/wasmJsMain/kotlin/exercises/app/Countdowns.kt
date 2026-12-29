@@ -45,6 +45,8 @@ internal class Countdowns(private val app: App, private val clock: Clock) {
         }
         lookAtTheEnd(scope, app.player.state.map { it?.timer?.endsAt })
         lookAtTheEnd(scope, app.routine.state.map { it?.endsAt })
+        // No countdown, and nobody waits for it: the moment at which a sync begins by itself.
+        lookAtTheEnd(scope, app.sync.dueAt)
     }
 
     /** Looks at the clock at each of [moments]. One that was named before is forgotten when another is, or none. */

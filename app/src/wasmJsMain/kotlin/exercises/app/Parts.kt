@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -62,6 +63,49 @@ internal fun TopMiddleFoot(modifier: Modifier, head: @Composable () -> Unit, bod
             for (part in top + middle + bottom) {
                 part.placeRelative(0, y)
                 y += part.height
+            }
+        }
+    }
+}
+
+/**
+ * Things side by side on as many lines as they need, as CSS wraps them: each
+ * is as wide as it would be alone, and those of one line are equally high.
+ *
+ * @param across how far apart they stand on a line, and [down] one line from the next
+ * @param end a line ends at the right edge, where it does not fill the room
+ */
+@Composable
+internal fun InLines(across: Dp, down: Dp, modifier: Modifier = Modifier, end: Boolean = false, content: @Composable () -> Unit) {
+    Layout(content, modifier) { things, constraints ->
+        val gap = across.roundToPx()
+        val lines = mutableListOf<MutableList<Pair<Measurable, Int>>>()
+        var room = 0
+        for (thing in things) {
+            val wide = thing.maxIntrinsicWidth(Constraints.Infinity).coerceAtMost(constraints.maxWidth)
+            if (lines.isEmpty() || wide > room) {
+                lines += mutableListOf<Pair<Measurable, Int>>()
+                room = constraints.maxWidth
+            }
+            lines.last() += thing to wide
+            room -= wide + gap
+        }
+        val measured = lines.map { line ->
+            val high = line.maxOf { (thing, wide) -> thing.minIntrinsicHeight(wide) }
+            line.map { (thing, wide) -> thing.measure(Constraints.fixed(wide, high)) }
+        }
+        fun wide(line: List<Placeable>) = line.sumOf { it.width } + gap * (line.size - 1)
+        val width = constraints.constrainWidth(measured.maxOfOrNull(::wide) ?: 0)
+        val next = down.roundToPx()
+        layout(width, constraints.constrainHeight(measured.sumOf { it[0].height + next } - next)) {
+            var y = 0
+            for (line in measured) {
+                var x = if (end) width - wide(line) else 0
+                for (thing in line) {
+                    thing.place(x, y)
+                    x += thing.width + gap
+                }
+                y += line[0].height + next
             }
         }
     }

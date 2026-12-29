@@ -10,10 +10,10 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { expect, REPO, sleep, until } = require('./support.cjs');
 
-// The shell as it is now around the committed app.
-function realBuild(tmp) {
-  const out = path.join(tmp, 'v2-real');
-  if (!fs.existsSync(out)) execFileSync(process.execPath, [path.join(REPO, 'tools', 'assemble-v2.mjs'), '--prebuilt', 'v2', '--quick', '--out', out], { stdio: 'pipe' });
+// The shell as it is now around the committed app, or another copy of the shell.
+function realBuild(tmp, shell = null) {
+  const out = path.join(tmp, shell ? 'v2-real-in-' + path.basename(shell) : 'v2-real');
+  if (!fs.existsSync(out)) execFileSync(process.execPath, [path.join(REPO, 'tools', 'assemble-v2.mjs'), '--prebuilt', 'v2', '--quick', ...(shell ? ['--shell', shell] : []), '--out', out], { stdio: 'pipe' });
   return { dir: out, release: JSON.parse(fs.readFileSync(path.join(out, 'release.json'), 'utf8')) };
 }
 

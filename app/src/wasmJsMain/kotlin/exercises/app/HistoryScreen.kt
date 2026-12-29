@@ -10,7 +10,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -111,7 +110,7 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
     val history = session.app.history
     val place = session.historyPlace
     if (page is SettingsPage) {
-        SettingsScreen(session.app.settings, page, look, safeBottom) { history.closeSettings() }
+        SettingsScreen(session, page, look, safeBottom) { history.closeSettings() }
         return
     }
     val swipe = history.swipe
@@ -560,10 +559,7 @@ private fun OpenDay(row: DayRow, look: Look, width: Dp, onTap: () -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         DayAndNumbers(row, look, Modifier.weight(1f))
-        FlowRow(
-            Modifier.widthIn(max = minOf(room * 0.62f, room - 183.dp)),
-            horizontalArrangement = Arrangement.spacedBy(Chips.GAP.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) { for (chip in row.chips) ChipOf(chip, look) }
+        InLines(across = Chips.GAP.dp, down = 4.dp, Modifier.widthIn(max = minOf(room * 0.62f, room - 183.dp)), end = true) { for (chip in row.chips) ChipOf(chip, look) }
         Spacer(Modifier.size(13.dp).drawBehind { draw(Icons.chevronDown, look.c.muted) })
     }
 }

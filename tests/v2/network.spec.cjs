@@ -19,8 +19,7 @@ const path = require('node:path');
 const zlib = require('node:zlib');
 const { test: base, expect, REPO, until, settled } = require('./support.cjs');
 const { SKIP, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
-
-const ALLOWED = 'Authorization, Content-Type, If-Match, If-Modified-Since, If-None-Match, If-Unmodified-Since, X-Requested-With';
+const { ALLOWED, FILE, TOKEN, GITHUB, gitHubFor, shellThatMayAsk } = require('./github.cjs');
 
 const test = base.extend({
   // A server at another address than the page's. `answer(asked, res)` is the
@@ -71,14 +70,8 @@ function classicAsking(hub) {
 
 // What the probe's page may ask beside its own address, until the next test begins.
 const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
-// A copy of shell/ whose page may ask this address as well. The page of a release is one of its files, so it is made that way and not changed by the server.
-function shellThatMayAsk(tmp, address) {
-  const dir = path.join(tmp, 'shell-' + address.replace(/\W+/g, '-')), page = path.join(dir, 'index.html');
-  fs.cpSync(path.join(REPO, 'shell'), dir, { recursive: true });
-  fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace("connect-src 'self'", "connect-src 'self' " + address));
-  return dir;
-}
 
+const mayBeAsked = async (page, ...addresses) => { const said = []; for (const address of addresses) said.push(await run(page, 'network.mayAsk', address)); return said; };
 const send = (page, request, breaking = '') => run(page, 'network.send', JSON.stringify(request), breaking);
 // One request through the module, and what is told of it: the status and the text, or null for "no answer".
 async function answered(page, request) {
@@ -103,45 +96,13 @@ function withoutRemarksOn(address, errors) {
   return others;
 }
 
-const TOKEN = 'ghp_notARealToken0123456789abcdefghijkl', GIST = 'aa5a315d61ae9438b18d', FILE = 'exercises-sync.json';
+const GIST = 'aa5a315d61ae9438b18d';
 // A request as the core makes them (GistSync).
 const asCore = (hub, method, at, token, body) => ({
   method, address: hub.address + at,
   headers: [['Accept', 'application/vnd.github+json'], ['Authorization', 'Bearer ' + token], ...(body === undefined ? [] : [['Content-Type', 'application/json']])],
   ...(body === undefined ? {} : { body }),
 });
-
-// GitHub, as far as the two apps ask it, at its real addresses: one account with its gists, and in `log` what
-// this device has asked. Playwright answers for it, so a page that asks it must have no worker.
-const GITHUB = ['https://api.github.com', 'https://gist.githubusercontent.com'];
-async function gitHubFor(context, gists, log) {
-  const FILES = 'https://gist.githubusercontent.com/somebody/raw/', LONGEST = 1_000_000;
-  const about = (id, whole) => ({ id, public: false, files: { [FILE]: { filename: FILE, raw_url: FILES + id, size: gists.files[id].length,
-    ...(whole ? { truncated: gists.files[id].length > LONGEST, content: gists.files[id].slice(0, LONGEST) } : {}) } } });
-  const reply = (route, status, body) => route.fulfill({ status, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json; charset=utf-8' },
-    body: typeof body === 'string' ? body : JSON.stringify(body) });
-  const written = request => JSON.parse(request.postData()).files[FILE].content;
-  await context.route(FILES + '**', route => {
-    const id = route.request().url().slice(FILES.length);
-    log.push('GET the whole of ' + id);
-    return reply(route, 200, gists.files[id]);
-  });
-  await context.route('https://api.github.com/**', route => {
-    const request = route.request(), method = request.method(), at = request.url().slice('https://api.github.com'.length), id = at.slice('/gists/'.length);
-    if (method === 'OPTIONS') return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': ALLOWED, 'access-control-allow-methods': 'GET, POST, PATCH, PUT, DELETE' } });
-    log.push(`${method} ${at}`);
-    if (request.headers().authorization !== 'Bearer ' + TOKEN) return reply(route, 401, { message: 'Bad credentials' });
-    if (at === '/gists?per_page=100' && method === 'GET') return reply(route, 200, Object.keys(gists.files).map(id => about(id, false)));
-    if (at === '/gists' && method === 'POST') {
-      const made = 'made' + (Object.keys(gists.files).length + 1);
-      gists.files[made] = written(request);
-      return reply(route, 201, about(made, true));
-    }
-    if (!(id in gists.files)) return reply(route, 404, { message: 'Not Found' });
-    if (method === 'PATCH') gists.files[id] = written(request);
-    return reply(route, 200, about(id, true));
-  });
-}
 
 test.describe('the network', () => {
   test.beforeEach(({ server, hub }) => mayAsk(server, hub.address));
@@ -399,6 +360,23 @@ test.describe('the network', () => {
     expect(seen.errors.length).toBe(1);
   });
 
+  test('whether an address may be asked can be told before it is asked: the page\'s policy names it', async ({ page, server, hub, seen }) => {
+    await open(page, server);
+    expect(await mayBeAsked(page, hub.address, ...GITHUB)).toEqual(['true', 'false', 'false']);
+    const under = policy => page.evaluate(policy => { document.querySelector('meta[http-equiv="Content-Security-Policy"]').content = policy; }, policy);
+    await under(`connect-src 'self' ${GITHUB.join(' ')}; base-uri 'self'`);
+    expect(await mayBeAsked(page, hub.address, ...GITHUB)).toEqual(['false', 'true', 'true']);
+    expect(await mayBeAsked(page, 'https://api.github.co', 'https://api.github.com.example.org', 'api.github.com', 'https://api', ''), 'by its whole name').toEqual(Array(5).fill('false'));
+    // What the policy names for something else than to be asked is no such address.
+    await under(`default-src 'self' ${GITHUB[0]}; img-src ${GITHUB[0]}; connect-src 'self' ${GITHUB[1]}; base-uri ${GITHUB[0]}`);
+    expect(await mayBeAsked(page, ...GITHUB)).toEqual(['false', 'true']);
+    await under(`connect-src ${GITHUB[0]}`);
+    expect(await mayBeAsked(page, ...GITHUB), 'with nothing before it or behind it').toEqual(['true', 'false']);
+    await under('img-src *');
+    expect(await mayBeAsked(page, ...GITHUB)).toEqual(['false', 'false']);
+    expect(seen.errors).toEqual([]);
+  });
+
   // A device: a browser of its own, in front of the same GitHub. `asked` is what it has asked GitHub since the last call.
   async function device(browser, gists, errors) {
     const context = await browser.newContext({ serviceWorkers: 'block' }), asked = [];
@@ -559,5 +537,6 @@ test('the network: which addresses may be asked is the page\'s policy to say', a
   expect([hub.asked, hub.before], 'nothing left the page').toEqual([[], []]);
   // Its own address it may ask.
   expect((await answered(page, { method: 'GET', address: server.origin + '/exercises/manifest.webmanifest' })).status).toBe(200);
+  expect(await mayBeAsked(page, hub.address)).toEqual(['false']);
   expect.soft(withoutRemarksOn(hub.address, seen.errors), 'no page errors').toEqual([]);
 });

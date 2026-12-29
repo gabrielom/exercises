@@ -20,13 +20,15 @@
 //   filled   what lies on it comes close to its two ends: its colour is not looked for there, but behind what lies on it
 //   picture  it is a picture
 //   rounded  it is a picture whose size is no whole number of pixels: one renderer makes it a pixel larger than the other, and its thin lines come out otherwise
-//   lines    at which of its sides a field has a line: [left, top, right, bottom]
+//   lines    at which of its sides a field has a line, and how wide: [left, top, right, bottom], each in points, or true where the test browser draws it otherwise than a phone
 //   layers   it is a row of a list: what lies above one another at its upper edge, the line between it and the row above, is told by its colours and by how high each is
 //   bar      it is a bar, part of which can be lit
 //   ring     it is the ring around the routine's clock
 //   sign     it is a sign that is drawn, and not letters
+//   bowed    it is a sign that is nearly a circle: one renderer draws so thin a bow a little heavier than the other
 //   over     it floats over the page
 //   shadow   it throws a small one, in which its edges are found: they are held to the classic app's picture
+//   pressed  a finger rests on it, and it is a little smaller for that: its edges lie wherever that puts them, and not on whole pixels
 //   soft     it is not measured: its edges lie in a shadow, or are none of its own
 //   foot     it is the bar at the foot or stands on it
 //   beside   the names of things it belongs to, each of which comes before it
@@ -224,13 +226,14 @@ const nearALimit = counted => counted.filter(found => found.strange > 0.6 * foun
 // much of each pixel it covers:
 //
 // - a field: how wide and how high it is, where it stands, how round each of
-//   its corners is, its colour near its two ends, and that of the line around
-//   it, which is too thin for the comparison above. How wide such a line is
-//   is not asked: a test browser draws one of a point and a half as one of a
-//   point, unlike a phone. The edges of a field are held to
+//   its corners is, and its colour near its two ends. Its edges are held to
 //   the box that the classic app's page gives it and not to that page's
 //   picture, because a test browser puts the edges of a box on whole points,
-//   whatever the screen's pixels are
+//   whatever the screen's pixels are. The app puts them on whole pixels
+// - the line around a field, which is too thin for the comparison above: its
+//   colour, and how wide it is at each side and across each corner. One of a
+//   point and a half is not asked how wide it is, because a test browser draws
+//   it as one of a point, unlike a phone
 // - a row of a list: the line between it and the row above, by its colour and
 //   by how many pixels high it is
 // - a bar: that, and how much of it is lit
@@ -255,7 +258,8 @@ const LIMIT = {
   down: 1.3,          // where its upper and its lower edge are. Down a long page that adds up (`down`)
   round: 1.25,        // the radius of a corner
   roundOnUneven: 3,   // the same where what is under the field shows beside it, with edges of its own, and in a shadow
-  between: 0.15,      // how far from a whole pixel the edge of a small field is drawn, in pixels
+  between: 0.15,      // how far from a whole pixel the edge of a field is drawn, in pixels
+  line: { side: 0.15, corner: 0.32 },                     // how wide the line around a field is. At a corner the classic app cuts what lies in a card, and a little of the card's line with it
   lit: 0.75,          // how long the lit part of a bar or of the ring is
   colour: 1,          // of 255: what two ways of mixing a colour that lets another shine through come to
   words: { wide: 0.6, across: 1.2, ink: 14 },             // ink in 100 parts of the classic app's. A single letter, or a part of a line, may be 1.4 times as much wider
@@ -274,6 +278,12 @@ const LEAST = 9;      // the least step of a colour that is an edge, its three p
 const FAINT = 3;      // the same for a field that is nearly the colour of its ground
 const far = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]);
 const colourAt = ({ data, width, channels }, x, y) => { const at = (y * width + x) * channels; return [data[at], data[at + 1], data[at + 2]]; };
+// The colour at a place that lies anywhere between pixels: a mix of the four around it.
+function colourBetween(picture, x, y) {
+  const u = x - 0.5, v = y - 0.5, [i, j] = [Math.floor(u), Math.floor(v)], colour = [0, 0, 0];
+  for (const [di, dj, part] of [[0, 0, (1 - u + i) * (1 - v + j)], [1, 0, (u - i) * (1 - v + j)], [0, 1, (1 - u + i) * (v - j)], [1, 1, (u - i) * (v - j)]]) colourAt(picture, i + di, j + dj).forEach((value, n) => { colour[n] += part * value; });
+  return colour;
+}
 
 // Along a line of pixels from outside a field into it: how far away each one's colour is from the first one's.
 function stepsIn(picture, x, y, dx, dy, long) {
@@ -341,6 +351,32 @@ function linesAround(picture, edges, lines, scale) {
     while (step < 2 * into && far(colourAt(picture, x + step * dx, y + step * dy), own) <= 3) step++;
     return colourAt(picture, x + (step + (scale >= 2 ? 1 : 0)) * dx, y + (step + (scale >= 2 ? 1 : 0)) * dy);
   });
+}
+// How wide that line is, in points, by how much of its colour lies on the way
+// across it: in the middle of each side, from the left one on clockwise, and
+// across the corner behind each side. Null where that is not asked, where the
+// line can hardly be told from the field or from what is beside it, and where
+// that is not one even colour.
+//   colours  the line's at each side, as `linesAround` found it
+function widthsAround(picture, [l, t, r, b], lines, colours, round, scale) {
+  const { width, height } = picture, ROOM = 2.5, STEP = 0.1;
+  // How much of a colour there is in a mix of it with another one.
+  const partOf = (line, other) => { const step = line.map((v, i) => v - other[i]), whole = step.reduce((sum, v) => sum + v * v, 0); return mix => Math.min(1, Math.max(0, step.reduce((sum, v, i) => sum + v * (mix[i] - other[i]), 0) / whole)); };
+  // On a way of so many points, which begins inside the field and ends beside it. Up to the line it is a mix of the field's colour and the line's, and from there on one of the line's and of what is beside it.
+  const crossed = (x, y, dx, dy, long, line) => {
+    const way = Array.from({ length: Math.round(long * scale / STEP) + 1 }, (_, i) => colourBetween(picture, Math.min(width - 1, Math.max(1, x * scale + i * STEP * dx)), Math.min(height - 1, Math.max(1, y * scale + i * STEP * dy))));
+    const [inside, beside] = [way[0], way.at(-1)];
+    if (Math.min(far(line, inside), far(line, beside)) < 2 * LEAST || far(way.at(-1 - Math.round(ROOM / 2 * scale / STEP)), beside) > LEAST) return null;
+    const at = way.reduce((best, colour, i) => (far(colour, line) < far(way[best], line) ? i : best), 0), [before, behind] = [partOf(line, inside), partOf(line, beside)];
+    return way.reduce((sum, colour, i) => sum + (i <= at ? before : behind)(colour), 0) * STEP / scale;
+  };
+  const asked = i => typeof lines[i] === 'number' && lines[i] > 0;
+  const sides = [[l, (t + b) / 2, -1, 0], [(l + r) / 2, t, 0, -1], [r, (t + b) / 2, 1, 0], [(l + r) / 2, b, 0, 1]].map(([x, y, dx, dy], i) => (asked(i) && colours[i] ? crossed(x - (lines[i] + ROOM) * dx, y - (lines[i] + ROOM) * dy, dx, dy, lines[i] + 2 * ROOM, colours[i]) : null));
+  const corners = [[l + round, t + round, -1, -1], [r - round, t + round, 1, -1], [r - round, b - round, 1, 1], [l + round, b - round, -1, 1]].map(([x, y, dx, dy], i) => {
+    const next = (i + 1) % 4, colour = colours[i] || colours[next], from = Math.max(0, round - lines[i] - ROOM), slope = Math.SQRT1_2;
+    return asked(i) && asked(next) && colour && round >= 2 ? crossed(x + from * dx * slope, y + from * dy * slope, dx * slope, dy * slope, round + ROOM - from, colour) : null;
+  });
+  return [sides, corners];
 }
 // The colours that lie above one another at the upper edge of a row, from what is above it to its own ground, and over how many pixels each goes.
 function layersOver(picture, [left, top, wide], scale) {
@@ -413,12 +449,8 @@ function middleOf(picture, owner, at, thing, scale) {
 function ringOf(picture, [left, top, side], scale) {
   const unit = side / 180, radius = 78 * unit, line = 10 * unit;
   let x = left + side / 2, y = top + side / 2, outer = 0, inner = 0;
-  // The colour at so many points from the middle, in a direction that is counted from the top as a clock's is. It mixes the four pixels around that place.
-  const on = (angle, away) => {
-    const u = (x + away * Math.sin(angle)) * scale - 0.5, v = (y - away * Math.cos(angle)) * scale - 0.5, [i, j] = [Math.floor(u), Math.floor(v)], colour = [0, 0, 0];
-    for (const [di, dj, part] of [[0, 0, (1 - u + i) * (1 - v + j)], [1, 0, (u - i) * (1 - v + j)], [0, 1, (1 - u + i) * (v - j)], [1, 1, (u - i) * (v - j)]]) colourAt(picture, i + di, j + dj).forEach((value, n) => { colour[n] += part * value; });
-    return colour;
-  };
+  // The colour at so many points from the middle, in a direction that is counted from the top as a clock's is.
+  const on = (angle, away) => colourBetween(picture, (x + away * Math.sin(angle)) * scale, (y - away * Math.cos(angle)) * scale);
   // Where the line begins on the way to its middle: half way from the one colour to the other.
   const edge = (angle, from) => {
     const start = on(angle, from), whole = far(on(angle, radius), start), step = Math.sign(radius - from) * 0.1;
@@ -491,7 +523,8 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       EDGES.forEach((where, i) => { if ((there[i] === null) !== (here[i] === null)) wrong.push(`${there[i] === null ? 'an' : 'no'} edge at its ${where}, unlike in the classic app`); });
       // A button without a field has no edges, and what is as wide as the window has none at its sides.
       const has = (...sides) => sides.every(i => there[i] !== null && here[i] !== null);
-      if (thing.square) EDGES.forEach((where, i) => { if (here[i] !== null && Math.abs(here[i] * scale - Math.round(here[i] * scale)) > LIMIT.between) wrong.push(`its ${where} edge is drawn between two pixels, at ${r(here[i] * scale)}`); });
+      // The app puts the edges of a field on whole pixels. Where a line lies around it that is close in colour to what is beside it, this cannot be told.
+      if (!thing.shadow && !thing.uneven && !thing.pressed && !(thing.lines || []).some(Boolean)) EDGES.forEach((where, i) => { if (here[i] !== null && Math.abs(here[i] * scale - Math.round(here[i] * scale)) > LIMIT.between) wrong.push(`its ${where} edge is drawn between two pixels, at ${r(here[i] * scale)}`); });
       if (has(0, 2)) {
         holds('its width is', here[2] - here[0], should[2] - should[0], LIMIT.size);
         holds('its middle is across at', (here[0] + here[2]) / 2, (should[0] + should[2]) / 2, LIMIT.across);
@@ -508,9 +541,12 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
       }
       if (thing.lines && !here.includes(null) && !there.includes(null)) {
         // At a side that is all bow, as each of a round button's is, there is no such place.
-        const straight = [high, wide, high, wide].map((side, i) => thing.lines[i] && side - 2 * (thing.round || 0) > 4);
+        const round = Math.min(thing.round || 0, wide / 2, high / 2), straight = [high, wide, high, wide].map((side, i) => thing.lines[i] && side - 2 * round > 4);
         const [a, b] = [there, here].map((edges, i) => linesAround(pictures[i], edges, straight, scale));
         EDGES.forEach((where, i) => { if (a[i]) coloured(`the line at its ${where} is`, b[i], a[i]); });
+        const [c, d] = [[there, a], [here, b]].map(([edges, colours], i) => widthsAround(pictures[i], edges, thing.lines, colours, round, scale)), asWide = (where, is, should, limit) => { if (is !== null && should !== null) holds(`the line ${where} is so wide:`, is, should, limit); };
+        EDGES.forEach((where, i) => asWide(`at its ${where}`, d[0][i], c[0][i], LIMIT.line.side));
+        ['top left', 'top right', 'bottom right', 'bottom left'].forEach((where, i) => asWide(`around its ${where} corner`, d[1][i], c[1][i], LIMIT.line.corner));
       }
       if (!thing.filled && here.concat(there).some(edge => edge !== null)) {
         const [a, b] = [there, here].map((edges, i) => endsOf(pictures[i], edges.map((edge, n) => edge ?? should[n]), scale));
@@ -529,7 +565,7 @@ function measuredOtherwise(classic, app, things, { scale = 2, only = () => true,
         holds('its width is', here.wide, there.wide, limit.wide * (thing.close ? 1.4 : 1));
         if (limit.high) holds('its height is', here.high, there.high, limit.high);
         holds('its middle is across at', here.x, there.x, limit.across);
-        holds('its ink, in 100 parts of the classic app\'s, is', 100 * here.ink / there.ink, 100, limit.ink);
+        holds('its ink, in 100 parts of the classic app\'s, is', 100 * here.ink / there.ink, 100, limit.ink * (thing.bowed ? 1.6 : 1));
         aside.set(thing.name, [here.x - there.x, here.y - there.y]);
       }
     }

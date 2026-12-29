@@ -72,6 +72,10 @@ internal object Icons {
     val import = Icon("M12 20V9m0 0l-4.5 4.5M12 9l4.5 4.5M5 4h14")
     val spark = Icon("M12 3l1.9 5.6L19.5 10.5 13.9 12.4 12 18l-1.9-5.6L4.5 10.5l5.6-1.9z")
 
+    // On the buttons of sync there: to sync now, and the setup code that is copied.
+    val refresh = Icon("M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5")
+    val copy = Icon(box(9f, 9f, 11f, 11f, 2f) + "M6 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1")
+
     /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
     val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 

@@ -22,6 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
@@ -195,7 +197,10 @@ internal fun Root(session: Session) {
                 Screens.ROUTINE -> RoutineScreen(session, routine, look, width = width, height = height, safeBottom = safeBottom)
                 else -> HistoryScreen(session, history, look, width = width, safeBottom = safeBottom)
             }
-            BottomBar(bar, session, look, shadow = settled, Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)))
+            BottomBar(
+                bar, session, look, shadow = settled,
+                Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.tabsBottom(safeBottom)).onGloballyPositioned { session.barAt = it.boundsInRoot() },
+            )
         }
         // While a figure is on a screen of its own, a screen reader is told of that screen alone.
         Box(if (viewerOpen || questionOpen) Modifier.fillMaxSize().clearAndSetSemantics { } else Modifier.fillMaxSize()) {
@@ -207,7 +212,7 @@ internal fun Root(session: Session) {
                 // The message stands over them as well, as in the classic app.
                 ToastView(
                     message, look, still = look.calm || counting,
-                    Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)),
+                    Modifier.align(Alignment.BottomCenter).padding(bottom = sizes.toastBottom(safeBottom)).onGloballyPositioned { session.messageAt = it.boundsInRoot() },
                     onOver = app.toast::over, onUndo = app.toast::undo,
                 )
             }

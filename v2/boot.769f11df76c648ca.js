@@ -52,6 +52,7 @@ const $ = id => document.getElementById(id);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const mb = n => (n / 1e6).toFixed(1);                           // megabytes of a million bytes, as browsers show them
 const say = e => String((e && e.message) || e);
+const LAUNCH = "exv2.launch";                                   // "1": the app opens v2 when it is started (js/launch.js)
 
 // ————— the look —————
 // The app has a theme: light, dark, or whichever the device wears. What the
@@ -130,6 +131,7 @@ const shell = globalThis.__exv2 = {
   values: {},            // what the app reported about itself
   release: null,         // the release this page is running
   waiting: null,         // a newer one, downloaded, for the next launch
+  coming: null,          // a newer one that is being fetched at this moment
   install: null,         // { first, files, bytes, ms } for the download this launch did, if any
   repaired: 0,           // files of the running build that the store had lost and this launch fetched again
   update: null,          // the last look for a newer release: { at, result, error }
@@ -175,6 +177,24 @@ const shell = globalThis.__exv2 = {
     } catch { this.persisted = false; }
     this.changed();
     return this.persisted;
+  },
+  // What the app's own Settings have the page do. The look for a newer build
+  // answers with one word (see lookForUpdate) and is never thrown at the app.
+  // Whether something is running that a new start would take along, the app
+  // knows and asks itself before it asks for one.
+  newer() { return checkForUpdate().catch(() => (this.update ? this.update.result : "unreachable")); },
+  startNewer() { if (this.waiting) restart(); },
+  openDiagnostics() { openPanel(); },
+  openClassic() { location.href = "../?classic=1"; },
+  // Whether the app opens v2 when it is started, and not the classic version
+  // (js/launch.js reads it before anything is drawn).
+  get opensFirst() { try { return localStorage.getItem(LAUNCH) === "1"; } catch { return false; } },
+  set opensFirst(on) {
+    if (this.removed) return;
+    try {
+      if (on) localStorage.setItem(LAUNCH, "1"); else localStorage.removeItem(LAUNCH);
+    } catch { /* private mode */ }
+    this.changed();
   },
   changed() { for (const fn of this.listeners) { try { fn(); } catch { /* a listener's problem */ } } },
 };
@@ -338,8 +358,8 @@ function fail(title, detail) {
   // Whoever asked for v2 at every start gets the classic app back after one
   // failure. It can be switched on again from the Diagnostics screen.
   try {
-    if (localStorage.getItem("exv2.launch") === "1") {
-      localStorage.removeItem("exv2.launch");
+    if (localStorage.getItem(LAUNCH) === "1") {
+      localStorage.removeItem(LAUNCH);
       detail += " From now on the app opens the classic version.";
     }
   } catch { /* private mode */ }
@@ -918,7 +938,7 @@ async function snapshotBefore(release) {
 // Nothing below is on the way to the first frame.
 const tools = { download, pictureFiles, fetchRelease, readMeta, tellWorker, checkForUpdate, restart, isQuiet, within, asked, askedIfThere, noteWorker, inTime,
   ALL, PATIENCE };
-const panel = () => import("./diagnostics.a358b8c6905eb7c4.js");
+const panel = () => import("./diagnostics.ba653c9152dcf40a.js");
 
 async function afterStart(release) {
   panel().then(m => m.attach(shell, tools)).catch(e => shell.errors.push("diagnostics: " + e.message));
@@ -966,7 +986,7 @@ async function lookForUpdate() {
   if (!running) return "none";
   if (navigator.onLine === false) return "offline";
   const update = { at: Date.now(), result: "", error: null };
-  const done = result => { update.result = result; shell.update = update; shell.changed(); return result; };
+  const done = result => { update.result = result; shell.update = update; shell.coming = null; shell.changed(); return result; };
   let latest;
   try {
     latest = await fetchRelease();
@@ -986,6 +1006,8 @@ async function lookForUpdate() {
   // Never backwards: not behind the running release, and not behind one that
   // is already waiting.
   if (latest.seq < Math.max(running.seq, next ? next.seq : 0)) return done("older");
+  shell.coming = latest;
+  shell.changed();
   try {
     // Also when this very release is noted as waiting: its pictures may still
     // be missing, and a pass over a store that has everything fetches nothing.

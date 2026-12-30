@@ -939,7 +939,7 @@ Five more, learned in milestone 6:
   nothing: the store hands out a parsed value for as long as its text is the
   same.
 
-Seventeen more, learned in milestone 7:
+Eighteen more, learned in milestone 7:
 
 - What is v2's own and has nothing to be held to in the classic app (Today,
   the keyboard, the palette, links, the weeks in a row) is held by plain
@@ -1011,6 +1011,12 @@ Seventeen more, learned in milestone 7:
   told from, and leaves the old ones there where nothing is said any more.
   What stops saying something says an empty text (`Told.kt`), or somebody who
   looks for the old words finds them.
+- A screen reader presses the thing that it is told of, and the app hears of a
+  click on that and of no finger on its canvas (`Fingers` hears nothing). So
+  what has to come with a tap, such as waking the sound that ends a countdown,
+  is done where the tap is taken (`Session`), also where the finger that lifts
+  sees to it already. A test presses it the same way
+  (`told => told.click()` in `tests/v2/today.spec.cjs`).
 - A key that is pressed in a field of the browser's own is heard twice: by the
   field, which asks the app about it (`onKey` of `BrowserField`), and then by
   the window, where it counts as one that something else has taken. What the

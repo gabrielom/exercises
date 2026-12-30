@@ -58,9 +58,9 @@ test('Settings say and draw what the classic app\'s do, from the top of the page
   await nothingWentWrong(page, seen);
 });
 
-test('Export hands out the file that the classic app hands out, and Import takes one in as the classic app does', async ({ context, page, server, seen, tmp }) => {
+test('Export hands out the file that the classic app hands out, and Import adds one to what is there as the classic app does', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { beside, same, open, go, row, told, message, says, storedAlike, theme } = await bothSettings({ context, page, server, tmp });
+  const { beside, same, open, go, row, told, message, says, storedAlike, theme, classicAsks } = await bothSettings({ context, page, server, tmp });
   await open();
   const handedOut = async () => {
     const taken = [];
@@ -85,30 +85,43 @@ test('Export hands out the file that the classic app hands out, and Import takes
       await chooser.setFiles(files);
     }
   };
-  await takeIn(file('smaller.json', JSON.stringify({ ...backup, log: backup.log.slice(-1), wlog: [], prefs: {} })));
-  await message('Backup imported');
-  expect((await storedAlike('what the file holds takes the place of what was stored, in both')).log.length).toBe(1);
+  // An import adds what is missing here, and takes nothing away.
+  const last = backup.log.at(-1);
+  await takeIn(file('one-more.json', JSON.stringify({ ...backup, log: [last, { ...last, t: last.t + 60000 }], wlog: [], prefs: {} })));
+  await message('Backup imported · 1 new set');
+  expect((await storedAlike('of the two sets in the file one was here, and all that was here still is')).log.length).toBe(1291);
   await go(5000);
-  await same('and one set is what an export would hold now');
+  await same('and one set more is what an export would hold now');
   expect(await quiet(page)).toBe(true);
-  await takeIn(file('no-backup.json', '{"app":"another"}'));
-  await message('Import failed: Not an Exercises backup file');
-  await storedAlike('of a file that is no backup nothing is taken');
+  await takeIn(file('all.json', app.text));
+  await message('Backup imported · no new sets');
+  await storedAlike('the first file has nothing that is not here');
   await go(5000);
+  for (const [name, holds, why] of [
+    ['no-backup.json', '{"app":"another"}', 'Not an Exercises backup file'],
+    ['damaged.json', JSON.stringify({ ...backup, log: [{ ...last, t: last.t + 120000 }, { ex: last.ex }] }), 'This backup file is damaged'],
+  ]) {
+    await takeIn(file(name, holds));
+    await message('Import failed: ' + why);
+    expect((await storedAlike('of such a file nothing is taken')).log.length, name).toBe(1291);
+    await go(5000);
+  }
   // What the browser finds wrong with a file that is no JSON is in its own words. The app has one for all of them.
   await takeIn(file('no-json.json', 'nothing'));
   await says('Import failed: Not an Exercises backup file');
   await storedAlike('nor of one that is no JSON');
   await go(5000);
-  await takeIn(file('all.json', app.text));
-  await message('Backup imported');
-  expect((await storedAlike('and the first file brings all of it back')).log.length).toBe(1290);
-  await go(5000);
-  await same('which the page says');
 
-  // The theme of a file is worn at once. The classic app wears it from its next start on.
+  // Whoever wants just what a file holds resets everything first. Then its theme counts as well, which is worn at once. The classic app wears it from its next start on.
+  await classicAsks('reset', true);
+  await tap(page, row('Reset all data'));
+  await go(600);
+  await tap(page, button(page, 'Delete'));
+  await message('Data reset');
+  await go(5000);
   await takeIn(file('dark.json', JSON.stringify({ ...backup, settings: { theme: 'dark' } })));
-  await message('Backup imported');
+  await message('Backup imported · 1290 new sets');
+  expect((await storedAlike('both hold what the file holds')).log.length).toBe(1290);
   await go(5000);
   expect((await told()).filter(thing => thing.role === 'radio' && thing.chosen === 'true').map(thing => thing.says)).toEqual(['Dark']);
   expect(await page.evaluate(() => localStorage.getItem('exv2.look'))).toBe('dark');

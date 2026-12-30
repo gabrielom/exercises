@@ -26,6 +26,7 @@ import androidx.compose.ui.input.pointer.PointerIcon
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.isCtrlPressed
 import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.compose.ui.layout.layout
@@ -104,8 +105,12 @@ private val Grab = PointerIcon("grab")
  * typed with two thumbs, and the second is down before the first has
  * lifted. A finger that comes down while the keypad is open is the
  * keypad's, and is not counted here.
+ *
+ * @param touched is told of every finger that lifts and of every button of
+ *   the mouse, once what lies under it has had its tap. One that the device
+ *   took away is no touch, to a browser as well
  */
-internal class Fingers(private val viewer: Viewer, private val keypad: Keypad) {
+internal class Fingers(private val viewer: Viewer, private val keypad: Keypad, private val touched: () -> Unit) {
     /** How far the cross stands from the right edge of the window. Root says so whenever the window changes. */
     var crossRight: Dp = CROSS_EDGE
 
@@ -126,7 +131,13 @@ internal class Fingers(private val viewer: Viewer, private val keypad: Keypad) {
         scope.awaitPointerEventScope {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Initial)
+                // Asked before anything here uses it up. One that arrives used up was taken away.
+                val lifted = event.changes.any { it.changedToUp() }
                 hear(event, size.width.toFloat(), density)
+                if (lifted) {
+                    awaitPointerEvent(PointerEventPass.Final)
+                    touched()
+                }
             }
         }
     }

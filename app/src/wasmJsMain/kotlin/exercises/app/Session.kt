@@ -43,7 +43,7 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     val figures = Figures()
 
     /** Every finger and every turn of the wheel, before the screen hears of it: the viewer's, and the pinch that is nobody's. */
-    val fingers = Fingers(app.viewer, app.keypad)
+    val fingers = Fingers(app.viewer, app.keypad, ::touched)
 
     /** The first filter bar, sideways. */
     val categoryBar = ScrollState(0)
@@ -102,8 +102,19 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     /** A key of a keyboard, which is a touch to a browser as well: the Enter that leads from the list to find things in to an exercise is what [goTo] is. */
     fun key(press: KeyPress): Boolean {
         if (measuring) return false
-        if (press.key == Keys.ENTER && app.palette.state.value != null) effects.sound.prime()
+        if (press.key == Keys.ENTER && app.palette.state.value != null) effects.sound.prime() else soundForThePlayer()
         return app.keyboard(press)
+    }
+
+    /** A finger has lifted, or a button of the mouse, and what lies under it has had its tap. */
+    private fun touched() {
+        soundForThePlayer()
+        app.touched()
+    }
+
+    /** A link opens the player with no touch at all, and a countdown can run in it. So whatever touch is the first one after that readies the sound that ends it. */
+    private fun soundForThePlayer() {
+        if (app.player.state.value != null) effects.sound.prime()
     }
 
     /** How far the Routine screen is scrolled. Its three pages have one place between them, as in the classic app. */

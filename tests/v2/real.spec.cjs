@@ -36,6 +36,7 @@ const {
   onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn, LIGHT, DARK, near, rgb,
   pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
   countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
+  trailOf, watchTheTrail,
 } = require('./app.cjs');
 const { FIRST, dressed } = require('./today.cjs');
 
@@ -570,9 +571,15 @@ const classicPlayer = page => page.evaluate(() => {
   put('edit', q('.editbtn')); put('reps', q('.seg [data-mode="reps"]')); put('timer', q('.seg [data-mode="time"]'));
   put('less', q('.stepper button:first-child')); put('number', q('.stepper .val b')); put('label', q('.stepper .val span')); put('more', q('.stepper button:last-child'));
   put('clock', q('.p-clock')); put('done', q('.p-card > .donebtn')); put('next', q('.p-nextline'));
-  put('closingTitle', q('.p-done-screen h2')); put('closingLine', q('.p-done-screen p')); put('back', q('.p-done-screen .donebtn'));
+  put('closingTitle', q('.p-done-screen h2')); put('closingLine', q('.p-done-screen p')); put('closingSum', q('.p-done-screen .sum')); put('back', q('.p-done-screen .donebtn'));
   return found;
 });
+// The page after a list says in v2 besides what was done of it. Here that is one line, which is written into the classic app's page as high as the app has it. How it looks, and what else can stand there, is compared in today.spec.cjs.
+const saysWhatWasDone = (beside, line) => beside.evaluate(line => {
+  const sum = Object.assign(document.createElement('div'), { className: 'sum', textContent: line });
+  sum.style.cssText = 'font-size: 13px; line-height: 19px; margin-top: 4px';
+  document.querySelector('.p-done-screen').lastElementChild.before(sum);
+}, line);
 // The same of the app's player, by the same names, as a screen reader is told
 // it, from the top of the app's own box. The two lines under the name, the
 // Portuguese name and the hint, are looked for by the words that the classic
@@ -605,6 +612,7 @@ async function appPlayer(page, appTop, model) {
   else { await put('number', app.getByText(/^(\d+|\d+:\d\d)$/)); await put('label', app.getByText(/^(reps|timer)( · per side)?$/)); }
   await put('done', app.getByRole('button', { name: /^Done( early)?$/ })); await put('next', app.getByText(/^(Next · .*|Last one)$/));
   await put('closingTitle', app.getByRole('heading', { name: 'Done.', exact: true })); await put('closingLine', app.getByText(/ logged today/)); await put('back', button(app, 'Back to the list'));
+  if (found.closingTitle) await put('closingSum', app.getByText(/^\d+\ssets?(\s·.*)?$/));
   return found;
 }
 // Where the two players differ. A box that no font decides is compared whole:
@@ -626,13 +634,13 @@ async function appPlayer(page, appTop, model) {
 // each app's two are as far apart as its own number and words make them.
 const WHOLE = ['close', 'previous', 'figure', 'done', 'back'];
 const ROUND = ['lessWeight', 'moreWeight', 'fewerSets', 'moreSets'];
-const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'back'];
+const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'closingSum', 'back'];
 const ROW = ['lessWeight', 'kg', 'weight', 'moreWeight', 'fewerSets', 'sets', 'setsBetween', 'moreSets', 'side', 'edit'];
 const BESIDE = ['less', 'more'];
 // What stands in the middle of the page in both apps, whatever the font makes
 // of its width: the count between the cross and the arrow, which keeps its
 // place when there is no arrow, and each line that is written in the middle.
-const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine'];
+const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine', 'closingSum'];
 function differences(model, app) {
   const out = [], off = (a, b) => Math.abs(a - b) > 2, r = n => Math.round(n * 10) / 10;
   for (const name of [...new Set([...Object.keys(model), ...Object.keys(app)])]) {
@@ -869,6 +877,7 @@ test('a tap on a tile opens the player, which stands as the classic app\'s does 
   await marksAsClassic(page, beside, appTop, 'and all the marks of a short list are lit, as wide and as far apart as the classic app\'s');
   await onBoth(page, beside, '.p-card > .donebtn', page.getByRole('button', { name: /^Done( early)?$/ }));
   await expect(page.getByRole('heading', { name: 'Done.', exact: true }), 'after the last exercise of a list the player says that it is done').toHaveCount(1);
+  await saysWhatWasDone(beside, '3 sets');
   await stands('and that page stands as the classic app\'s, with its line of what was logged today');
   await shot('4-after-the-last');
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
@@ -1248,6 +1257,7 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   await open(page, last);
   await onBoth(page, beside, '.p-card > .donebtn', page.getByRole('button', { name: /^Done( early)?$/ }));
   await expect(page.getByRole('heading', { name: 'Done.', exact: true })).toHaveCount(1);
+  await saysWhatWasDone(beside, '3 sets');
   await stands('the page after the last exercise is a card as high as what it holds, as in the classic app');
   await info.attach('2-card-after-the-last', { body: await page.screenshot(), contentType: 'image/png' });
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
@@ -2648,32 +2658,6 @@ test.describe('on a touch screen', () => {
 });
 
 // ————— Back —————
-// The browser's trail as the page sees it: how deep the entry says it is that
-// the page stands on, which entry of the trail that is (Chromium lists them),
-// and each entry the page has made so far, with the event that the browser
-// was handing to the page at that moment.
-const trailOf = page => page.evaluate(() => {
-  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
-  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
-});
-// The page's own code never sees the browser's trail without this: it is on
-// the page before any of it. An event is the one in hand from the moment the
-// window first hears of it until it has passed through the page, or until
-// the page's next turn where something on the way stops it.
-const watchTheTrail = page => page.addInitScript(() => {
-  const trail = globalThis.__trail = { made: [], during: null };
-  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
-    addEventListener(type, event => { trail.during = event.type; setTimeout(() => { if (trail.during === event.type) trail.during = null; }, 0); }, true);
-    addEventListener(type, event => { if (trail.during === event.type) trail.during = null; });
-  }
-  const push = History.prototype.pushState;
-  History.prototype.pushState = function (...given) {
-    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
-    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
-    return push.apply(this, given);
-  };
-});
-
 test('the browser\'s Back takes away what lies on top, one thing at a time: the figure\'s screen and the player as their crosses do and the keypad as Cancel does, and what the app closes by itself leaves no entry behind', async ({ page, server, seen, tmp }) => {
   test.setTimeout(180_000);
   const real = realBuild(tmp);

@@ -14,6 +14,7 @@ import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
 import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserLinks
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
@@ -60,6 +61,10 @@ fun main() {
     // edge of a screen: the browser has walked along its trail, and the core
     // takes away what lies on top of the entry it now stands on.
     BrowserHistory.onWent { app.wayBack.went() }
+
+    // A link into the app: the page was opened with one, or is handed one now.
+    // Before the first frame, so that the first thing to be seen is what it leads to.
+    BrowserLinks.onLink { app.places.follow(it) }
 
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.

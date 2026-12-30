@@ -400,7 +400,9 @@ async function fingersOn(context, pages) {
   const down = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchStart', [...fingers]); };
   const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
   const lift = async finger => { const at = fingers.get(finger); fingers.delete(finger); await touch('touchEnd', [[finger, at]]); };
-  return { fingers, devtools, down, move, lift };
+  // All of them, as a device does that needs them for something else.
+  const takenAway = async () => { fingers.clear(); await touch('touchCancel', []); };
+  return { fingers, devtools, down, move, lift, takenAway };
 }
 // The classic app's page, written in the font that the app brings along (its
 // two files, and which of them stands for which weight, as the app has it).
@@ -453,10 +455,42 @@ const classicColour = async (beside, name) => rgb(await beside.evaluate(name => 
   return colour;
 }, name));
 
+// The browser's trail as the page sees it: how deep the entry says it is that
+// the page stands on, which entry of the trail that is (Chromium lists them),
+// and each entry the page has made so far, with the event that the browser
+// was handing to the page at that moment.
+const trailOf = page => page.evaluate(() => {
+  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
+  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
+});
+// The page's own code never sees the browser's trail without this: it is on
+// the page before any of it. An event is the one in hand from the moment the
+// window first hears of it until it has passed through the page, or until
+// the page's next turn where something on the way stops it.
+const watchTheTrail = page => page.addInitScript(() => {
+  const trail = globalThis.__trail = { made: [], during: null };
+  const over = event => { if (trail.during === event.type) trail.during = null; };
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
+    addEventListener(type, event => {
+      trail.during = event.type;
+      // Put behind whatever else has come to listen for it on the page.
+      removeEventListener(type, over);
+      addEventListener(type, over);
+      setTimeout(over, 0, event);
+    }, true);
+  }
+  const push = History.prototype.pushState;
+  History.prototype.pushState = function (...given) {
+    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
+    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
+    return push.apply(this, given);
+  };
+});
+
 module.exports = {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
   classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn,
-  classicColour, inTheAppsFont, everythingTold, stopTheClock,
+  classicColour, inTheAppsFont, everythingTold, stopTheClock, trailOf, watchTheTrail,
 };

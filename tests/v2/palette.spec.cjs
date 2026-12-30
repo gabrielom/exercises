@@ -418,11 +418,13 @@ test('the mouse chooses the line that it is moved over, and one that rests choos
   await expect(title(page)).toHaveText(found[3]);
   await tap(page, button(page, 'Close'));
 
-  // To a screen, to a view, and into a série of the routine, which begins.
-  const to = async (typed, name) => {
+  // To a screen, to a view, and into a série of the routine, which begins. What is told follows what is drawn by a moment, so the test waits until the line is told where it stands now.
+  const to = async (typed, name, line = 0) => {
     await page.keyboard.type('/' + typed);
     await expect(field(page)).toHaveValue(typed);
-    await tap(page, list(page).getByRole('button', { name }));
+    const it = list(page).getByRole('button', { name });
+    await expect.poll(async () => { const [box, at] = await Promise.all([list(page).boundingBox(), it.boundingBox()]); return at && Math.round((at.y - box.y - 62) / LINE); }, `${name} is line ${line}`).toBe(line);
+    await tap(page, it);
     await goes(page, name);
   };
   await to('hist', /^History/);
@@ -431,7 +433,7 @@ test('the mouse chooses the line that it is moved over, and one that rests choos
   await expect(page.getByText('Export', { exact: false }).first()).toBeVisible();
   await to('hams', /^Hamstrings/);
   await expect(tab(page, 'Hamstrings')).toHaveAttribute('aria-selected', 'true');
-  await to('corpo', /^Corpo · Série 2/);
+  await to('corpo', /^Corpo · Série 2/, 1);
   await expect(button(page, 'Pause')).toBeVisible();
   await page.keyboard.press('/');
   await page.keyboard.press('Meta+k');

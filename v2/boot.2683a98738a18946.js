@@ -194,6 +194,9 @@ const shell = globalThis.__exv2 = {
     } catch { /* private mode */ }
     this.changed();
   },
+  // What signs for the relays (sign.js). It comes from the store when it is
+  // first asked for, and an app that uses no relays never asks.
+  signing: () => import("./sign.1d2f1b0d8a1f5a59.js"),
   changed() { for (const fn of this.listeners) { try { fn(); } catch { /* a listener's problem */ } } },
 };
 

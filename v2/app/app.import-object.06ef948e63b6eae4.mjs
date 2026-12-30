@@ -401,6 +401,8 @@ const js_code = {
                 return key === null ? '' : '=' + key;
             } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
         })(),
+    'exercises.platform.jsLength' : (bytes) => bytes.length,
+    'exercises.platform.jsByteAt' : (bytes, i) => bytes[i],
     'exercises.platform.jsFetch' : (url) => (async () => {
             try {
                 const response = await fetch(url);
@@ -412,8 +414,6 @@ const js_code = {
         })(),
     'exercises.platform.jsIsText' : (value) => typeof value === 'string',
     'exercises.platform.jsText' : (value) => String(value),
-    'exercises.platform.jsLength' : (bytes) => bytes.length,
-    'exercises.platform.jsByteAt' : (bytes, i) => bytes[i],
     'exercises.platform.jsReady' : () => void (globalThis.__exv2 && typeof globalThis.__exv2.ready === 'function' && globalThis.__exv2.ready()),
     'exercises.platform.jsReport' : (key, json) => void (globalThis.__exv2 && typeof globalThis.__exv2.report === 'function' && globalThis.__exv2.report(key, json)),
     'exercises.platform.jsNames' : (list) => (() => {

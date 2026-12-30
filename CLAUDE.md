@@ -664,7 +664,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Forty-four more, learned in milestone 5:
+Forty-five more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -830,6 +830,13 @@ Forty-four more, learned in milestone 5:
   headers of a request. It gets into no address, no message and no report.
   What the classic app syncs with is read when Settings are drawn and at the
   tap, and v2 keeps nothing of it before that tap.
+- Until its first sync what is done in the preview is the preview's alone, and
+  it says so. What was deleted there comes back before anything goes out
+  (`Preview.comeBack`, which the sync calls through `GistSync.first`), and what
+  was logged or changed there is asked about before GitHub is
+  (`Settings.first`). Every way into a sync goes through both. What a sync
+  comes to carry beside sets, preferences and weight changes is looked at in
+  `Preview.own` as well.
 - The preview is a device of its own in the list that the gist keeps, named
   beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
   the cutover that name goes.

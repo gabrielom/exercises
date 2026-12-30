@@ -259,6 +259,9 @@ class FakeGitHub(private val token: String = "ghp_notARealToken") : Network {
     /** The request that has waited longest is never answered. */
     fun lose() = next().answered(null)
 
+    /** Whoever has asked is gone, as a page is that was closed: nobody hears of what still waits. */
+    fun forget() = asked.clear()
+
     private fun answerTo(request: Request): Answer {
         if (request.address.startsWith(RAW)) return gists[request.address.removePrefix(RAW)]?.let { Answer(200, it) } ?: Answer(404, "404: Not Found")
         if (request.headers.none { it.first == "Authorization" && it.second == "Bearer $token" }) return Answer(401, """{"message":"Bad credentials"}""")

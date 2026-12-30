@@ -20,6 +20,15 @@ class Rules(private val store: Store, private val haptics: Haptics, private val 
         const val SETS_MAX = 10.0
         const val WEIGHT_STEP = 1.0
         const val TIME_STEP = 15.0
+
+        /** What holds for an exercise of which nothing was chosen, each under the name that a choice has in the preferences. */
+        fun programme(ex: Exercise): Map<String, JsonValue> = buildMap {
+            ex.weight?.let { put("weight", JsonNumber(it)) }
+            put("sets", JsonNumber(ex.sets?.takeIf { it != 0.0 } ?: 1.0))
+            put("mode", JsonString(ex.mode))
+            put("time", JsonNumber(if (ex.mode == "time") ex.target else 60.0))
+            put("reps", JsonNumber(ex.target))
+        }
     }
 
     private fun pref(ex: Exercise, name: String): JsonValue? = Js.prop(store.pref(ex.id), name)

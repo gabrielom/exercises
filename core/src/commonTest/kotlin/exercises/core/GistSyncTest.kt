@@ -90,6 +90,8 @@ class GistSyncTest {
         val mac = Device().inSettings()
         mac.app.store.logSet(set("push-up"))
         mac.settings.connect(" $token\n")
+        // What was done in the preview alone goes along, or does not ([JoinTest]).
+        mac.settings.questions.yes()
         gitHub.answerAll()
         // Nobody had a gist yet: it is made with what this device holds. Then the first sync, which puts the device on the list.
         assertEquals(listOf("GET /gists?per_page=100", "POST /gists", "GET /gists/made-1", "PATCH /gists/made-1"), gitHub.take())
@@ -103,6 +105,7 @@ class GistSyncTest {
         val phone = Device("iPhone", "dev-2").inSettings()
         phone.app.store.logSet(set("plank"))
         phone.settings.connect(mac.status.code!!)
+        phone.settings.questions.yes()
         gitHub.answerAll()
         assertEquals(listOf("GET /gists/made-1", "PATCH /gists/made-1"), gitHub.take())
         assertEquals(listOf("Sync connected · 1 set pulled"), phone.take())

@@ -97,9 +97,13 @@ internal class Takeover(private val storage: Storage, private val store: Store, 
     private fun gist(store: Store): JsonValue? =
         store.get("sync")?.takeIf(Js::truthy)?.takeIf { Js.truthy(Js.prop(it, "token")) }?.let { Js.prop(it, "gistId") }?.takeIf(Js::truthy)
 
-    /** What was deleted in the preview was deleted on every device: it synced with the gist that the app syncs with from now on. */
+    /**
+     * What was deleted in the preview was deleted on every device: it synced
+     * with the gist that the app syncs with from now on. Before its first
+     * sync a deletion was still the preview's alone ([GistSync.first]).
+     */
     private fun shared(): Boolean {
-        val theirs = gist(old) ?: return false
+        val theirs = gist(old)?.takeIf { Js.truthy(Js.prop(old.get("sync")!!, "lastSync")) } ?: return false
         val ours = gist(store) ?: return true
         return Js.strictEquals(theirs, ours)
     }

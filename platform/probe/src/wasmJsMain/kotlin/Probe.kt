@@ -381,6 +381,12 @@ fun main() {
                     else -> card.toString()
                 }
                 "app.join" -> { app!!.settings.join(); "" }
+                // What is asked there, and the button that answers it: "yes", "other" or "no".
+                "app.asks" -> app!!.settings.questions.state.value?.paragraphs?.joinToString("\n") ?: ""
+                "app.answer" -> { app!!.settings.questions.run { when (a) { "yes" -> yes(); "other" -> other(); else -> no() } }; "" }
+                // So many sets of the exercise in `a`, as a tap on a tile logs them, and all of them deleted, as the History screen does.
+                "app.log" -> { app!!.store.logSets(Json.parse("""{"ex":"$a","mode":"reps","v":12}""") as JsonObject, b.toDouble()); "" }
+                "app.delete" -> app!!.store.deleteEntries { ((it as JsonObject)["ex"] as? JsonString)?.value == a }.size.toString()
                 "app.message" -> app!!.toast.state.value?.text ?: ""
                 // What stands under About there: a line for each thing.
                 "app.about" -> app!!.settings.about.value.let {

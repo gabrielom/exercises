@@ -4,11 +4,13 @@ import exercises.core.json.Js
 import exercises.core.json.JsTypeError
 import exercises.core.json.Json
 import exercises.core.json.JsonArray
+import exercises.core.json.JsonNull
 import exercises.core.json.JsonNumber
 import exercises.core.json.JsonObject
 import exercises.core.json.JsonParseException
 import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
+import kotlin.math.abs
 
 /**
  * The device, as the preview is one more of the user's: to a gist the two
@@ -80,6 +82,8 @@ class Preview(private val storage: Storage, private val store: Store, private va
 
         /** Copied as they are, until the preview changes them. */
         val COPIED = listOf("settings", "routine", "routineDone")
+
+        private const val NOT_REMOVED = "the preview's data could not be removed first"
 
         private const val FNV_OFFSET = -0x340d631b7bdddcdbL    // cbf29ce484222325
         private const val FNV_PRIME = 0x100000001b3L
@@ -179,12 +183,132 @@ class Preview(private val storage: Storage, private val store: Store, private va
      */
     fun replace(): Boolean {
         // The note goes first, and the data only after it: with the data gone and the note still there, nothing would be taken in again.
-        var removed = store.putText(NOTE, null)
-        if (removed) for (k in MERGED + COPIED) if (!store.putText(k, null)) removed = false
+        val removed = store.putText(NOTE, null) && remove(MERGED + COPIED)
         follow()
-        if (!removed) troubles += "the preview's data could not be removed first"
+        if (!removed) troubles += NOT_REMOVED
         return troubles.isEmpty()
     }
+
+    // ————— what the preview holds alone —————
+    // Until it syncs, the preview is a place to try things out in, and it says
+    // so. From the first sync on, whatever it holds is every device's. So this
+    // comes before that one ([Settings.connect], [GistSync.first]).
+
+    /** What the preview holds beside what the classic app does. */
+    class Own internal constructor(
+        /** Sets that the classic app does not have. */
+        val sets: Int,
+        /** Exercises whose weight, reps or the like were changed here since the classic app's were, or that have a weight change in the log that the classic app does not have. */
+        val exercises: Int,
+        /** Something that the classic app has was deleted here, a set or a weight change. */
+        val deleted: Boolean,
+    ) {
+        /** There is something that would go to the other devices. */
+        val any: Boolean get() = sets > 0 || exercises > 0
+    }
+
+    /** What the preview holds alone, as things stand. */
+    fun own(): Own {
+        val sets = theirs("log").mapTo(HashSet(), Store::logKey)
+        val weights = theirs("wlog").associateBy(Store::weightKey)
+        val prefs = Intake.read(classic("prefs")) as? JsonObject
+        val (goneSets, _) = deletedSets()
+        val (goneWeights, _) = deletedWeights()
+        val chosen = (store.get("prefs") as? JsonObject)?.entries.orEmpty().filter { (id, mine) -> isNewer(id, mine, prefs?.get(id)) }.map { it.key }
+        val changed = mine("wlog").filter { !isDeletion(it) && isAnother(it, weights[Store.weightKey(it)]) }.map { Js.str(Js.prop(it, "ex")) }
+        return Own(
+            sets = mine("log").count { Store.logKey(it) !in sets },
+            exercises = (chosen + changed).distinct().size,
+            deleted = goneSets.any { Js.str(it) in sets } || goneWeights.any { Store.weightKey(it) in weights.keys },
+        )
+    }
+
+    /**
+     * Nothing of it goes along: the classic app's sets, preferences and
+     * weight changes in the place of the preview's. The theme and the
+     * routine, which no sync carries, stay as they are. True if the
+     * preview's could be taken away.
+     */
+    fun leaveOut(): Boolean {
+        val removed = seeAnew() && remove(MERGED)
+        follow(routineToo = false)
+        if (!removed) troubles += NOT_REMOVED
+        return removed
+    }
+
+    /**
+     * What was deleted in the preview alone comes back: whoever tried out
+     * there what a button does had no other device in mind, and to those a
+     * deletion is one for good. False if the deletions could not be taken
+     * back, and then nothing may go out.
+     */
+    fun comeBack(): Boolean {
+        val (goneSets, sets) = deletedSets()
+        val (goneWeights, weights) = deletedWeights()
+        if (goneSets.isEmpty() && goneWeights.isEmpty()) return true
+        if (!seeAnew()) return false
+        if (goneSets.isNotEmpty() && !store.putText("deleted", Json.stringify(JsonArray(sets)))) return false
+        if (goneWeights.isNotEmpty() && !store.putText("wlog", Json.stringify(JsonArray(weights)))) return false
+        follow(routineToo = false)
+        return true
+    }
+
+    /** The preview's marks of deleted sets: those that the classic app does not have, and the others. */
+    private fun deletedSets(): Pair<List<JsonValue>, List<JsonValue>> {
+        val theirs = theirs("deleted").mapTo(HashSet(), Js::identity)
+        return mine("deleted").partition { Js.identity(it) !in theirs }
+    }
+
+    /** The preview's weight changes, among which a deletion is a record like any other: the deletions that the classic app does not have, and the others. */
+    private fun deletedWeights(): Pair<List<JsonValue>, List<JsonValue>> {
+        val theirs = theirs("wlog").associateBy(Store::weightKey)
+        return mine("wlog").partition { mine ->
+            val change = theirs[Store.weightKey(mine)]
+            isDeletion(mine) && (change == null || !isDeletion(change) && !isBack(change))
+        }
+    }
+
+    private fun isDeletion(record: JsonValue): Boolean = Js.truthy(Js.prop(record, "deleted"))
+
+    /**
+     * The weight was last set on the day of this change of the classic app's,
+     * to what it was before it. The log has no change on such a day
+     * ([Store.logWeightChange]), and nobody has deleted one.
+     */
+    private fun isBack(change: JsonValue): Boolean {
+        val chosen = (store.get("prefs") as? JsonObject)?.get(Js.str(Js.prop(change, "ex"))) as? JsonObject ?: return false
+        val at = Js.num(chosen["_ts"])
+        return Js.strictEquals(chosen["weight"], Js.prop(change, "from")) && abs(at) <= 8.64e15 && clock.localDay(at.toLong()) == Js.str(Js.prop(change, "d"))
+    }
+
+    /** A weight change that the classic app does not have, or has as an older one that says something else. */
+    private fun isAnother(mine: JsonValue, theirs: JsonValue?): Boolean =
+        theirs == null || Store.time(mine) > Store.time(theirs) && !Js.strictEquals(Js.prop(mine, "to"), Js.prop(theirs, "to"))
+
+    /**
+     * What was chosen here for an exercise would take the place of what was
+     * chosen in the classic app ([Merge.prefs]), and is something else. The
+     * player writes the repetitions down with every set, so most of what
+     * is written there is what the programme says or what both have.
+     */
+    private fun isNewer(id: String, mine: JsonValue, theirs: JsonValue?): Boolean {
+        fun at(prefs: JsonValue?): Double = Js.num(Js.or((prefs as? JsonObject)?.get("_ts"), JsonNumber(0)))
+        fun holds(prefs: JsonValue?): Map<String, String> {
+            val chosen = (prefs as? JsonObject)?.entries.orEmpty().filter { it.key != "_ts" && it.value !== JsonNull }.associate { it.key to it.value }
+            return (Catalog.byId(id)?.let(Rules::programme).orEmpty() + chosen).mapValues { Json.stringify(it.value) }
+        }
+        return at(mine) >= at(theirs) && holds(mine) != holds(theirs)
+    }
+
+    /** The next [follow] takes in all that the classic app holds, and not only what has changed since the last. */
+    private fun seeAnew(): Boolean = readNote().let { it.seen.isEmpty() || store.putText(NOTE, asText(Note(it.at, emptyMap(), it.given))) }
+
+    private fun remove(keys: List<String>): Boolean = keys.map { store.putText(it, null) }.all { it }
+
+    /** A list of one of the two, without what is no record. None where there is no list. */
+    private fun mine(k: String): List<JsonValue> = records(store.get(k))
+    private fun theirs(k: String): List<JsonValue> = records(Intake.read(classic(k)))
+    private fun records(list: JsonValue?): List<JsonValue> = (list as? JsonArray)?.items.orEmpty().filter { it !== JsonNull }
 
     // ————— the classic app's side: read, and never written —————
 

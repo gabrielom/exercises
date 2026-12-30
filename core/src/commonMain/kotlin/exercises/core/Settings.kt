@@ -34,8 +34,8 @@ class Settings(
     private val sync: GistSync = GistSync(store, clock),
     /** What has to be said besides the classic app's words before all data are deleted ([reset]), or null. */
     private val resetNote: String? = null,
-    /** The setup code of the classic app on this device, or null where that does not sync ([Preview.setupCode]). */
-    private val classicCode: () -> String? = { null },
+    /** The preview's side of the classic app's data, or null after the cutover: the setup code of the classic app on this device, and what was done in the preview alone. */
+    private val preview: Preview? = null,
     private val host: Host = NoHost,
     /** Nothing is going on that a new start would take away ([App.quiet]). */
     private val quiet: () -> Boolean = { true },
@@ -192,7 +192,7 @@ class Settings(
      */
     fun join() {
         if ((page()?.sync as? SyncSetup)?.classicSyncs != true || working.value != null) return
-        val code = classicCode()
+        val code = preview?.setupCode()
         if (code == null) {
             // It was disconnected since the page was drawn.
             toast.say(CLASSIC_LEFT)
@@ -202,7 +202,39 @@ class Settings(
         }
     }
 
+    /**
+     * Before the preview syncs for the first time: whatever it holds is every
+     * device's from then on, and so far the app has said that it is the
+     * preview's alone. So where it holds something of its own that is asked
+     * about, and goes along or is left out. What was deleted there comes back
+     * either way ([GistSync.first]).
+     */
+    private fun first(go: () -> Unit) {
+        val own = preview?.own()
+        if (own?.any != true) return go()
+        questions.ask(Question(
+            TAKE_ALONG + "\n\n" + holds(own) + "\n\n" + TAKEN_OR_LEFT,
+            yes = "Take along",
+            note = if (own.deleted) COMES_BACK else null,
+            other = "Leave out",
+            takesAway = false,
+            orElse = { if (preview!!.leaveOut()) go() else toast.say("Sync failed: " + NOT_LEFT_OUT) },
+        ) { go() })
+    }
+
+    /** What the preview holds alone, in a sentence. */
+    private fun holds(own: Preview.Own): String {
+        val sets = if (own.sets > 0) "${language.number(own.sets.toDouble())} ${if (own.sets == 1) "set" else "sets"} that the classic app does not have" else null
+        val exercises = if (own.exercises > 0) "changed weights or reps for ${own.exercises} ${if (own.exercises == 1) "exercise" else "exercises"}" else null
+        return "v2 holds " + listOfNotNull(sets, exercises).joinToString(", and ") + "."
+    }
+
     private fun connect(text: String, work: SyncWork) {
+        // What GitHub is not even asked about is said at once.
+        if (sync.refuses(text) == null) first { begin(text, work) } else begin(text, work)
+    }
+
+    private fun begin(text: String, work: SyncWork) {
         working.value = work
         sync.connect(text) { came ->
             working.value = null
@@ -387,7 +419,7 @@ class Settings(
     private fun card(): SyncCard {
         if (!sync.possible) return NoSync
         // What the classic app can leave behind where a device is disconnected in the middle of a sync is no connection. It stops at that itself.
-        if (!sync.connected) return SyncSetup(classicSyncs = classicCode() != null)
+        if (!sync.connected) return SyncSetup(classicSyncs = preview?.setupCode() != null)
         return SyncStatus(
             synced = ago(sync.lastSync()),
             devices = sync.devices().map { d -> SyncedDevice(Js.str(d["label"]), ago(d["seen"]), self = Js.truthy(d["self"])) },
@@ -421,6 +453,12 @@ class Settings(
         const val DELETE_ALL = "Delete all logged sets and preferences on this device?"
         const val DISCONNECT = "Disconnect sync on this device? The gist and other devices keep their data."
         const val CLASSIC_LEFT = "The classic app does not sync any more"
+
+        // Before the preview syncs for the first time. The classic app has nothing of the kind.
+        const val TAKE_ALONG = "Take along what you did in v2 so far?"
+        const val TAKEN_OR_LEFT = "Take it along, and every device that syncs gets it. Leave it out, and it is deleted here."
+        const val COMES_BACK = "What you deleted in v2 alone comes back."
+        const val NOT_LEFT_OUT = "what v2 holds could not be deleted"
         const val CHECKING = "Checking…"
     }
 }

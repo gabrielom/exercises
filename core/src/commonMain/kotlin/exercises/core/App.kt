@@ -88,7 +88,7 @@ class App(
     val sync = GistSync(store, clock, network)
 
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
-    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, if (preview != null) Preview.ON_RESET else null, { preview?.setupCode() }, host, ::quiet)
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, if (preview != null) Preview.ON_RESET else null, preview, host, ::quiet)
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
     val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
@@ -113,6 +113,7 @@ class App(
         settings.questions.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
         store.onChange = sync::changed
+        if (preview != null) sync.first = preview::comeBack
         takeover?.let { store.onReset = it::forget }
         sync.started()
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.

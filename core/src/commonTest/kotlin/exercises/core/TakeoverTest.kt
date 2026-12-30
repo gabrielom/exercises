@@ -324,6 +324,31 @@ class TakeoverTest {
         assertEquals(setOf("Mac", "Mac v2"), (Js.prop(shared, "devices") as JsonObject).entries.map { (_, device) -> Js.str(Js.prop(device, "name")) }.toSet())
     }
 
+    @Test fun aPreviewThatNeverCameToItsFirstSyncHadItsDeletionsForItself() {
+        val gitHub = FakeGitHub()
+        val rig = AppRig().apply { network = gitHub }
+        rig.connect("g1")
+        gitHub.gists["g1"] = null
+        rig.classic.logSet(set("pull-up"))
+        rig.classic.logSet(set("dip"))
+        Rules(rig.classic, rig.playerFx, Toast()).setWeight(weighted(), JsonNumber(weighted().weight!! + 1))
+        val preview = rig.start()
+        preview.store.deleteEntries(of("pull-up"))
+        preview.store.clearWeightChanges()
+        openSettings(preview)
+        preview.settings.join()
+        assertTrue(preview.sync.connected)
+        // The page is closed before GitHub has answered, and the next one that opens is the app of after the cutover.
+        gitHub.forget()
+
+        val app = rig.live()
+
+        assertEquals(listOf("pull-up", "dip"), exercises(app.store))
+        assertEquals(1, app.store.liveWeightLog().size)
+        assertEquals(emptySet(), rig.left())
+        assertNull(app.trouble())
+    }
+
     @Test fun whereOnlyThePreviewSyncedTheAppGoesOnWithItsGist() {
         val rig = both(FakeGitHub())
         rig.classicHas("sync", null)

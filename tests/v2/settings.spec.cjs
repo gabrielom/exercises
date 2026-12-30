@@ -128,7 +128,7 @@ test('what takes data away asks first, in the classic app\'s words, on a card of
   // ————— no —————
   const before = await storedAlike('nothing was taken away so far');
   const words = await classicAsks('reset-weights', false);
-  expect((await asked('Reset weight changes')).says, 'the classic app\'s own question').toEqual(words);
+  expect((await asked('Reset weight changes')).says, 'the classic app\'s own question, and what a yes means in the preview').toEqual([...words, 'This clears them in the preview only. The classic app keeps its own.']);
   await alike('the question', card);
   expect(await quiet(page), 'while it is open no other build is started').toBe(false);
   for (const [at, answer] of [[0, 'Cancel'], [1, 'Clear']]) {
@@ -316,22 +316,23 @@ test('a row and the arrow stand on their tint under the mouse until it is let go
 // ————— in other windows —————
 //
 // Here the page may not ask GitHub, and its card on sync is two sentences: so
-// nothing of the page lies right behind the edges of the question. The whole
-// card is compared in such windows by sync.spec.cjs.
+// it can be pushed to where none of its lines lies right behind an edge of the
+// question. The whole card is compared in such windows by sync.spec.cjs.
 test.describe('on other devices', () => {
   const HOME = [1194, 1240];
   test.use({ viewport: { width: HOME[0], height: HOME[1] } });
 
+  // How wide and how high, how much a home bar takes, in the dark or not, and how far the page is pushed on before it asks.
   const WINDOWS = [
-    [1194, 834, 20, true, 'on a tablet that lies on its side'], [834, 1194, 20, false, 'on a tablet that stands'], [1400, 944, 0, false, 'in a wide window'], [700, 900, 0, false, 'in one that is not quite wide'],
-    [844, 390, 21, false, 'on a phone that lies on its side'], [360, 640, 0, true, 'on a small phone'], [320, 560, 0, false, 'on a smaller one'],
+    [1194, 834, 20, true, 110, 'on a tablet that lies on its side'], [834, 1194, 20, false, 0, 'on a tablet that stands'], [1400, 944, 0, false, 10, 'in a wide window'], [700, 900, 0, false, 32, 'in one that is not quite wide'],
+    [844, 390, 21, false, 280, 'on a phone that lies on its side'], [360, 640, 0, true, 100, 'on a small phone'], [320, 560, 0, false, 150, 'on a smaller one'],
   ];
   test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on small ones Settings and their question stand as they are to', async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
     const { beside, go, alike, same, open, resize, push, row, itself } = await bothSettings({ context, page, server, tmp }, { dark: true, sync: false });
     await open();
     let dark = true;
-    for (const [width, height, strip, darkNow, where] of WINDOWS) {
+    for (const [width, height, strip, darkNow, on, where] of WINDOWS) {
       if (darkNow !== dark) {
         for (const of of [page, beside]) await of.emulateMedia({ colorScheme: darkNow ? 'dark' : 'light' });
         await go(450);
@@ -344,7 +345,7 @@ test.describe('on other devices', () => {
       await push(5000, [8, 200]);
       await same(`${where} the page ends where it does in the classic app`);
       await push(-5000, [8, 200]);
-      await push(150, [8, 200]);
+      if (on) await push(on, [8, 200]);
       await tap(page, row('Reset weight changes'));
       await go(600);
       expect((await itself()).asked.answers).toEqual(['Cancel', 'Clear']);

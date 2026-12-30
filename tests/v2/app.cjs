@@ -80,7 +80,8 @@ async function push(page, by, watched) {
 // outside the grid than a row that is just leaving it.
 const toldBesideTheScreen = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect(), found = [];
-  const told = [...grid.querySelectorAll(':scope > [role]')].map(cell => [(cell.textContent || '').split('\n')[0], cell.getBoundingClientRect()]);
+  // Words that belong to nothing are read out as well.
+  const told = [...grid.children].filter(cell => cell.matches('[role]') || cell.textContent.trim()).map(cell => [(cell.textContent || '').split('\n')[0], cell.getBoundingClientRect()]);
   told.forEach(([name, box], at) => {
     if (box.bottom < view.top - 48 || box.top > view.bottom + 48) found.push(`${name}, far outside the grid`);
     for (const [other, there] of told.slice(at + 1)) {

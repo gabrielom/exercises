@@ -26,7 +26,7 @@ const ASK = 'Find an exercise, a série or a screen', NOTHING = 'Nothing by that
 const KEYS = [['/', 'Find anything'], ['Space', 'Done, or pause'], ['Enter', 'Done'], ['←  →', 'Previous, next'], ['0–9', 'Type the reps'], ['Esc', 'Close']];
 
 // ————— what is v2's own —————
-const LINE = 52, SHOWN = 6 + 7.5 * LINE;
+const LINE = 52, SHOWN = 6 + 7.5 * LINE, TOP = 1 + 54 + 1 + 6;
 const styles = `
   .find { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; padding: 12px; background: rgba(24, 25, 20, 0.5); }
   .find-card { display: flex; flex-direction: column; min-height: 0; width: 100%; max-width: 560px; background: var(--card); border: 1px solid var(--line); border-radius: 18px; box-shadow: 0 24px 70px rgba(0, 0, 0, 0.42); }
@@ -352,6 +352,7 @@ test('"/" brings it on over every screen, and the command key with K does too. I
     await expect(field(page), `after a click ${on} the canvas has the keyboard`).not.toBeFocused();
     await page.keyboard.type('ca');
     await expect(field(page), `typed after a click ${on}`).toHaveValue(/ca$/);
+    await expect(field(page), 'the field takes the keyboard once, as it comes on, and never from what has it').not.toBeFocused();
   }
   await expect(field(page)).toHaveValue('caca');
   await page.mouse.click(x + width / 4, y + height / 2);
@@ -386,6 +387,18 @@ test('what is typed in one breath with the key that opened it is all there. Ente
   await expect.poll(() => lines(page).then(([one]) => one), 'typed without the accent').toBe('Série B · Gym · legs & core');
   for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
   await expect.poll(() => lines(page).then(([one]) => one), 'with nothing typed the list begins at its top, though what was its first line is still in it').toBe('Today · Série A');
+  // So it does after every letter, also where the line that was the first is further down now.
+  const first = async () => { const [box, at] = await Promise.all([list(page).boundingBox(), list(page).getByRole('button').first().boundingBox()]); return [(await lines(page))[0], at && Math.round(at.y - box.y)]; };
+  for (const [typed, begins] of [['l', 'Lying Leg Curl · Gym · Série B'], ['le', 'Leg Press 90° · Gym · Série D'], ['leg', 'Leg Press 90° · Gym · Série D']]) {
+    await page.keyboard.press(typed.at(-1));
+    await expect(field(page)).toHaveValue(typed);
+    await expect.poll(first, `"${typed}": the first line stands at the top`).toEqual([begins, TOP]);
+  }
+  for (const typed of ['le', 'l', '']) {
+    await page.keyboard.press('Backspace');
+    await expect(field(page)).toHaveValue(typed);
+    await expect.poll(first, `back to "${typed}"`).toEqual([{ le: 'Leg Press 90° · Gym · Série D', l: 'Lying Leg Curl · Gym · Série B', '': 'Today · Série A' }[typed], TOP]);
+  }
   await page.keyboard.type('serie b');
   await expect.poll(() => lines(page).then(([one]) => one)).toBe('Série B · Gym · legs & core');
   // After a click on the card the canvas has the keyboard, and Enter leads on from there as well.
@@ -427,6 +440,20 @@ test('what is typed in one breath with the key that opened it is all there. Ente
   await nothingWentWrong(page, seen);
 });
 
+test('a screen reader presses a line that it is told of, with no finger on the canvas: that leads where the line leads, and wakes the sound that ends a countdown', async ({ page, server, seen, tmp }) => {
+  await listenForSound(page);
+  await theApp(page, server, tmp);
+  await page.keyboard.type('/pigeon');
+  await expect.poll(() => lines(page).then(found => found.length)).toBe(1);
+  const line = list(page).getByRole('button', { name: /^Pigeon/ });
+  expect(await sounds(page), 'the letters need no sound').toEqual([]);
+  await line.evaluate(told => told.click());
+  await goes(page, 'the press');
+  await expect(title(page)).toHaveText(/^Pigeon/);
+  expect(await sounds(page)).toHaveLength(1);
+  await nothingWentWrong(page, seen);
+});
+
 test('the mouse chooses the line that it is moved over, and one that rests chooses none. The wheel goes through the list, and a click leads where the line leads', async ({ page, server, seen, tmp }) => {
   test.setTimeout(120_000);
   await listenForSound(page);
@@ -457,7 +484,18 @@ test('the mouse chooses the line that it is moved over, and one that rests choos
   await expect.poll(() => chosen(page)).toBe(found[11]);
   for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowUp');
   await expect.poll(() => chosen(page)).toBe(found[2]);
-  await expect.poll(top, 'all of it shows, under the line below the field').toBeCloseTo(1 + 54 + 1 + 6, 0);
+  await expect.poll(top, 'all of it shows, under the line below the field').toBeCloseTo(TOP, 0);
+  // What is found anew begins at its top, wherever the wheel has taken the list. So it does where the mouse had chosen the first line, which is chosen now as well.
+  await page.mouse.wheel(0, -20 * LINE);
+  const begins = async () => { const [box, at] = await Promise.all([list(page).boundingBox(), list(page).getByRole('button', { name: new RegExp('^' + found[0]) }).boundingBox()]); return at && Math.round(at.y - box.y); };
+  await expect.poll(begins, 'the wheel has taken the list to its top').toBe(TOP);
+  await page.mouse.move(700, y + 0.5 * LINE);
+  await expect.poll(() => chosen(page)).toBe(found[0]);
+  await page.mouse.wheel(0, 2 * 2.5 * LINE);
+  await expect.poll(() => lines(page).then(([one]) => one)).toContain(found[2]);
+  await page.keyboard.press('Backspace');
+  await expect.poll(begins, 'a letter less, and the list begins anew').toBe(TOP);
+  await page.keyboard.type('s');
   expect(await sounds(page)).toEqual([]);
   await tap(page, list(page).getByRole('button', { name: new RegExp('^' + found[3]) }));
   await expect(title(page)).toHaveText(found[3]);

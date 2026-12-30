@@ -183,7 +183,7 @@ for (const { how, far } of [
   await nothingWentWrong(page, seen);
 });
 
-test('each of the two buttons wakes the sound that ends a countdown. While the app measures how it scrolls neither of them takes a tap, nor does what is beside them, the word in the bar or a key', async ({ context, page, server, seen, tmp }) => {
+test('each of the two buttons wakes the sound that ends a countdown, for a finger and for a screen reader. While the app measures how it scrolls neither of them takes a tap, nor does what is beside them, the word in the bar or a key', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(240_000);
   await listenForSound(page);
   const { go } = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY, { 3: 'feet' }), routineDone: FIRST_DONE });
@@ -205,16 +205,19 @@ test('each of the two buttons wakes the sound that ends a countdown. While the a
   await expect(tab(page, 'All'), 'and is where it was').toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  // Each of the two is the first thing to be touched on its page.
+  // Each of the two is the first thing to be touched on its page. A screen reader presses what it is told of, and the page hears of a click on that and of no finger.
   await context.clock.resume();
-  for (const [one, leads] of [[start, page.getByRole('heading', { name: 'Smith Machine Bench Press' })], [begin, button(page, 'Pause')]]) {
-    await page.reload();
-    await started(page);
-    await one.waitFor();
-    expect(await sounds(page)).toEqual([]);
-    await tap(page, one);
-    await expect(leads).toBeVisible();
-    expect(await sounds(page), `woken by ${one}`).toHaveLength(1);
+  const press = one => one.evaluate(told => told.click()), goesOn = page.getByRole('button', { name: /^(Start|Resume) Série 2$/ });
+  for (const [how, touch] of [['a finger', one => tap(page, one)], ['a screen reader', press]]) {
+    for (const [one, leads] of [[start, page.getByRole('heading', { name: 'Smith Machine Bench Press' })], [goesOn, button(page, 'Pause')]]) {
+      await page.reload();
+      await started(page);
+      await one.waitFor();
+      expect(await sounds(page)).toEqual([]);
+      await touch(one);
+      await expect(leads, `where ${one} leads, for ${how}`).toBeVisible();
+      expect(await sounds(page), `woken at ${one} by ${how}`).toHaveLength(1);
+    }
   }
   await nothingWentWrong(page, seen);
 });
@@ -292,7 +295,7 @@ test.describe('on the smallest phone', () => {
     const { ofSeries } = await catalog(), [last, ...done] = [...'ab'].flatMap(ofSeries), at = i => NOW - 115 * 60000 + i * 2.5 * 60000;
     const today = done.flatMap(ex => [0, 1, 2].map(() => ex)).map((ex, i) => ({ t: at(i), d: '2026-10-16', ex: ex.id, mode: 'reps', v: 30, w: ex.weight }));
     const stored = { log: [...await trained({ 7: 'cd', 6: 'ef', 5: 'gh', 4: 'ab', 3: 'cd', 2: 'ef', 1: 'gh' }), ...today], wlog: [{ t: at(18), d: '2026-10-16', ex: 'leg-extension-cable', from: 22.5, to: 25 }] };
-    const both = await bothExercises({ context, page, server, tmp }, stored), { beside, says, onBoth, go } = both, alike = compared(both), it = { title: 'Séries A · B', about: 'chest & triceps · legs & core' };
+    const both = await bothExercises({ context, page, server, tmp }, stored), { beside, says, onBoth, go, same, resize } = both, alike = compared(both), it = { title: 'Séries A · B', about: 'chest & triceps · legs & core' };
     await says({ plan: { ...it, status: '15 of 16 done', filled: 15 / 16, action: 'Continue' } });
     await alike('one is still to do');
     await tap(page, page.getByRole('button', { name: /^Today Séries A · B / }));
@@ -303,6 +306,20 @@ test.describe('on the smallest phone', () => {
     await go(5600);
     await says({ plan: { ...it, status: 'All 16 done', done: true, about: '48 sets · 1440 reps · 49,500 kg · 1h 55', filled: 1, action: null, up: [['Cable Leg Extension', '22.5 → 25 kg']] } });
     await alike('and now it is done');
+    // From how wide a window on all that was done has room in one line is counted on the classic app's page.
+    const needs = await beside.locator('.td-about').evaluate(line => {
+      const room = line.getBoundingClientRect().width;
+      line.style.whiteSpace = 'nowrap';
+      const range = document.createRange();
+      range.selectNodeContents(line);
+      const { width } = range.getBoundingClientRect();
+      line.style.whiteSpace = '';
+      return Math.ceil(innerWidth + width - room);
+    });
+    for (const [width, how] of [[needs - 1, 'it is a point short of one line'], [needs + 1, 'it stands in one line']]) {
+      await resize(width, 568);
+      await same(`in a window of ${width} points ${how}`);
+    }
     await nothingWentWrong(page, seen);
   });
 });

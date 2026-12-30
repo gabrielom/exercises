@@ -155,10 +155,10 @@ Sixteen more, learned in milestone 2:
   a tap is handled at once: whatever a tap makes the app read from a field is
   read through `afterPendingInput` (`platform/`). What a screen reader is
   told lives in a shadow root and follows the frame by a moment: a test finds
-  it with Playwright's locators and waits for it. The one field that the app
-  has is not Compose's but the browser's own (`BrowserField`, milestone 5
-  below). One that Compose draws is tested in the built app, as the measuring
-  app's was (`git show 5b540ea:tests/v2/real.spec.cjs`): typed in one breath,
+  it with Playwright's locators and waits for it. The two fields that the app
+  has (the sync card's and the palette's) are not Compose's but the browser's
+  own (`BrowserField`, milestone 5 below). One that Compose draws is tested in
+  the built app, as the measuring app's was (`git show 5b540ea:tests/v2/real.spec.cjs`): typed in one breath,
   and typed and tapped with nothing in between.
 
 Sixty more, learned in milestone 3:
@@ -628,10 +628,12 @@ Nineteen more, learned in milestone 4:
   that a copy that is read at a smaller size gets dark specks along its
   outline, and a test measures all of them for it.
 - A plain rectangle or a soft shadow whose edge falls within a pixel is one
-  more kind of drawing, and so are letters of 162 pixels and more. Such an
-  edge goes through `whole` (`Kept.kt`), and a number that can be so large is
-  a `LargeNumber`. Neither shows at two pixels to a point, so a new screen is
-  tested at three and on a page that is shown a tenth larger as well.
+  more kind of drawing, and so are letters of 162 pixels and more, and a field
+  that is narrower than a pixel. Such an edge goes through `whole` (`Kept.kt`),
+  a number that can be so large is a `LargeNumber`, and a bar that is filled to
+  next to nothing is two pixels wide (`drawBar`). The first two do not show at
+  two pixels to a point, so a new screen is tested at three and on a page that
+  is shown a tenth larger as well.
 - The Routine screen's tests (`tests/v2/routine.spec.cjs`) have the classic
   app's page write in the app's own font (`inTheAppsFont`), and then compare
   every line whole. What the app has the browser write over its canvas is in
@@ -928,7 +930,7 @@ Five more, learned in milestone 6:
   nothing: the store hands out a parsed value for as long as its text is the
   same.
 
-Ten more, learned in milestone 7:
+Seventeen more, learned in milestone 7:
 
 - What is v2's own and has nothing to be held to in the classic app (Today,
   the keyboard, the palette, links, the weeks in a row) is held by plain
@@ -975,6 +977,37 @@ Ten more, learned in milestone 7:
 - The bodies of the `js("…")` functions stand in the built probe as they were
   written (`probe.import-object.mjs`). A mistake can be planted there without
   building anything, and the browser tests then take ten seconds.
+- What is v2's own on a screen is written into the classic app's page by the
+  test, in that page's own elements, colours and letters (`tests/v2/today.cjs`,
+  and `dress` in `palette.spec.cjs`), and the two are compared whole. A change
+  to such a part is a change to both.
+- Such a part is laid out in whole points, every line of its text as well (its
+  `lineHeight` is a whole number of `sp`). Then both renderers put it at one
+  place on every screen, and the test holds it to six tenths of a point
+  (`exact` in `pictures.cjs` and `beside.cjs`). By the limits that the classic
+  app's own parts need, one that stands a point too high goes through.
+- What moves by itself is in `Motion.kt`, and is little. What a tap has done
+  is there in the tap's own frame, and what moves only rounds it off. How far
+  it has got is read while it is placed or drawn and at no other time. It asks
+  at every frame whether it may (`still`: a countdown runs, or the device asks
+  for calm), and it brings no new kind of drawing. A new one has its frames
+  measured in `tests/v2/motion.spec.cjs`, against the curve as the browser has
+  it.
+- Compose calls the function that is handed to `onSizeChanged` whenever it is
+  another one than before, as if the size had changed, and one that reads
+  something that changes is another one at every drawing. So it is remembered
+  (`Found` in `PaletteScreen.kt`): without that the palette's list moved under
+  the mouse.
+- Compose writes new words over old ones in the page that a screen reader is
+  told from, and leaves the old ones there where nothing is said any more.
+  What stops saying something says an empty text (`Told.kt`), or somebody who
+  looks for the old words finds them.
+- A key that is pressed in a field of the browser's own is heard twice: by the
+  field, which asks the app about it (`onKey` of `BrowserField`), and then by
+  the window, where it counts as one that something else has taken. What the
+  app does with a key it does at the first of the two.
+- A page that is loaded again while the test's clock stands still never
+  starts. `context.clock.resume()` comes before the reload.
 
 Eight more, learned in milestone 8:
 
@@ -1029,7 +1062,8 @@ Where Compose can be built, the app is looked at before it is pushed:
 `node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
 workflow and by nothing else. To run the tests of the screens
-(`real`, `routine`, `history`, `settings` and `sync.spec.cjs` in `tests/v2/`) on a
+(`real`, `routine`, `history`, `settings`, `sync`, `today`, `palette`, `links`,
+`motion` and `keys.spec.cjs` in `tests/v2/`) on a
 change before it is pushed, assemble into `v2/`, run the tests, and put the
 folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
@@ -1095,9 +1129,10 @@ on GitHub:
 playwright test -c tests --project chromium platform network host fields
 ```
 
-The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`
-and `keys.spec.cjs` in `tests/v2/`), `numbers.spec.cjs` and
-`release.spec.cjs` run the built app committed in `v2/`, in Chromium only.
+The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`,
+`today`, `palette`, `links`, `motion` and `keys.spec.cjs` in `tests/v2/`),
+`numbers.spec.cjs` and `release.spec.cjs` run the built app committed in
+`v2/`, in Chromium only.
 `tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests install
 it and then update to today's. Do not change it.
 

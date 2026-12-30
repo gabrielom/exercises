@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -44,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import exercises.core.KeyPress
 import exercises.core.Keys
@@ -195,9 +197,12 @@ private fun Found(session: Session, state: PaletteState, look: Look, withKeys: B
         mouse.typed = state.typed
         onDispose { }
     }
+    // How much of the list shows is known once it is laid out, and is another in a window that has become lower.
+    // One function for as long as the list is open: Compose calls one that it has not had before as if the size had changed.
+    val chosen = rememberUpdatedState(state.chosen)
+    val sized = remember(density) { { _: IntSize -> place.bringOn(chosen.value, density) } }
     LazyColumn(
-        // How much of the list shows is known once it is laid out, and is another in a window that has become lower.
-        Modifier.fillMaxSize().onSizeChanged { place.bringOn(state.chosen, density) }.pointerInput(place) { mouse.chooses(session, place, this) },
+        Modifier.fillMaxSize().onSizeChanged(sized).pointerInput(place) { mouse.chooses(session, place, this) },
         place, contentPadding = PaddingValues(vertical = EDGE),
     ) {
         items(state.items.size, key = { keyOf(state.items[it]) }) { at ->
@@ -213,12 +218,12 @@ private fun LazyListState.scrolled(line: Int): Int = firstVisibleItemIndex * lin
 /**
  * Scrolls as little as it takes for all of a line to show.
  *
- * @param anew from the top, wherever the list is
+ * @param anew the lines are others. By itself a list holds on to the one that was its first, wherever that is now
  */
 private fun LazyListState.bringOn(chosen: Int, density: Density, anew: Boolean = false) {
     val high = with(density) { LINE.roundToPx() }
     val room = layoutInfo.viewportSize.height - 2 * with(density) { EDGE.roundToPx() }
-    val at = if (anew) 0 else scrolled(high)
+    val at = scrolled(high)
     val top = chosen * high
     val to = if (top < at) top else if (room > 0 && top + high > at + room) top + high - room else at
     if (anew || to != at) requestScrollToItem(to / high, to % high)
@@ -239,7 +244,7 @@ private class Mouse {
             if (mouse.type != PointerType.Mouse) continue
             val was = at
             at = mouse.position
-            if (event.type != PointerEventType.Move || was == null || was == mouse.position) continue
+            if (event.type != PointerEventType.Move || was == mouse.position) continue
             val state = session.app.palette.state.value ?: continue
             val high = LINE.roundToPx()
             val down = place.scrolled(high) + mouse.position.y - EDGE.roundToPx()

@@ -194,7 +194,7 @@ internal class Type(family: FontFamily, c: Palette) {
     val todayStatusDone = todayStatus.copy(color = c.accentDark)
     val todayGo = base.copy(color = c.doneInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
     val todayGoSoft = todayGo.copy(color = c.accentDark)
-    val upName = base.copy(fontSize = 12.5.sp, lineHeight = 21.sp)
+    val upName = base.copy(fontSize = 13.sp, lineHeight = 21.sp)
     val upChange = upName.copy(color = c.accentDark, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
 
     // The list to find things in, which is v2's own as well (PaletteScreen.kt). The field's letters are the browser's, as large as what it asks for.

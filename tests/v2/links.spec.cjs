@@ -11,22 +11,20 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, until } = require('./support.cjs');
-const { realBuild, started, tab, tap, button, fingersOn, countKindsOfDrawing, trailOf, watchTheTrail } = require('./app.cjs');
+const { realBuild, started, tab, tap, button, fingersOn, countKindsOfDrawing, listenForSound, sounds, trailOf, watchTheTrail } = require('./app.cjs');
 const { nothingWentWrong } = require('./beside.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo', hasTouch: true });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
 test.skip(() => !fs.existsSync(path.join(REPO, 'v2', 'release.json')), 'there is no built app in v2/: build it, or pull the commit the "v2 build" workflow made');
 
-// The app, opened with a link or with none. The page keeps a list of what it makes sound with and of what it puts on the browser's trail.
+// The app, opened with a link or with none, with an ear on its sound and an eye on what it puts on the browser's trail.
 async function open({ page, server, tmp }, link = '', stored = {}) {
   await server.serve(realBuild(tmp));
   await countKindsOfDrawing(page);
   await watchTheTrail(page);
+  await listenForSound(page);
   await page.addInitScript(stored => {
-    const Sound = globalThis.AudioContext;
-    globalThis.__sounds = [];
-    globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
     if (location.protocol === 'about:' || localStorage.getItem('exercises.log')) return;
     for (const [key, value] of Object.entries(stored)) localStorage.setItem('exercises.' + key, JSON.stringify(value));
   }, stored);
@@ -34,7 +32,6 @@ async function open({ page, server, tmp }, link = '', stored = {}) {
   await started(page);
 }
 const address = page => page.evaluate(() => location.hash);
-const sounds = page => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
 const exercise = (page, name) => page.getByRole('heading', { name, exact: true });
 
 test('a page that is open goes where a link leads that is put behind its address, and takes it out again. One that leads nowhere stays there', async ({ page, server, seen, tmp }) => {

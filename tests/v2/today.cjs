@@ -29,7 +29,7 @@ const styles = line => `
   .qlog i { border: 0; box-shadow: inset 0 0 0 ${line}px var(--check-border); }
   .qlog.logged i { box-shadow: none; }
   .td { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
-  .td-part { padding-bottom: 13px; }
+  .td-part { padding-bottom: 13px; user-select: none; }
   .td-part + .td-part { border-top: 1px solid var(--line); }
   .td-top { display: flex; align-items: center; }
   .td-words { flex: 1; min-width: 0; padding: 12px 0 10px 14px; }
@@ -47,7 +47,7 @@ const styles = line => `
   .td-bar { height: 3px; margin: 0 14px; border-radius: 2px; background: var(--track); overflow: hidden; }
   .td-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
   .td-up { margin: 12px 14px 0; }
-  .td-up p { display: flex; justify-content: space-between; gap: 12px; font-size: 12.5px; line-height: 21px; }
+  .td-up p { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; line-height: 21px; }
   .td-up p:nth-child(2) { margin-top: 3px; }
   .td-up b { font-weight: 600; color: var(--accent-dark); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .p-done-screen p svg { width: 1em; height: 1em; vertical-align: -0.136em; }
@@ -169,6 +169,8 @@ const exercisesPage = () => {
     told.push({ role: 'button', says: words(back.textContent), held: 'middle', whole: true, box: boxOf(back) });
     field('the field of the way back', back);
     write('the word on the way back', back, { beside: ['the field of the way back'] });
+    // Where the page is in the middle of the window a half of a point goes to the letters of one line or of another.
+    for (const thing of [...told, ...things]) if (thing.corners || thing.role) thing.exact = true;
     return { told, things };
   }
 
@@ -192,7 +194,7 @@ const exercisesPage = () => {
   things.push({ name: 'the sun', box: boxOf(sun), sign: true, over: true });
   if (one('.chips.sub')) chips(one('.chips.sub'));
 
-  const card = one('.td');
+  const card = one('.td'), before = [told.length, things.length];
   if (card) {
     // With two in it a line goes across its middle, from one edge to the other.
     const [, second] = card.querySelectorAll('.td-part');
@@ -216,7 +218,8 @@ const exercisesPage = () => {
       if (go) {
         const word = words(go.textContent), says = `${word} ${title}`;
         told.push({ role: 'button', says, written: word, held: 'right', whole: true, inside: true, box: boxOf(go) });
-        field(`the field of "${says}"`, go.firstChild);
+        // Under a finger it is a little smaller, or the whole part is that it lies in.
+        field(`the field of "${says}"`, go.firstChild, { pressed: go.matches(':active') || part.matches('.opens:active') });
         write(`the word on "${says}"`, go.firstChild, { beside: [things.at(-1).name] });
       } else {
         const tick = of('.qlog i');
@@ -235,6 +238,8 @@ const exercisesPage = () => {
       }
     }
   }
+
+  for (const own of [...told.slice(before[0]), ...things.slice(before[1])]) own.exact = true;
 
   for (const cell of one('.grid').children) {
     if (cell.classList.contains('group-head')) {

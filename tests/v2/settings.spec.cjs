@@ -226,7 +226,9 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, button(page, 'Check'));
   await says('Up to date · ' + build.release.version);
   await go(5000);
-  // While it looks, for as long as the server takes to answer, the button is pale and takes no tap.
+  await alike('the page once the app has looked for a newer build');
+  // While it looks, for as long as the server takes to answer, the button is pale and takes no tap. What stands below its line stays where it is.
+  const below = await row('Diagnostics').boundingBox();
   await page.evaluate(() => {
     const shell = globalThis.__exv2, look = shell.newer;
     shell.newer = () => new Promise(done => { globalThis.__answers = () => { shell.newer = look; done(look.call(shell)); }; });
@@ -234,7 +236,8 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, button(page, 'Check'));
   await go(5000);
   expect(await itself()).toMatchObject({ says: 'Checking…', pill: 'Check', idle: true });
-  await alike('the page while the app looks for a newer build');
+  expect(await row('Diagnostics').boundingBox()).toEqual(below);
+  await alike('the page while the app looks for one');
   await page.evaluate(() => globalThis.__answers());
   await says('Up to date · ' + build.release.version);
   await go(5000);
@@ -246,8 +249,6 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
   await go(450);
   expect(await launch(), 'the start page opens v2 from now on').toBe('1');
-  // The page was a line shorter while the app looked, and each of the two makes up for that in its own way.
-  await push(3000);
   await alike('the page with the switch on');
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
   await go(450);

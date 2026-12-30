@@ -878,6 +878,33 @@ test('the chips of a day that is open go on to a further line where the classic 
   await nothingWentWrong(page, seen);
 });
 
+test('since when something is logged and how many weeks in a row go over to a second line in the windows in which a browser breaks them', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(300_000);
+  const { same, alike, told, history, resize, drawnAnew, beside } = await bothHistories({ context, page, server, tmp }, { sessions: SESSIONS.slice(0, 12), changes: [] });
+  await history();
+  // The first width, from the narrowest phone on, at which the classic app's page has room for all of it in one line.
+  const turn = await beside.evaluate(() => {
+    const top = document.querySelector('.heat-top'), high = width => { document.body.style.width = width + 'px'; return top.getBoundingClientRect().height; };
+    let width = 320;
+    for (const two = high(width); high(width) === two; width++);
+    document.body.style.width = '';
+    return width;
+  });
+  expect(turn).toBeGreaterThan(330);
+  expect(turn).toBeLessThan(390);
+  for (const [width, lines] of [[turn - 2, 2], [turn + 1, 1]]) {
+    await resize(width, 900);
+    await drawnAnew();
+    await same(`in a window ${width} wide they stand on as many lines`, LIST, 2);
+    await alike(`in a window ${width} wide the calendar`, { only: thing => /calendar|Since|weeks/.test(thing.name) });
+    // A browser's lines are no whole number of points high, and what stands under them stands there in the app as well.
+    const [since, monday] = (await told()).filter(({ says }) => /^(Since .*|M)$/.test(says)).map(({ box: [, top] }) => top);
+    const should = await beside.evaluate(() => { const [since, monday] = ['.heat-top > span', '.heat-heads span:nth-child(2)'].map(which => document.querySelector(which).getBoundingClientRect().top); return monday - since; });
+    expect(Math.abs(monday - since - should), `under ${lines} of them the days of the week stand ${monday - since} further down, and should stand ${should}`).toBeLessThan(0.6);
+  }
+  await nothingWentWrong(page, seen);
+});
+
 // ————— in another language —————
 for (const { locale, says, own } of [
   { locale: 'pt-BR', says: 'as days, months and numbers are written there' },

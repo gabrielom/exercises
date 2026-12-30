@@ -14,7 +14,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
-const { realBuild, started, tab, tap, button, quiet, tileOf, fingersOn, countKindsOfDrawing } = require('./app.cjs');
+const { realBuild, started, tab, tap, button, quiet, tileOf, fingersOn, countKindsOfDrawing, listenForSound, sounds } = require('./app.cjs');
 const { bothApps, nothingWentWrong } = require('./beside.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 1194, height: 834 }, timezoneId: 'America/Sao_Paulo' });
@@ -33,7 +33,7 @@ const styles = `
   .find svg { display: block; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   .find-ask { flex: 0 0 54px; display: flex; align-items: center; gap: 13px; padding: 0 18px; color: var(--muted2); }
   .find-ask svg { flex: 0 0 auto; width: 19px; height: 19px; }
-  .find-ask input { flex: 1; min-width: 0; height: 54px; padding: 0; border: 0; outline: 0; background: none; font-size: 16px; color: var(--ink); }
+  .find-ask input { flex: 1; min-width: 0; height: 54px; padding: 0; border: 0; outline: 0; background: none; font-size: 16px; text-overflow: ellipsis; color: var(--ink); }
   .find-ask input::placeholder { color: var(--muted); opacity: 1; }
   .find-list { flex: 0 1 ${SHOWN + 1}px; min-height: 0; margin-bottom: 6px; padding: 6px 0; border-top: 1px solid var(--line); overflow: hidden; }
   .find-list p { padding-top: 18px; text-align: center; font-size: 14px; line-height: 20px; color: var(--muted2); }
@@ -162,6 +162,7 @@ const findPage = () => {
     }
   }
   for (const thing of things.slice(under)) thing.over = thing.find = true;
+  for (const own of [...told, ...things.slice(under)]) if (!own.shadow) own.exact = true;
   return { told, things };
 };
 
@@ -234,7 +235,7 @@ test('over the dimmed screen stands a card with a field, what there is to find a
 test.describe('in the dark', () => {
   test('on a desk, in a window that is just wide or not quite, on phones and lying on their side it has as much of the list as there is room for, and says what the keys do where there is any', async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
-    const both = await bothFind({ context, page, server, tmp }, { dark: true }), { says, alike, resize } = both, { named } = await toFind();
+    const both = await bothFind({ context, page, server, tmp }, { dark: true }), { beside, says, alike, resize } = both, { first, named } = await toFind(), itself = thing => !!thing.find;
     await page.keyboard.press('/');
     await page.keyboard.type('press');
     await page.keyboard.press('ArrowDown');
@@ -245,8 +246,21 @@ test.describe('in the dark', () => {
       await resize(width, height);
       // The classic app puts its page anew when the window changes.
       await says({ typed: 'press', lines: named('press'), chosen: 1 });
-      await alike(`${where}, ${width} by ${height}`, only && (thing => !!thing.find));
+      await alike(`${where}, ${width} by ${height}`, only && itself);
     }
+    // In a window that has become lower the chosen line is on the screen still, at the foot of the list.
+    await resize(1194, 834);
+    for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowDown');
+    await resize(932, 494);
+    await says({ typed: 'press', lines: named('press'), chosen: 6 });
+    const room = await beside.evaluate(() => document.querySelector('.find-list').getBoundingClientRect().height - 1 - 12);
+    await says({ typed: 'press', lines: named('press'), chosen: 6, down: 7 * LINE - room });
+    await alike('the seventh line is chosen, and the window has become lower', itself);
+    // What the field asks for is longer than it is on the smallest phone.
+    await resize(320, 568);
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace');
+    await says({ lines: first });
+    await alike('with nothing typed on the smallest phone', itself);
     await nothingWentWrong(page, seen);
   });
 });
@@ -265,7 +279,9 @@ for (const { where, pixels, width, height } of [
     if (pixels === 3) await alike('on a phone with a fine screen');
     else await same('all of it stands nearly where it is to', 8, 3);
     const { x, y, width, height } = await beside.locator('.find-line').nth(2).boundingBox();
+    // One that is not quite still. It is the mouse that chooses by being moved.
     await finger.down(1, x + width / 2, y + height / 2);
+    await finger.move(1, x + width / 2 + 2, y + height / 2 + 2);
     await says({ typed: 'press', lines: named('press'), under: 2 });
     if (pixels === 3) await alike('the third line under a finger');
     else await go(450);
@@ -333,6 +349,7 @@ test('"/" brings it on over every screen, and the command key with K does too. I
   const card = await list(page).boundingBox();
   for (const [right, down, on] of [[27, 27, 'on the magnifying glass'], [card.width - 30, card.height - 12, 'beside the keys']]) {
     await page.mouse.click(card.x + right, card.y + down);
+    await expect(field(page), `after a click ${on} the canvas has the keyboard`).not.toBeFocused();
     await page.keyboard.type('ca');
     await expect(field(page), `typed after a click ${on}`).toHaveValue(/ca$/);
   }
@@ -354,11 +371,7 @@ test('"/" brings it on over every screen, and the command key with K does too. I
 
 test('what is typed in one breath with the key that opened it is all there. Enter goes to the line that is chosen, and Back leads from there to the screen before', async ({ page, server, seen, tmp }) => {
   test.setTimeout(120_000);
-  await page.addInitScript(() => {
-    const Sound = globalThis.AudioContext;
-    globalThis.__sounds = [];
-    globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
-  });
+  await listenForSound(page);
   await theApp(page, server, tmp);
   // Five keys in one turn of the page, before anything of it is drawn. The field gets what the app has taken, and what is typed next goes on behind it.
   await page.evaluate(() => { for (const key of '/calf') document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); });
@@ -370,10 +383,20 @@ test('what is typed in one breath with the key that opened it is all there. Ente
   // Its field is the browser's own, with all that this one does by itself.
   await page.keyboard.press('Control+a');
   await page.keyboard.type('serie b');
-  await expect.poll(() => lines(page), 'typed without the accent').toContain('Série B · Gym · legs & core');
+  await expect.poll(() => lines(page).then(([one]) => one), 'typed without the accent').toBe('Série B · Gym · legs & core');
+  for (let i = 0; i < 7; i++) await page.keyboard.press('Backspace');
+  await expect.poll(() => lines(page).then(([one]) => one), 'with nothing typed the list begins at its top, though what was its first line is still in it').toBe('Today · Série A');
+  await page.keyboard.type('serie b');
+  await expect.poll(() => lines(page).then(([one]) => one)).toBe('Série B · Gym · legs & core');
+  // After a click on the card the canvas has the keyboard, and Enter leads on from there as well.
+  const card = await list(page).boundingBox();
+  await page.mouse.click(card.x + 27, card.y + 27);
+  await expect(field(page)).not.toBeFocused();
+  expect(await sounds(page)).toEqual([]);
   await page.keyboard.press('Enter');
   await goes(page, 'Enter');
   await expect(tab(page, 'Série B'), 'it has led to that série').toHaveAttribute('aria-selected', 'true');
+  await expect.poll(() => sounds(page), 'a touch that can lead to a countdown wakes the sound that ends it').toEqual(['running']);
 
   // As fast as the test's keyboard types, and an exercise at its end.
   await page.keyboard.type('/panturrilha uni');
@@ -382,18 +405,33 @@ test('what is typed in one breath with the key that opened it is all there. Ente
   await page.keyboard.press('Enter');
   await expect(title(page)).toHaveText('Single-leg Calf Raise');
   await expect(list(page)).toHaveCount(0);
-  await expect.poll(() => page.evaluate(() => globalThis.__sounds.map(sound => sound.state)), 'Enter has woken the sound, for a countdown that ends by itself').toEqual(['running']);
   await page.goBack();
   await expect(title(page).filter({ hasText: 'Single-leg Calf Raise' }), 'Back closes the exercise').toHaveCount(0);
   await expect(tab(page, 'Série B'), 'and what was there before is there').toHaveAttribute('aria-selected', 'true');
   await expect(list(page)).toHaveCount(0);
+
+  // An Enter that is held since before the list came on is none for it.
+  await page.keyboard.down('Enter');
+  await page.keyboard.press('/');
+  await comes(page, 'while Enter is held');
+  await page.keyboard.down('Enter');
+  await page.keyboard.type('calf ra');
+  await expect(field(page), 'the list is still there').toHaveValue('calf ra');
+  await page.keyboard.up('Enter');
+  // Below its two lines the mouse chooses none.
+  await expect.poll(() => lines(page).then(found => found.length)).toBe(2);
+  const { x, y } = await list(page).getByRole('button').first().boundingBox();
+  for (const right of [200, 203]) await page.mouse.move(x + right, y + 3.5 * LINE);
+  await page.keyboard.press('Enter');
+  await expect(title(page), 'Enter leads to the first').toHaveText('Calf Raise');
   await nothingWentWrong(page, seen);
 });
 
 test('the mouse chooses the line that it is moved over, and one that rests chooses none. The wheel goes through the list, and a click leads where the line leads', async ({ page, server, seen, tmp }) => {
   test.setTimeout(120_000);
+  await listenForSound(page);
   await theApp(page, server, tmp);
-  const { first, named } = await toFind(), names = typed => named(typed).map(([name]) => name), found = names('press');
+  const { named } = await toFind(), names = typed => named(typed).map(([name]) => name), found = names('press');
   // The mouse rests where the third line will come on.
   await page.mouse.move(700, 44 + 95 + 55 + 6 + 2.5 * LINE);
   await page.keyboard.press('/');
@@ -403,6 +441,12 @@ test('the mouse chooses the line that it is moved over, and one that rests choos
   await expect.poll(() => chosen(page), 'the lines are others, and the mouse has not moved').toBe(found[0]);
   await page.mouse.move(702, 44 + 95 + 55 + 6 + 2.5 * LINE);
   await expect.poll(() => chosen(page)).toBe(found[2]);
+  // Each line goes to its last point. Of the eighth a half shows, and the mouse chooses it there without the list moving under it: the next one that it is moved to is where it was.
+  const { y } = await list(page).getByRole('button').first().boundingBox();
+  for (const [at, is] of [[4 - 3 / LINE, 3], [7.25, 7], [6.5, 6], [2.5, 2]]) {
+    await page.mouse.move(702, y + at * LINE);
+    await expect.poll(() => chosen(page), `the mouse is ${at} lines down`).toBe(found[is]);
+  }
   // By two lines and a half: on a screen with two pixels to a point the test browser tells a page of half of what a test turns (`push` in beside.cjs).
   await page.mouse.wheel(0, 2 * 2.5 * LINE);
   await expect.poll(() => lines(page).then(([one]) => one), 'the wheel has moved the list by two lines').toContain(found[2]);
@@ -414,8 +458,10 @@ test('the mouse chooses the line that it is moved over, and one that rests choos
   for (let i = 0; i < 9; i++) await page.keyboard.press('ArrowUp');
   await expect.poll(() => chosen(page)).toBe(found[2]);
   await expect.poll(top, 'all of it shows, under the line below the field').toBeCloseTo(1 + 54 + 1 + 6, 0);
+  expect(await sounds(page)).toEqual([]);
   await tap(page, list(page).getByRole('button', { name: new RegExp('^' + found[3]) }));
   await expect(title(page)).toHaveText(found[3]);
+  await expect.poll(() => sounds(page), 'a tap that can lead to a countdown wakes the sound that ends it').toEqual(['running']);
   await tap(page, button(page, 'Close'));
 
   // To a screen, to a view, and into a série of the routine, which begins. What is told follows what is drawn by a moment, so the test waits until the line is told where it stands now.

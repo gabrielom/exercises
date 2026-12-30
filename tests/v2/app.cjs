@@ -455,6 +455,16 @@ const classicColour = async (beside, name) => rgb(await beside.evaluate(name => 
   return colour;
 }, name));
 
+// What the page makes sound with, and whether it runs. A browser lets a page
+// start that inside a touch and at no other time, so the app gets it ready at
+// every touch that can lead to a chime.
+const listenForSound = page => page.addInitScript(() => {
+  const Sound = globalThis.AudioContext;
+  globalThis.__sounds = [];
+  globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
+});
+const sounds = page => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
+
 // The browser's trail as the page sees it: how deep the entry says it is that
 // the page stands on, which entry of the trail that is (Chromium lists them),
 // and each entry the page has made so far, with the event that the browser
@@ -492,5 +502,5 @@ module.exports = {
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
   classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn,
-  classicColour, inTheAppsFont, everythingTold, stopTheClock, trailOf, watchTheTrail,
+  classicColour, inTheAppsFont, everythingTold, stopTheClock, listenForSound, sounds, trailOf, watchTheTrail,
 };

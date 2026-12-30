@@ -124,22 +124,30 @@ test('the mark of an exercise that is ticked grows into its place with its check
   }
   for (const [at, picture] of looks.entries()) expect.soft(differ(before, picture, around(box, 1), bar, words, foot), `frame ${at + 1}: nothing else on the screen has changed`).toBe('nothing');
 
-  // A second one is ticked while the first still grows.
+  // Taken back, at rest or while it still grows, the mark is as it was at once.
   await onAFrame();
   await tap(page, button(page, `Undo today’s set of ${one}`));
-  const undone = await look();
-  expect(differ(before, undone, bar, words, foot), 'taken back, the mark is as it was at once').toBe('nothing');
+  expect(differ(before, await look(), bar, words, foot), 'taken back at rest').toBe('nothing');
   await go(6000);
+  await onAFrame();
+  await tap(page, button(page, 'Quick-log ' + one));
+  expect(markOf(await look(3), box, accent, scale)[0], 'it is on its way').toBeLessThan(24);
+  // A screen reader is told of what it is by now only a moment later.
+  await page.mouse.click(...middleOf(box));
+  expect(differ(before, await look(), bar, words, foot), 'taken back while it grows').toBe('nothing');
+  await go(6000);
+
+  // A second one is ticked while the first still grows. The first has arrived with that, and the second goes all of its own way.
   const second = await tick('Quick-log ' + other);
   await onAFrame();
   await tap(page, button(page, 'Quick-log ' + one));
-  await look(3);
+  await look(10);
   await tap(page, button(page, 'Quick-log ' + other));
-  const both = await look();
-  expect(markOf(both, box, accent, scale)[0], 'the first is as large as it gets').toBeCloseTo(26, 0);
-  expect(markOf(both, second, accent, scale)[0], 'and the second begins').toBeCloseTo(26 * 0.45, 0);
-  await go(400);
-  expect(markOf(await look(0), second, accent, scale)[0]).toBeCloseTo(26, 0);
+  for (let frame = 1; frame <= 16; frame++) {
+    const picture = await look(), [first] = markOf(picture, box, accent, scale), [width] = markOf(picture, second, accent, scale), should = 26 * (0.45 + 0.55 * await along(GROWS, (frame - 1) * FRAME));
+    expect.soft(Math.abs(first - 26), `frame ${frame} of the second: the first is ${first.toFixed(1)} wide, as wide as it stays`).toBeLessThan(0.7);
+    expect.soft(Math.abs(width - should), `frame ${frame} of the second: it is ${width.toFixed(1)} wide, and should be ${should.toFixed(1)}`).toBeLessThan(0.7);
+  }
   await nothingWentWrong(page, seen);
 });
 

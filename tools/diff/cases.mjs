@@ -4183,7 +4183,12 @@ async function answerStep(rec, r, env) {
   });
 }
 
-/** What is typed or pasted into the field: a token, another device's setup code, or something that is neither. */
+/**
+ * What is typed or pasted into the field: a token, another device's setup
+ * code, or something that is neither. A code that begins with "exsync2:" is
+ * none of them: v2 has a use for it of its own (docs/rewrite/M10.md), where
+ * the classic app would ask GitHub about it as about any text.
+ */
 function someTyped(rec, r) {
   const { github } = rec;
   const code = (t, g) => `exsync1:${btoa(JSON.stringify({ t, g }))}`;
@@ -4194,7 +4199,7 @@ function someTyped(rec, r) {
     [2, 'ghp_neitherIsThis0123456789'], [1.5, code('ghp_neitherIsThis0123456789', known[0] ?? 'g1')], [1.5, code(github.token, 'gone')],
     [1.5, r.pick(['', ' ', '\n', '\u00a0'])],
     [2.5, r.pick([good.slice(0, -r.between(1, 9)), 'exsync1:', 'exsync1:%%%', `exsync1:${btoa('no JSON')}`, `exsync1:${btoa('null')}`])],
-    [1.5, r.pick([`exsync1:${btoa('5')}`, `exsync1:${btoa('{"t":"ghp_notARealToken"}')}`, `exsync1:${btoa('{"g":"g1"}')}`, code('', 'g1'), 'exsync2:eyJ0IjoxfQ=='])],
+    [1.5, r.pick([`exsync1:${btoa('5')}`, `exsync1:${btoa('{"t":"ghp_notARealToken"}')}`, `exsync1:${btoa('{"g":"g1"}')}`, code('', 'g1'), 'exsync9:eyJ0IjoxfQ=='])],
   ]);
   // Pasted with a line break or a blank around it.
   return r.chance(0.2) ? r.pick(['\n', ' ', '\t', '']) + typed + r.pick(['\n', ' ', '\r\n', '']) : typed;

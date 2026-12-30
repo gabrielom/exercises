@@ -19,6 +19,8 @@ The app's own code: v2/app/app.*
     Project: A
     AndroidX (annotation, collection, lifecycle, saved state, navigation
     event), by The Android Open Source Project: A
+    The pictures of setup codes are worked out in the way of the QR Code
+    generator library, by Project Nayuki: J
 
 The code that draws: v2/app/skiko.*
     Skiko, by JetBrains: A
@@ -33,6 +35,9 @@ The code that draws: v2/app/skiko.*
 The small module that Diagnostics measures: v2/logic/*
     Kotlin's standard library, as above, kotlinx.coroutines,
     kotlinx.serialization and kotlinx-browser: A
+
+What signs for the relays: v2/vendor/*
+    noble-secp256k1 3.3.0, by Paul Miller, as its author publishes it: J
 
 The letters: v2/fonts/*
     Inter 4.0, by The Inter Project Authors, cut down to the characters that
@@ -1524,7 +1529,8 @@ Copyright notice:
 
 
 ==============================================================================
-J. The MIT licence: Expat, Brotli, Emscripten, musl
+J. The MIT licence: Expat, Brotli, Emscripten, musl, noble-secp256k1,
+   the QR Code generator library
 ==============================================================================
 
 Expat
@@ -1542,6 +1548,13 @@ Copyright © 2005-2020 Rich Felker, et al.
 and for the mathematics in it: Copyright © 1993,2004 Sun Microsystems,
 2003-2011 David Schultz, 2003-2009 Steven G. Kargl, 2003-2009 Bruce D. Evans,
 2008 Stephen L. Moshier, 2017-2018 Arm Limited
+
+noble-secp256k1
+Copyright (c) 2019 Paul Miller (https://paulmillr.com)
+
+QR Code generator library
+Copyright (c) Project Nayuki
+https://www.nayuki.io/page/qr-code-generator-library
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -42,9 +42,13 @@ class Settings(
     private val host: Host = NoHost,
     /** Nothing is going on that a new start would take away ([App.quiet]). */
     private val quiet: () -> Boolean = { true },
+    private val relaySync: RelaySync = RelaySync(store, clock),
 ) {
     /** What is being asked before something is taken away. It lies over everything else. */
     val questions = Questions()
+
+    /** Sync through relays: its card, which stands under the one for the gist, and what its buttons do. */
+    val relays = RelaySettings(relaySync, ::devices, ::ago, toast, clipboard, questions, host.address) { page() != null }
 
     /** The setup code is on the page, until it is hidden again or another page of the History screen is drawn ([left]). */
     private var codeShown = false
@@ -68,7 +72,7 @@ class Settings(
     val work: StateFlow<SyncWork?> get() = working
 
     /** Something is under way that a new start of the app would take away: a question is open, a file is being chosen, or GitHub is being asked. */
-    val busy: Boolean get() = questions.state.value != null || choosing || working.value != null
+    val busy: Boolean get() = questions.state.value != null || choosing || working.value != null || relays.busy
 
     /** What a tap can reach: the page, unless a question lies over it. */
     private fun page(): SettingsPage? = if (questions.state.value == null) shown() else null
@@ -134,20 +138,22 @@ class Settings(
      * can be read from it.
      *
      * On a device that syncs the gist is asked before it, so that the
-     * records that only another device has go as well, and told after it.
+     * records that only another device has go as well, and told after it. The
+     * same goes for the relays.
      */
     fun resetWeights() {
         if (page() == null || working.value != null) return
-        questions.ask(Question(CLEAR_WEIGHTS, yes = "Clear", note = weightsNote.takeUnless { sync.connected }) {
+        val note = if (relaySync.connected) RELAYS_TOO else weightsNote.takeUnless { sync.connected }
+        questions.ask(Question(CLEAR_WEIGHTS, yes = "Clear", note = note) {
             toast.say("Clearing…")
-            if (sync.connected) {
+            if (sync.connected || relaySync.connected) {
                 working.value = SyncWork.CLEARING
                 // Whatever comes of the first sync, what is here is cleared. The second one sends the deletions.
-                sync.syncNow {
+                syncAll {
                     val n = store.clearWeightChanges()
-                    sync.syncNow { told ->
+                    syncAll { why ->
                         working.value = null
-                        cleared(n, told)
+                        cleared(n, why)
                     }
                 }
             } else {
@@ -156,10 +162,17 @@ class Settings(
         })
     }
 
-    private fun cleared(n: Int, told: SyncResult? = null) {
+    /** Syncs through the gist and then through the relays, or through the one that this device syncs with. What went wrong first is said, with where it did. */
+    private fun syncAll(done: (why: String?) -> Unit) {
+        fun why(what: String, came: SyncResult) = (came as? SyncResult.Failed)?.let { "$what did not update: ${it.why}" }
+        fun relays(before: String?) = if (relaySync.connected) relaySync.syncNow { done(before ?: why("the relays", it)) } else done(before)
+        if (sync.connected) sync.syncNow { relays(why("the gist", it)) } else relays(null)
+    }
+
+    private fun cleared(n: Int, why: String? = null) {
         toast.say(
             when {
-                told is SyncResult.Failed -> "Cleared here, but the gist did not update: ${told.why}"
+                why != null -> "Cleared here, but $why"
                 n > 0 -> "Cleared $n recorded weight change" + if (n == 1) "" else "s"
                 else -> "Nothing to clear"
             },
@@ -188,9 +201,15 @@ class Settings(
 
     // ————— sync —————
 
-    /** "Connect", with what was typed or pasted into the field: a token, or another device's setup code ([GistSync.connect]). */
+    /**
+     * "Connect" and "Join", with what was typed or pasted into the field: a
+     * token, or another device's setup code ([GistSync.connect]). A code for
+     * the relays goes to them ([RelaySync.join]), whichever field it was
+     * pasted into.
+     */
     fun connect(text: String) {
-        if (page()?.sync is SyncSetup && working.value == null) connect(text, SyncWork.CONNECTING)
+        if (relays.takes(text)) relays.join(text)
+        else if (page()?.sync is SyncSetup && working.value == null) connect(text, SyncWork.CONNECTING)
     }
 
     /**
@@ -381,11 +400,13 @@ class Settings(
     /** The History screen draws another page. The setup code never waits on this one behind the user's back. */
     internal fun left() {
         codeShown = false
+        relays.left()
     }
 
     internal fun draw(): SettingsPage {
         val sets = store.log().size
         val chosen = theme.current()
+        relays.tell()
         return SettingsPage(
             sync = card(),
             sets = language.number(sets.toDouble()) + if (sets == 1) " set" else " sets",
@@ -399,11 +420,13 @@ class Settings(
         if (!sync.connected) return SyncSetup(classicSyncs = classicCode() != null)
         return SyncStatus(
             synced = ago(sync.lastSync()),
-            devices = sync.devices().map { d -> SyncedDevice(Js.str(d["label"]), ago(d["seen"]), self = Js.truthy(d["self"])) },
+            devices = devices(),
             gist = Js.str(sync.gist()).take(7),
             code = if (codeShown) sync.setupCode() else null,
         )
     }
+
+    private fun devices(): List<SyncedDevice> = sync.devices().map { d -> SyncedDevice(Js.str(d["label"]), ago(d["seen"]), self = Js.truthy(d["self"])) }
 
     /** How long ago a moment was: "never", "just now", "3 min ago", "20 h ago", and from a day on which day it was. The classic app's agoLabel. */
     private fun ago(then: JsonValue?): String {
@@ -430,6 +453,7 @@ class Settings(
         const val CLEAR_WEIGHTS = "Clear every recorded weight change, on this device and in the gist?\n\nLogged sets are kept, so changes visible from your training history stay."
         const val DELETE_ALL = "Delete all logged sets and preferences on this device?"
         const val DISCONNECT = "Disconnect sync on this device? The gist and other devices keep their data."
+        const val RELAYS_TOO = "The devices that sync through the relays clear theirs with it."
         const val CLASSIC_LEFT = "The classic app does not sync any more"
         const val CHECKING = "Checking…"
     }

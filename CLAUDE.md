@@ -960,6 +960,46 @@ Ten more, learned in milestone 9:
 - A change to `shell/boot.js` is tried with the platform module's tests as
   well (`host.spec.cjs`): one of them reads a function out of that file.
 
+Ten more, learned in milestone 10:
+
+- What lies at a relay is a format (`RelayFormat.kt`, `RelayParts.kt`): the
+  three keys, the names, the cut by month and year, the encryption, the setup
+  code. Every device has to do it alike, and a device may run an older build.
+  What is new in it gets a new number, and the old one is still read.
+- No real relay is asked anything, by a test or by hand, before the owner has
+  said so: it publishes something. A test brings its own relays (`FakeRelays`
+  in the core's tests, `tests/relay.cjs` for a browser).
+- The secret that the devices share is in the stored connection (`relays`) and
+  in the setup code with its link and its picture, and nowhere else: in no
+  message, no report, no backup, and in no address that goes to a server.
+  Whoever has it can read and change everything, for good. So a link only puts
+  a code into its field, and joining takes a tap.
+- A text with `exsync2:` in it never goes to GitHub, whichever field it comes
+  in and whether or not the build has a way to relays (`RelaySettings.takes`).
+- A visit to a relay waits in one place (`wait` in `RelaySync.kt`), which asks
+  before and after whether the line is still there and the connection still the
+  same one. Whatever a visit comes to wait for goes through it. Nothing in it
+  sleeps: `dueAt` names the moment at which it wants a tick.
+- A relay has everything when it holds each part with the mark that the part
+  has here (`RelayContent.mark`). A new field of the data needs its stamp in
+  `RelayContent`: without one a change of it never goes out, and what comes in
+  is taken for nothing new.
+- Relays answer in more ways than the papers say. A habit that is met on a
+  real one goes into `FakeRelays` as a switch of its own and gets its test in
+  `RelayVisitTest`. What a relay says of itself reaches the screen only through
+  `words`.
+- What the gist brings goes to the relays and the other way round (`brought`
+  in `GistSync` and `RelaySync`). Neither knows the other, and `App` ties them
+  together.
+- `shell/vendor/` holds other people's code to the byte as they publish it.
+  Nobody edits it. A new version comes with a look at what has changed in it,
+  its licence in `THIRD-PARTY.txt`, and `v2/relays.spec` run against it.
+- The page's policy decides whether there is a way to relays at all
+  (`BrowserSockets.mayCall`), and a build whose policy names none says nothing
+  of them. In a test the policy names the test's own relays (`mayAsk` for the
+  probe's page, `shellThatMayAsk` for a release). A page that was opened before
+  keeps the policy it came with.
+
 ## Building v2
 
 ```
@@ -1047,7 +1087,7 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform network host
+playwright test -c tests --project chromium platform network host relays
 ```
 
 `tests/v2/real.spec.cjs`, `routine.spec.cjs`, `keys.spec.cjs`,
@@ -1077,6 +1117,7 @@ These measure and judge nothing. Their numbers are quoted in
 node tests/measure-chromium.cjs                           # starts, memory, compile times (needs the server above)
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
 node tests/chromium-touch.cjs                             # what Chromium does with a finger, with an empty page and no server
+node tests/direct.cjs                                     # two pages connected with no relay in between, with a server of its own
 node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```

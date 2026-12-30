@@ -192,6 +192,78 @@ object NoNetwork : Network {
 }
 
 /**
+ * Lines to servers that stay open, over which texts go both ways: WebSockets.
+ * Relays are spoken to over one ([RelaySync]). Which servers a page may call
+ * is the shell's to say, as for the [Network].
+ */
+interface Sockets {
+    /**
+     * Calls a server. What comes of it is told later, and never while this
+     * is still being asked: that the line is open, each text that is heard,
+     * and that it is closed, with the reason in a few words. After that, or
+     * after [Socket.close], nothing more is told.
+     *
+     * No time limit is kept here. Whoever calls knows what it waits for.
+     */
+    fun open(address: String, opened: () -> Unit, heard: (text: String) -> Unit, closed: (why: String) -> Unit): Socket
+}
+
+/** One line that was asked for. */
+interface Socket {
+    /** Sends a text, once the line is open. */
+    fun send(text: String)
+
+    /** Hangs up, whatever state the line is in. */
+    fun close()
+}
+
+/** For an app that was handed no such lines. */
+object NoSockets : Sockets {
+    override fun open(address: String, opened: () -> Unit, heard: (text: String) -> Unit, closed: (why: String) -> Unit): Socket = object : Socket {
+        override fun send(text: String) {}
+        override fun close() {}
+    }
+}
+
+/**
+ * What sync through relays needs of cryptography, but for the hashes, which
+ * the core works out itself ([Sha256]). Each answer can come later, and is
+ * null where the device cannot do what it was asked.
+ */
+interface Secrets {
+    /** So many bytes that nobody can guess. */
+    fun random(count: Int): ByteArray?
+
+    /**
+     * Packs bytes (DEFLATE without a header, RFC 1951) and encrypts them
+     * (AES in GCM mode, with a key of 32 bytes and the mark of 16 bytes at
+     * the end by which a change is found out).
+     *
+     * @param once twelve bytes that this key has never been used with before
+     * @param about what the result is bound to: it opens with the same and with nothing else
+     */
+    fun seal(plain: ByteArray, key: ByteArray, once: ByteArray, about: ByteArray, done: (ByteArray?) -> Unit)
+
+    /** The way back. Null as well for what was not sealed with this key, was changed, or is bound to something else. */
+    fun open(sealed: ByteArray, key: ByteArray, once: ByteArray, about: ByteArray, done: (ByteArray?) -> Unit)
+
+    /** The public half of a key that signs: 32 bytes (BIP-340). */
+    fun publicKey(key: ByteArray, done: (ByteArray?) -> Unit)
+
+    /** The signature of a hash: 64 bytes (BIP-340). */
+    fun sign(hash: ByteArray, key: ByteArray, done: (ByteArray?) -> Unit)
+}
+
+/** For an app that was handed none. */
+object NoSecrets : Secrets {
+    override fun random(count: Int): ByteArray? = null
+    override fun seal(plain: ByteArray, key: ByteArray, once: ByteArray, about: ByteArray, done: (ByteArray?) -> Unit) = done(null)
+    override fun open(sealed: ByteArray, key: ByteArray, once: ByteArray, about: ByteArray, done: (ByteArray?) -> Unit) = done(null)
+    override fun publicKey(key: ByteArray, done: (ByteArray?) -> Unit) = done(null)
+    override fun sign(hash: ByteArray, key: ByteArray, done: (ByteArray?) -> Unit) = done(null)
+}
+
+/**
  * The trail of entries that a browser keeps for a page, and that its Back
  * button walks. Each entry can be told how deep the app was when the entry
  * was made: how many things lay over its screens. An entry that was told
@@ -265,6 +337,9 @@ interface Host {
 
     /** What tells the running build from every other: "c2abc9bddfe7". Empty where nobody says so. */
     val build: String
+
+    /** Where the app is, without what stands behind a #: "https://example.org/exercises/v2/". Empty where nobody says so. A link into the app begins with it ([Places]). */
+    val address: String get() = ""
 
     /** What came of the last look for a newer build, or null: there was none since the start. */
     fun looked(): Look?

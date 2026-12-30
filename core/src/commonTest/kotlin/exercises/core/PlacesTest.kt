@@ -56,7 +56,13 @@ class PlacesTest {
             "history" to { assertIs<LogPage>(it.history.page.value) },
             "day-2026-12-25" to { assertEquals("2026-12-25", (it.history.page.value as LogPage).goTo) },
             "settings" to { assertIs<SettingsPage>(it.history.page.value) },
+            "exsync2:xbkzGAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.a.example,b.example/x,ws://localhost:7447" to {
+                assertIs<SettingsPage>(it.history.page.value)
+                assertEquals("exsync2:xbkzGAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8.a.example,b.example/x,ws://localhost:7447", assertIs<RelaySetup>(it.settings.relays.card.value).brought)
+            },
         )
+        rig.sockets = FakeRelays(rig.clock)
+        rig.secrets = ToySecrets("a")
         for ((link, holds) in leads) for (written in listOf(link, "#$link")) for (tab in Screens.TABS) {
             val app = app()
             app.screens.show(tab)

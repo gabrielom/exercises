@@ -14,6 +14,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -361,6 +362,110 @@ class TakeoverTest {
             assertNull(rig.theirs("sync"), none)
             assertEquals(listOf("pull-up"), exercises(app.store), none)
             assertEquals(emptySet(), rig.left(), none)
+        }
+    }
+
+    /** A device whose preview syncs through relays. The classic app knows of none, and has a set and a weight change of its own. */
+    private fun throughRelays(net: FakeRelays): AppRig = AppRig().apply {
+        sockets = net
+        secrets = ToySecrets("a")
+        classic.logSet(set("pull-up"))
+        clock.advance(1_000)
+        Rules(classic, playerFx, Toast()).setWeight(weighted(), JsonNumber(weighted().weight!! + 1))
+        clock.advance(1_000)
+        val preview = start()
+        openSettings(preview)
+        preview.settings.relays.start()
+        net.arriveAll()
+        assertTrue(preview.relays.connected)
+        clock.advance(1_000)
+    }
+
+    @Test fun theRelaysOfThePreviewAreTheAppsAndWhatWasDeletedThereIsDeletedHere() {
+        val clock = AppRig().clock
+        val net = FakeRelays(clock, *RelaySync.PROPOSED.toTypedArray())
+        val rig = throughRelays(net)
+        val preview = rig.start()
+        preview.store.deleteEntries(of("pull-up"))
+        preview.store.clearWeightChanges()
+        rig.clock.advance(1_000)
+        preview.store.logSet(set("dip"))
+        val connection = rig.mine("relays")
+        val calls = net[RelaySync.PROPOSED[0]].calls
+
+        val app = rig.live()
+
+        assertEquals(connection, rig.theirs("relays"))
+        assertTrue(app.relays.connected)
+        assertFalse(app.sync.connected)
+        assertEquals(listOf("dip"), exercises(app.store))
+        assertTrue(app.store.liveWeightLog().isEmpty())
+        assertEquals(emptySet(), rig.left())
+        assertNull(app.trouble())
+        assertEquals(calls, net[RelaySync.PROPOSED[0]].calls, "nobody is asked before the app's own sync")
+        assertEquals(rig.clock.now + GistSync.AFTER_A_START_MS, app.relays.dueAt.value)
+        // And another device hears of it under the app's own name. The preview's is still on the list, as with the gist.
+        rig.clock.advance(GistSync.AFTER_A_START_MS)
+        app.tick()
+        net.arriveAll()
+        val other = AppRig("iPhone", "dev-2").apply {
+            sockets = net
+            secrets = ToySecrets("b")
+            this.clock.advance(rig.clock.now - this.clock.now)
+        }
+        val phone = other.start()
+        openSettings(phone)
+        phone.settings.connect(app.relays.setupCode()!!)
+        net.arriveAll()
+        assertEquals(listOf("dip"), exercises(phone.store))
+        assertEquals(setOf("iPhone v2", "Mac", "Mac v2"), assertIs<RelayStatus>(phone.settings.relays.card.value).devices.map { it.name }.toSet())
+    }
+
+    @Test fun ofTheTwoConnectionsEachGoesWithItsOwn() {
+        // The classic app syncs with a gist that the preview has not joined, and the preview through relays.
+        val net = FakeRelays(AppRig().clock, *RelaySync.PROPOSED.toTypedArray())
+        val rig = throughRelays(net)
+        rig.network = FakeGitHub()
+        rig.connect("g1")
+        rig.start().store.deleteEntries(of("pull-up"))
+        val gist = rig.theirs("sync")
+        val relays = rig.mine("relays")
+        val app = rig.live()
+        assertEquals(gist, rig.theirs("sync"))
+        assertEquals(relays, rig.theirs("relays"))
+        assertTrue(app.sync.connected && app.relays.connected)
+        assertEquals(emptyList(), exercises(app.store), "deleted on every device that syncs through the relays")
+        assertEquals(emptySet(), rig.left())
+    }
+
+    @Test fun theRelaysWaitForWhatHasNotGoneThroughAsWell() {
+        val net = FakeRelays(AppRig().clock, *RelaySync.PROPOSED.toTypedArray())
+        val rig = throughRelays(net)
+        val preview = rig.start()
+        preview.store.deleteEntries(of("pull-up"))
+        preview.store.logSet(set("dip"))
+        rig.roomy.full = { it == "exercises.log" }
+        var app = rig.live()
+        assertFalse(app.relays.connected)
+        assertEquals(listOf("pull-up"), exercises(app.store))
+        assertTrue("relays" in rig.left() && "log" in rig.left())
+        rig.roomy.full = { it == "exercises.relays" }
+        app = rig.live()
+        assertEquals(listOf("dip"), exercises(app.store))
+        assertEquals("the app's \"relays\" could not be stored", app.trouble())
+        assertTrue("relays" in rig.left() && "log" !in rig.left())
+        rig.roomy.full = { false }
+        app = rig.live()
+        assertTrue(app.relays.connected)
+        assertEquals(emptySet(), rig.left())
+        // What is no connection is not taken.
+        for (none in listOf("null", "{}", "{\"secret\":\"\"}", "7", "not JSON")) {
+            val another = AppRig()
+            another.start()
+            another.under.map[Preview.DATA_PREFIX + "relays"] = none
+            another.live()
+            assertNull(another.theirs("relays"), none)
+            assertEquals(emptySet(), another.left(), none)
         }
     }
 

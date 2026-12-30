@@ -18,6 +18,7 @@ class Places internal constructor(
     private val history: HistoryEngine,
     private val today: Today,
     private val free: () -> Boolean,
+    private val relays: RelaySettings,
 ) {
     companion object {
         /**
@@ -30,6 +31,7 @@ class Places internal constructor(
         const val CORPO = "corpo-"
         const val DAY = "day-"
         const val SETTINGS = "settings"
+        const val INVITE = RelayCode.BEGINS
     }
 
     /** One of the three screens, as a tap on its tab brings it on. */
@@ -92,7 +94,9 @@ class Places internal constructor(
      * "day-2026-12-25" is one day of History, and "today", "exercises",
      * "routine", "history" and "settings" are what they say. "corpo-psoas"
      * is the Routine screen, where that série waits with its button: a link
-     * starts no half hour of holds.
+     * starts no half hour of holds. "exsync2:…" is another device's setup
+     * code, which stands in its field in Settings then and waits for a tap
+     * ([RelaySettings.bring]).
      *
      * True if it was followed. It is not if it leads nowhere, and not while
      * something is open or running.
@@ -105,6 +109,7 @@ class Places internal constructor(
             to == Screens.TODAY -> today()
             to in Screens.TABS -> screen(to)
             to == SETTINGS -> settings()
+            to.startsWith(INVITE) -> return invited(to)
             to in Catalog.categories -> category(to)
             to.startsWith(EXERCISE) && Catalog.byId(to.removePrefix(EXERCISE)) != null -> exercise(to.removePrefix(EXERCISE), tapped = false)
             to.startsWith(CORPO) && Catalog.routine.seriesById(to.removePrefix(CORPO)) != null -> screen(Screens.ROUTINE)
@@ -113,6 +118,13 @@ class Places internal constructor(
             else -> return false
         }
         return true
+    }
+
+    private fun invited(code: String): Boolean {
+        // Settings first: whatever stood in the field goes when they come on.
+        if (!relays.possible) return false
+        settings()
+        return relays.bring(code)
     }
 
     private val ISO_DAY = Regex("\\d{4}-\\d{2}-\\d{2}")

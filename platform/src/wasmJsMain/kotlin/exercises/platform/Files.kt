@@ -34,11 +34,11 @@ object Files {
             lastFailure = (if (got == null) "nothing" else jsText(got)) + " for " + url
             return null
         }
-        return ByteArray(jsLength(got)) { jsByteAt(got, it) }
+        return got.toBytes()
     }
 }
 
-/** The file's bytes, each from -128 to 127 as Kotlin counts them, or a text that says why there are none. */
+/** The file's bytes ([toBytes]), or a text that says why there are none. */
 private fun jsFetch(url: String): Promise<JsAny?> = js(
     """(async () => {
         try {
@@ -54,7 +54,3 @@ private fun jsFetch(url: String): Promise<JsAny?> = js(
 private fun jsIsText(value: JsAny): Boolean = js("typeof value === 'string'")
 
 private fun jsText(value: JsAny): String = js("String(value)")
-
-private fun jsLength(bytes: JsAny): Int = js("bytes.length")
-
-private fun jsByteAt(bytes: JsAny, i: Int): Byte = js("bytes[i]")

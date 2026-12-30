@@ -40,7 +40,8 @@ internal class PreviewDevice(private val device: DeviceIdentity) : DeviceIdentit
  *
  * Nothing goes the other way: what is logged in the preview stays in the
  * preview, unless the user has it sync ([GistSync]). Then it goes to the
- * gist, and reaches the classic app as it does from any other device.
+ * gist, and reaches the classic app as it does from any other device. (Of
+ * relays, [RelaySync], the classic app knows nothing.)
  *
  * What was taken in is noted among the preview's own keys ([NOTE]), so that
  * a start at which the classic app's data stands as before costs one look at
@@ -96,13 +97,16 @@ class Preview(private val storage: Storage, private val store: Store, private va
          * as anyone can tell: 64-bit FNV-1a over the text's UTF-16 code
          * units, the low byte of each first, in sixteen hexadecimal digits.
          */
-        internal fun fingerprint(text: String): String {
+        internal fun fingerprint(text: String): String = hash(text).toULong().toString(16).padStart(16, '0')
+
+        /** The same as a number. */
+        internal fun hash(text: String): Long {
             var h = FNV_OFFSET
             for (c in text) {
                 h = (h xor (c.code and 0xff).toLong()) * FNV_PRIME
                 h = (h xor (c.code ushr 8).toLong()) * FNV_PRIME
             }
-            return h.toULong().toString(16).padStart(16, '0')
+            return h
         }
     }
 

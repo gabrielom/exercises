@@ -49,4 +49,14 @@ async function loaded(page, label) {
   await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
 }
 
-module.exports = { SKIP, address, open, run, atOnce, toldSoon, probeApp, loaded };
+// What the probe's page may ask beside its own address, until the next test begins.
+const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
+// A copy of shell/ whose page may ask this address as well. The page of a release is one of its files, so it is made that way and not changed by the server.
+function shellThatMayAsk(tmp, address) {
+  const dir = path.join(tmp, 'shell-' + address.replace(/\W+/g, '-')), page = path.join(dir, 'index.html');
+  fs.cpSync(path.join(REPO, 'shell'), dir, { recursive: true });
+  fs.writeFileSync(page, fs.readFileSync(page, 'utf8').replace("connect-src 'self'", "connect-src 'self' " + address));
+  return dir;
+}
+
+module.exports = { SKIP, address, open, run, atOnce, toldSoon, probeApp, loaded, mayAsk, shellThatMayAsk };

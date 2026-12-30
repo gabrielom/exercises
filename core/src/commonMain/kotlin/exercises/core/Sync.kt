@@ -136,33 +136,53 @@ class Sync(private val store: Store, private val clock: Clock) {
         }
         fun remote(key: String, fallback: JsonValue): JsonValue = Js.or(Js.prop(remote, key), fallback)
 
+        val now = join(remote)
+        val changed = now.log.size != Js.length(remote("log", JsonArray.EMPTY)) ||
+            now.deleted.size != Js.length(remote("deleted", JsonArray.EMPTY)) ||
+            Json.stringify(now.wlog) != Json.stringify(remote("wlog", JsonArray.EMPTY)) ||
+            Json.stringify(now.prefs) != Json.stringify(remote("prefs", JsonObject.EMPTY)) ||
+            Json.stringify(now.devices) != Json.stringify(remote("devices", JsonObject.EMPTY))
+        return SyncOutcome(maxOf(0, now.pulled), if (changed) Json.stringify(payload(now.devices)) else null)
+    }
+
+    /**
+     * Merges what has come from other devices in some other way than in the
+     * shared file. It has the shape of that file, and can lack some of its
+     * fields. Returns how many sets this device did not have before.
+     */
+    internal fun take(content: JsonObject): Int = maxOf(0, join(content).pulled)
+
+    /** What is stored here after a merge. */
+    private class Joined(val log: JsonArray, val prefs: JsonObject, val deleted: JsonArray, val wlog: JsonArray, val devices: JsonObject, val pulled: Int)
+
+    private fun join(remote: JsonValue): Joined {
+        fun remote(key: String, fallback: JsonValue): JsonValue = Js.or(Js.prop(remote, key), fallback)
+
         val localLog = list("log")
-        val remoteLog = remote("log", JsonArray.EMPTY)
-        val remoteDeleted = remote("deleted", JsonArray.EMPTY)
         // Deletions win over the union: a set deleted on any device stays gone.
         val deletedSet = LinkedHashMap<Any?, JsonValue>()
-        for (key in list("deleted") + Js.iterate(remoteDeleted)) Js.identity(key).let { if (it !in deletedSet) deletedSet[it] = key }
-        val deleted = deletedSet.values.toList()
-        val log = Merge.logs(localLog, Js.iterate(remoteLog)).filter { Store.logKey(it) !in deletedSet }
-        val prefs = Merge.prefs(store.get("prefs") ?: JsonObject.EMPTY, remote("prefs", JsonObject.EMPTY))
-        val pulled = log.size - localLog.size
+        for (key in list("deleted") + Js.iterate(remote("deleted", JsonArray.EMPTY))) Js.identity(key).let { if (it !in deletedSet) deletedSet[it] = key }
+        val log = Merge.logs(localLog, Js.iterate(remote("log", JsonArray.EMPTY))).filter { Store.logKey(it) !in deletedSet }
+        val now = Joined(
+            log = JsonArray(log),
+            prefs = Merge.prefs(store.get("prefs") ?: JsonObject.EMPTY, remote("prefs", JsonObject.EMPTY)),
+            deleted = JsonArray(deletedSet.values.toList()),
+            wlog = JsonArray(Merge.weights(list("wlog"), Js.iterate(remote("wlog", JsonArray.EMPTY)))),
+            devices = touchSelf(Merge.devices(store.get("devices") ?: JsonObject.EMPTY, Js.prop(remote, "devices"), clock.nowMs())),
+            pulled = log.size - localLog.size,
+        )
+        store.set("log", now.log)
+        store.set("prefs", now.prefs)
+        store.set("deleted", now.deleted)
+        store.set("wlog", now.wlog)
+        store.set("devices", now.devices)
+        return now
+    }
 
-        val remoteWeights = remote("wlog", JsonArray.EMPTY)
-        val wlog = Merge.weights(list("wlog"), Js.iterate(remoteWeights))
-        val devices = touchSelf(Merge.devices(store.get("devices") ?: JsonObject.EMPTY, Js.prop(remote, "devices"), clock.nowMs()))
-
-        store.set("log", JsonArray(log))
-        store.set("prefs", prefs)
-        store.set("deleted", JsonArray(deleted))
-        store.set("wlog", JsonArray(wlog))
-        store.set("devices", devices)
-
-        val changed = log.size != Js.length(remoteLog) ||
-            deleted.size != Js.length(remoteDeleted) ||
-            Json.stringify(JsonArray(wlog)) != Json.stringify(remoteWeights) ||
-            Json.stringify(prefs) != Json.stringify(remote("prefs", JsonObject.EMPTY)) ||
-            Json.stringify(devices) != Json.stringify(remote("devices", JsonObject.EMPTY))
-        return SyncOutcome(maxOf(0, pulled), if (changed) Json.stringify(payload(devices)) else null)
+    /** Sees to it that this device is on the list of those that sync, under its name and as one that was seen of late. */
+    internal fun present() {
+        val devices = store.get("devices") as? JsonObject
+        touchSelf(devices ?: JsonObject.EMPTY).let { if (it !== devices) store.set("devices", it) }
     }
 
     /** Notes when the last sync finished. Call it once the shared file is written, or needed no writing. */

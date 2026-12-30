@@ -10,9 +10,12 @@ import exercises.core.GistSync
 import exercises.core.KeyPress
 import exercises.core.Layer
 import exercises.core.Note
+import exercises.core.RelaySetup
+import exercises.core.RelayStatus
 import exercises.core.Request
 import exercises.core.Screens
 import exercises.core.SettingsPage
+import exercises.core.Socket
 import exercises.core.StorageException
 import exercises.core.Store
 import exercises.core.SyncResult
@@ -34,6 +37,8 @@ import exercises.platform.BrowserLanguage
 import exercises.platform.BrowserLinks
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
+import exercises.platform.BrowserSecrets
+import exercises.platform.BrowserSockets
 import exercises.platform.BrowserStorage
 import exercises.platform.BrowserUserFiles
 import exercises.platform.Files
@@ -42,6 +47,8 @@ import exercises.platform.afterPendingInput
 import exercises.platform.every
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlin.js.ExperimentalWasmJsInterop
 
@@ -105,6 +112,11 @@ private fun request(text: String): Request {
     )
 }
 
+/** "00ff": bytes, two letters for each. */
+private fun bytes(text: String): ByteArray = ByteArray(text.length / 2) { text.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+
+private fun letters(bytes: ByteArray?): String = bytes?.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') } ?: "none"
+
 /** What a page took of a number: the number, or "none". */
 private fun taken(text: String): Double? = if (text == "none") null else number(text)
 
@@ -160,6 +172,8 @@ fun main() {
     // The core's own sync over this browser's network, and the app without its screens, once a test has asked for them.
     var sync: GistSync? = null
     var app: App? = null
+    // Lines to a server, by the number each call was given.
+    val lines = ArrayList<Socket>()
     // How often the shell has said that something may have become otherwise.
     var heard = 0
     fun came(of: SyncResult) {
@@ -286,6 +300,7 @@ fun main() {
                 // What the app runs in, as its Settings ask it: which build this is, what is known of a newer one, the ways out.
                 "host.version" -> BrowserHost.version
                 "host.build" -> BrowserHost.build
+                "host.address" -> BrowserHost.address
                 "host.looked" -> BrowserHost.looked()?.name ?: "none"
                 "host.lookedAt" -> BrowserHost.lookedAt()?.toString() ?: "none"
                 "host.coming" -> BrowserHost.coming() ?: "none"
@@ -337,6 +352,21 @@ fun main() {
                     }
                     ""
                 }
+                // A line to a server. The answer is its number, and what comes of it is told under that number.
+                "sockets.may" -> BrowserSockets.mayCall().toString()
+                "sockets.open" -> {
+                    val line = lines.size
+                    lines.add(BrowserSockets.open(a, { told.add("$line open") }, { told.add("$line heard ${Json.stringify(JsonString(it))}") }, { told.add("$line closed ${Json.stringify(JsonString(it))}") }))
+                    line.toString()
+                }
+                "sockets.say" -> { lines[a.toInt()].send(b); "" }
+                "sockets.close" -> { lines[a.toInt()].close(); "" }
+                // Bytes go in and out as letters ("00ff"), and `b` holds the key, the bytes that are used once, and what it is bound to. What comes of it is told.
+                "secrets.random" -> letters(BrowserSecrets.random(a.toInt()))
+                "secrets.seal" -> { b.split(' ').map(::bytes).let { (key, once, about) -> BrowserSecrets.seal(bytes(a), key, once, about) { told.add(letters(it)) } }; "" }
+                "secrets.open" -> { b.split(' ').map(::bytes).let { (key, once, about) -> BrowserSecrets.open(bytes(a), key, once, about) { told.add(letters(it)) } }; "" }
+                "secrets.public" -> { BrowserSecrets.publicKey(bytes(a)) { told.add(letters(it)) }; "" }
+                "secrets.sign" -> { BrowserSecrets.sign(bytes(a), bytes(b)) { told.add(letters(it)) }; "" }
                 // What became of them, each on a line of its own.
                 "told" -> told.joinToString("\n").also { told.clear() }
 
@@ -376,6 +406,45 @@ fun main() {
                     }
                     ""
                 }
+                // The app starts with a way to the relays, opens Settings, and is given a tick at the moments that its syncs name, as a screen gives it one.
+                "app.relays" -> {
+                    app = App(storage, clock, device, player, routine, host = BrowserHost, clipboard = BrowserClipboard, sockets = BrowserSockets, secrets = BrowserSecrets).also { it ->
+                        BrowserLinks.onLink(it.places::follow)
+                        it.screens.show(Screens.HISTORY)
+                        it.history.openSettings()
+                        BrowserPage.onAwayAndBack(it::away, it::back)
+                        scope.launch {
+                            it.relays.dueAt.collectLatest { at ->
+                                if (at != null) while (true) {
+                                    delay((at - clock.nowMs()).coerceAtLeast(20))
+                                    it.tick()
+                                }
+                            }
+                        }
+                    }
+                    ""
+                }
+                // What stands on the card about the relays: a line for each thing.
+                "relays.card" -> when (val card = app!!.settings.relays.card.value) {
+                    is RelaySetup -> listOf("setup", "work ${card.work ?: "none"}", "brought ${card.brought ?: "nothing"}") + card.relays.map { "${it.name} ${it.says ?: "nothing"}" }
+                    is RelayStatus -> listOf("synced ${card.synced}", "work ${card.work ?: "none"}", "devices ${card.devices.joinToString(", ") { it.name }}") +
+                        card.relays.map { "${it.name} ${it.says ?: "nothing"}" }
+                    else -> listOf("nothing")
+                }.joinToString("\n")
+                "relays.start" -> { app!!.settings.relays.start(); "" }
+                // The one field for setup codes, of either kind.
+                "relays.join" -> { app!!.settings.connect(a); "" }
+                "relays.sync" -> { app!!.settings.relays.syncNow(); "" }
+                "relays.add" -> app!!.settings.relays.add(a).toString()
+                "relays.remove" -> { app!!.settings.relays.remove(a); "" }
+                // The code that another device needs, the link that carries it, and how many squares wide its picture is.
+                "relays.code" -> { app!!.settings.relays.toggleCode(); "" }
+                "relays.invite" -> (app!!.settings.relays.card.value as? RelayStatus)?.invite?.let { "${it.code}\n${it.link}\n${it.picture?.size}" } ?: "none"
+                "relays.off" -> { app!!.settings.relays.disconnect(); app!!.settings.questions.yes(); "" }
+                // So many sets of the exercise in `a`, as a tap on a tile logs them, and what is logged of it.
+                "app.log" -> { app!!.store.logSets(Json.parse("""{"ex":"$a","mode":"reps","v":12}""") as JsonObject, b.toDouble()); "" }
+                "app.sets" -> app!!.store.log().count { ((it as JsonObject)["ex"] as? JsonString)?.value == a }.toString()
+
                 "app.touched" -> { app!!.touched(); "" }
                 // What lies on top there, and under it which screen shows.
                 "app.shows" -> app!!.let { now ->

@@ -13,11 +13,13 @@ import kotlin.js.ExperimentalWasmJsInterop
  * that the app's own Settings ask for.
  *
  * On a page without that object there is no build to speak of, nobody can be
- * asked for a newer one, and the ways out lead nowhere.
+ * asked for a newer one, and the ways out lead nowhere. Where the page is, the
+ * browser knows by itself.
  */
 object BrowserHost : Host {
     override val version: String get() = jsBuild("release", "version")
     override val build: String get() = jsBuild("release", "id")
+    override val address: String get() = jsAddress()
 
     override fun looked(): Look? = came(jsLooked())
     override fun lookedAt(): Long? = jsLookedAt().takeIf { it > 0 }?.toLong()
@@ -55,6 +57,9 @@ private fun jsBuild(which: String, what: String): String = js(
         return typeof text === 'string' ? text : '';
     })()"""
 )
+
+/** Where the page is, without what was asked of it and without what stands behind a #. */
+private fun jsAddress(): String = js("globalThis.location.origin + globalThis.location.pathname")
 
 private fun jsLooked(): String =
     js("(globalThis.__exv2 && globalThis.__exv2.update ? String(globalThis.__exv2.update.result) : '')")

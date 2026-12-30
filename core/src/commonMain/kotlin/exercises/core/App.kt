@@ -31,6 +31,10 @@ import exercises.core.json.Js
  * @param network the way to GitHub, through which devices sync ([GistSync]).
  *   Without one there is no connection to be had, and Settings say so
  *   ([NoSync]).
+ * @param sockets the way to relays, through which devices sync as well, with
+ *   no account anywhere ([RelaySync]).
+ * @param secrets what that needs of cryptography. Without both of them
+ *   Settings say nothing of relays ([NoRelays]).
  * @param host what the app runs in: which build this is, a newer one, and
  *   the ways out of the app ([Settings.about]).
  * @param stage whether this is the preview or the app that has taken the
@@ -49,6 +53,8 @@ class App(
     network: Network = NoNetwork,
     host: Host = NoHost,
     stage: Stage = Stage.PREVIEW,
+    sockets: Sockets = NoSockets,
+    secrets: Secrets = NoSecrets,
 ) {
     val toast = Toast()
     val store = when (stage) {
@@ -89,6 +95,12 @@ class App(
     /** Sync with the user's other devices. It begins by itself at the moment it names ([GistSync.dueAt]), and wants a [tick] then. */
     val sync = GistSync(store, clock, network)
 
+    /**
+     * The same through relays, beside the gist or without one. It wants a
+     * [tick] as well, at the moment that it names ([RelaySync.dueAt]).
+     */
+    val relays = RelaySync(store, clock, sockets, secrets)
+
     /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
     val settings = Settings(
         store, clock, language, toast, theme, files, clipboard, sync,
@@ -97,6 +109,7 @@ class App(
         classicCode = { preview?.setupCode() },
         host = host,
         quiet = ::quiet,
+        relaySync = relays,
     )
 
     /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
@@ -114,7 +127,7 @@ class App(
      * hands a link on here ([Places.follow]): what stood behind the # of its
      * address as the app started, and what comes to stand there later.
      */
-    val places = Places(screens, player, routine, this.history, today, ::free)
+    val places = Places(screens, player, routine, this.history, today, ::free, settings.relays)
 
     /** Whatever the app has, found by typing. It is made for a keyboard ([keyboard]). */
     val palette = Palette(places, today, ::free)
@@ -136,9 +149,16 @@ class App(
         settings.questions.comeOrGone = wayBack::settle
         palette.comeOrGone = wayBack::settle
         this.history.openPlayer = player::open
-        store.onChange = sync::changed
+        store.onChange = {
+            sync.changed()
+            relays.changed()
+        }
+        // What has come one way goes on the other, to a device that knows only that.
+        sync.brought = relays::changed
+        relays.brought = sync::changed
         takeover?.let { store.onReset = it::forget }
         sync.started()
+        relays.started()
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
     }
@@ -181,7 +201,8 @@ class App(
      * name that moment ([PlayerTimer.endsAt], [RoutineState.endsAt]). The
      * viewer's wait after a single tap is not counted here: it is short and
      * ends at a moment that the viewer names ([ViewerState.settlesAt]). Nor
-     * is a sync that is to begin by itself ([GistSync.dueAt]).
+     * is a sync that is to begin by itself ([GistSync.dueAt],
+     * [RelaySync.dueAt]).
      */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 
@@ -191,6 +212,7 @@ class App(
         viewer.tick()
         routine.tick()
         sync.tick()
+        relays.tick()
     }
 
     /**
@@ -294,6 +316,7 @@ class App(
     /** The page went out of view, or is closing: the routine keeps where it stands, and what waits to be synced goes out at once. */
     fun away() {
         sync.away()
+        relays.away()
         routine.background()
     }
 
@@ -308,6 +331,7 @@ class App(
      */
     fun back(): Boolean {
         sync.back()
+        relays.back()
         routine.foreground()
         tick()
         val taken = if (preview != null) preview.follow(routineToo = false) else store.changedOutside().also { if (it) routine.reread() }

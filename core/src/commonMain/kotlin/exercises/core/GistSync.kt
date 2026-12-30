@@ -61,8 +61,11 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
         const val AFTER_A_RETURN_MS = 1200L
         const val FRESH_MS = 60_000L
 
-        /** What a sync writes on this device. */
-        private val WRITTEN = listOf("log", "prefs", "deleted", "wlog", "devices")
+        /** What a sync is about. */
+        private val CONTENT = listOf("log", "prefs", "deleted", "wlog")
+
+        /** What it writes on this device. */
+        private val WRITTEN = CONTENT + "devices"
 
         private const val DESCRIPTION = "Exercises app sync — managed by the app, do not edit"
 
@@ -242,9 +245,11 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
             val shared = sharedText(c)
             // The device was disconnected while GitHub answered, or all its data were deleted. The classic app would bring everything back.
             if (!still(c)) return null
+            val before = CONTENT.map(store::text)
             val out = sync.merge(shared)
             // Then the file must not be written from what is stored here: the other devices' sets would be missing in it. The classic app does so.
             if (store.failedWrites.value.any { it in WRITTEN }) throw SyncException(NOT_STORED)
+            if (CONTENT.map(store::text) != before) brought()
             if (out.push != null) write(c, out.push)
             // Nothing is noted of a connection that has gone. The classic app would leave half of one behind.
             if (still(c)) sync.finished()
@@ -276,6 +281,9 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
     private suspend fun write(c: JsonValue, text: String) {
         gitHub("PATCH", pathOf(c), Js.prop(c, "token"), JsonObject.build { put("files", fileWith(text)) })
     }
+
+    /** Called when something came that this device did not have, for the other way of syncing ([RelaySync.changed]). */
+    internal var brought: () -> Unit = {}
 
     // ————— by itself —————
 

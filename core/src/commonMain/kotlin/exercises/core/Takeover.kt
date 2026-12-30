@@ -23,8 +23,8 @@ enum class Stage {
  * - The sets that were logged in the preview are added. Nothing that the
  *   classic app has is lost by it: a set or a weight change that was deleted
  *   in the preview alone, perhaps only to see what happens, stays. Where the
- *   preview shared the gist, a deletion was one for every device, and is one
- *   here.
+ *   preview shared the gist, or synced through relays, a deletion was one for
+ *   every device, and is one here.
  * - Of the preferences and of the weight changes the newer ones stay, as in
  *   a sync ([Merge]).
  * - The theme, and where the routine stands, are as they were in the
@@ -32,7 +32,8 @@ enum class Stage {
  *   classic app's routine has gone on as well, the one that finished a série
  *   last says where it stands.
  * - The app syncs with the gist that the classic app syncs with, or else
- *   with the preview's. The preview's name stays on the list of devices
+ *   with the preview's, and through the relays that the preview did. The
+ *   classic app knows of none. The preview's name stays on the list of devices
  *   there until it has been silent for [Merge.STALE_DAYS] days, like that of
  *   any device that is gone. Taken off now, the next sync of another device
  *   would put it back: each keeps the list, and the lists are joined.
@@ -72,9 +73,9 @@ internal class Takeover(private val storage: Storage, private val store: Store, 
         piece("wlog") { intake.weights(old.text("wlog"), deletions = shared) }
         piece("settings") { !preview.ownWay(listOf("settings")) || put("settings") }
         piece("routine", "routineDone") { !goesOn() || ROUTINE.all(::put) }
-        // The connection says whether the preview's deletions were everybody's, so it goes after all of these.
+        // The connections say whether the preview's deletions were everybody's, so they go after all of these.
         if ((Preview.MERGED + Preview.COPIED).any { old.text(it) != null }) return
-        if (gist(store) != null || gist(old) == null || put("sync")) forget()
+        if (listOf(::gist to "sync", ::secret to RelaySync.KEY).all { (of, key) -> of(store) != null || of(old) == null || put(key) }) forget()
     }
 
     /** What is under some of the preview's keys goes once it has been taken in. */
@@ -97,11 +98,13 @@ internal class Takeover(private val storage: Storage, private val store: Store, 
     private fun gist(store: Store): JsonValue? =
         store.get("sync")?.takeIf(Js::truthy)?.takeIf { Js.truthy(Js.prop(it, "token")) }?.let { Js.prop(it, "gistId") }?.takeIf(Js::truthy)
 
-    /** What was deleted in the preview was deleted on every device: it synced with the gist that the app syncs with from now on. */
-    private fun shared(): Boolean {
-        val theirs = gist(old) ?: return false
-        val ours = gist(store) ?: return true
-        return Js.strictEquals(theirs, ours)
+    /** What stands for the relays that a copy of the data syncs through, or null. */
+    private fun secret(store: Store): JsonValue? = (store.get(RelaySync.KEY) as? JsonObject)?.get("secret")?.takeIf(Js::truthy)
+
+    /** What was deleted in the preview was deleted on every device: it synced with those that the app syncs with from now on. */
+    private fun shared(): Boolean = listOf(::gist, ::secret).any { of ->
+        val theirs = of(old)
+        theirs != null && of(store).let { ours -> ours == null || Js.strictEquals(theirs, ours) }
     }
 
     /** Deletes whatever is left of the preview's data: once every piece has gone, and when all the app's data are deleted. */

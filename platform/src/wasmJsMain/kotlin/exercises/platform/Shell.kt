@@ -3,6 +3,7 @@
 package exercises.platform
 
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
 
 /**
  * The shell, as the app sees it. The shell (shell/boot.js) puts one object on
@@ -86,6 +87,16 @@ object Shell {
      */
     fun sinceStartMs(): Double = jsSinceStart()
 
+    /**
+     * The public half of a key that signs, and a signature ([BrowserSecrets]).
+     * No browser has the curve that they are made on, so the shell brings a
+     * library along for it (shell/sign.js) and loads it when it is first asked
+     * for. Null where that cannot be had, and for a key that is none.
+     */
+    internal fun publicKey(key: ByteArray, done: (ByteArray?) -> Unit): Unit = jsSigning("publicKey", key.toJs(), null) { done(it?.toBytes()) }
+
+    internal fun sign(hash: ByteArray, key: ByteArray, done: (ByteArray?) -> Unit): Unit = jsSigning("sign", hash.toJs(), key.toJs()) { done(it?.toBytes()) }
+
     private fun names(joined: String): Set<String> = joined.split('|').filterTo(LinkedHashSet()) { it.isNotEmpty() }
 }
 
@@ -131,5 +142,17 @@ private fun jsOffer(name: String, ask: String, restart: Boolean, run: () -> Unit
 
 private fun jsLook(theme: String): Unit =
     js("void (globalThis.__exv2 && typeof globalThis.__exv2.look === 'function' && globalThis.__exv2.look(theme))")
+
+/** One of the two functions of shell/sign.js, with what it takes. The answer is bytes ([toBytes]) or null, and what `done` does with it is its own affair. */
+private fun jsSigning(what: String, a: JsAny, b: JsAny?, done: (JsAny?) -> Unit): Unit = js(
+    """void (async () => {
+        let bytes = null;
+        try {
+            const signing = await globalThis.__exv2.signing();
+            bytes = Int8Array.from(await signing[what](a, b));
+        } catch (none) { /* there are none then */ }
+        done(bytes);
+    })()"""
+)
 
 private fun jsSinceStart(): Double = js("performance.now()")

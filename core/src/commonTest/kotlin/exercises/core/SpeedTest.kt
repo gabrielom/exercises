@@ -291,6 +291,40 @@ class SpeedTest {
     }
 
     /**
+     * What sync through relays asks of the same log before a word is sent:
+     * to cut it into its months, and to say of each whether a relay that was
+     * told of it before still has all of it. Then a whole month to be made
+     * into the text that is sealed.
+     */
+    @Test fun howLongTheRelaysPartsTakeOnALargeLog() {
+        val storage = MemoryStorage()
+        val clock = FakeClock(start + sets * apart + 60_000, offsetMinutes = -180)
+        storage.map["exercises.log"] = Json.stringify(JsonArray(List(sets) { entry(it) }))
+        storage.map["exercises.v"] = "1"
+        val store = Store(storage, clock, FakeDevice("Mac")).also { it.init(); it.log() }
+        val relays = JsonObject.build { put("t", 1); put("list", JsonArray(emptyList())) }
+        var marks: List<String> = emptyList()
+        fun marksOf(parts: RelayParts) = parts.now(relays).map { it.holds.mark }
+
+        val first = measure(ready = { RelayParts(store, clock) }) { marks = marksOf(it) }
+        assertTrue(marks.size in 23..26, "${marks.size} parts")
+        val kept = RelayParts(store, clock).also { marksOf(it) }
+        val again = measure { marks = marksOf(kept) }
+        val before = marks
+        val oneMore = measure(ready = { store.logSet(JsonObject.build { put("ex", Catalog.exercises[5].id); put("mode", "reps"); put("v", 12) }) }) { marks = marksOf(kept) }
+        assertEquals(1, marks.zip(before).count { (a, b) -> a != b }, "one set more is in one month")
+        val month = kept.now(relays).first { it.name.startsWith("log/") }
+        var text = ""
+        val written = measure { text = Json.stringify(month.holds.content) }
+        assertTrue(text.length > 10_000)
+
+        println(
+            "speed of the relays' parts on $sets sets: cut and marked at the first time ${ms(first)} ms, with nothing new ${ms(again)} ms, " +
+                "with one set more ${ms(oneMore)} ms, a month of ${text.length / 1000} kB written out ${ms(written)} ms",
+        )
+    }
+
+    /**
      * The preview's start on the same log: what it costs to take in the
      * classic app's data ([Preview.follow]) before the first frame. A first
      * start brings all of it. A start at which the classic app's data stands

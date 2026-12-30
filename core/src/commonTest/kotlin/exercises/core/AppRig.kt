@@ -117,19 +117,24 @@ internal class AppRig(name: String = "Mac", id: String = "dev-1") {
     /** The way to GitHub. */
     var network: Network = NoNetwork
 
+    /** The way to relays, and what sync through them needs of cryptography. */
+    var sockets: Sockets = NoSockets
+    var secrets: Secrets = NoSecrets
+    var clipboard: Clipboard = NoClipboard
+
     /** What the app runs in. */
     var host: Host = NoHost
 
     /** The classic app's own store on this device: how its data comes to be what it is. */
     val classic = Store(under, clock, device).also { it.init() }
 
-    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, network = network, host = host).also { app ->
+    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, clipboard = clipboard, network = network, host = host, sockets = sockets, secrets = secrets).also { app ->
         // As a page does: the browser's word that it has walked goes to the app that is running now.
         history.went = { app.wayBack.went() }
     }
 
     /** The app of after the cutover, started on what lies on the device ([Stage.LIVE]). */
-    fun live(): App = App(roomy, clock, device, playerFx.effects, routineFx.effects, history, network = network, host = host, stage = Stage.LIVE).also { app ->
+    fun live(): App = App(roomy, clock, device, playerFx.effects, routineFx.effects, history, clipboard = clipboard, network = network, host = host, stage = Stage.LIVE, sockets = sockets, secrets = secrets).also { app ->
         history.went = { app.wayBack.went() }
     }
 

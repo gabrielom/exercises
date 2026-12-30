@@ -72,11 +72,13 @@ test('a field lies where the app keeps room for it, and brings no look of its ow
     return {
       ground: is.backgroundColor, edge: is.borderTopWidth, outline: is.outlineStyle, look: is.appearance, corners: is.borderTopLeftRadius, margin: is.marginTop, away: is.paddingLeft,
       letters: [is.fontSize, is.fontFamily, is.color], fingers: is.touchAction, selected: is.userSelect || is.webkitUserSelect, corrected: field.spellcheck, kept: field.autocomplete, hint: field.placeholder,
+      madeLarge: field.getAttribute('autocapitalize'), replaced: field.getAttribute('autocorrect'),
     };
   });
   expect(look, 'also while it is typed into').toEqual({
     ground: 'rgba(0, 0, 0, 0)', edge: '0px', outline: 'none', look: 'none', corners: '0px', margin: '0px', away: '12px',
     letters: ['16px', 'monospace', 'rgb(10, 120, 30)'], fingers: 'none', selected: 'text', corrected: false, kept: 'off', hint: '',
+    madeLarge: 'off', replaced: 'off',
   });
 
   await run(page, 'over.place', 'key', '10 300 120 30');
@@ -108,6 +110,104 @@ test('whatever changes the text is told, and so is where the keys go', async ({ 
 
   await field(page).evaluate(field => { field.blur(); });
   expect(await said(page)).toEqual(['key: no keyboard']);
+  expect(seen.errors).toEqual([]);
+});
+
+test('the app is asked about each key that is pressed alone in it, before the browser does anything with that key', async ({ page, server, seen }) => {
+  await overACanvas(page, server);
+  // Two keys that this app takes.
+  await run(page, 'over.field', 'key', 'app ArrowLeft Enter');
+  await run(page, 'over.place', 'key', '30 40 200 42');
+  const caret = () => field(page).evaluate(field => [field.selectionStart, field.selectionEnd]);
+  await field(page).click();
+  await page.keyboard.type('ab');
+  expect(await said(page), 'the app hears of the key before the letter is there').toEqual(['key: keyboard', 'key: a', 'key: text', 'key: b', 'key: text']);
+  await page.keyboard.press('ArrowLeft');
+  expect([await said(page), await caret()], 'with a key that the app takes, the browser does nothing').toEqual([['key: ArrowLeft, taken'], [2, 2]]);
+  await page.keyboard.press('Home');
+  expect([await said(page), await caret()], 'one that it leaves is the browser\'s').toEqual([['key: Home'], [0, 0]]);
+  await page.keyboard.press('End');
+  await said(page);
+  await page.keyboard.press('Shift+ArrowLeft');
+  expect([await said(page), await caret()], 'with Shift it selects, and the app is not asked').toEqual([[], [1, 2]]);
+  for (let times = 0; times < 3; times++) await page.keyboard.down('Enter');
+  await page.keyboard.up('Enter');
+  expect(await said(page), 'a key that stays down says so').toEqual(['key: Enter, taken', 'key: Enter, held, taken', 'key: Enter, held, taken']);
+
+  // What a browser says of a key that is not pressed alone, or that belongs to a word which is still being put together.
+  const taken = (init, keyCode = 13) => field(page).evaluate((field, [init, keyCode]) => {
+    const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
+    Object.defineProperty(event, 'keyCode', { value: keyCode });
+    field.dispatchEvent(event);
+    return event.defaultPrevented;
+  }, [init, keyCode]);
+  expect([await taken({}), await said(page)]).toEqual([true, ['key: Enter, taken']]);
+  for (const [with_, init, keyCode] of [
+    ['Ctrl', { ctrlKey: true }], ['Alt', { altKey: true }], ['the command key', { metaKey: true }], ['Shift', { shiftKey: true }],
+    ['a word in the making', { isComposing: true }], ['a word in the making, as Safari says it', {}, 229],
+  ]) expect([await taken(init, keyCode), await said(page)], `Enter with ${with_} is the field's`).toEqual([false, []]);
+  // An event that a device's list of passwords sends can be one without a key.
+  expect(await field(page).evaluate(field => field.dispatchEvent(new Event('keydown', { bubbles: true, cancelable: true })))).toBe(true);
+  expect(await said(page)).toEqual([]);
+  expect(seen.errors).toEqual([]);
+});
+
+test('the app writes into it and hands it the keyboard, and the page does not move for that', async ({ page, server, seen }) => {
+  await overACanvas(page, server);
+  // Far below the window.
+  await page.evaluate(() => { document.getElementById('app').style.height = '2600px'; });
+  await run(page, 'over.field', 'key', 'app');
+  await run(page, 'over.place', 'key', '30 2400 200 42');
+  const down = () => page.evaluate(() => scrollY);
+  await run(page, 'over.write', 'key', 'was there');
+  expect([await run(page, 'over.holds', 'key'), await said(page)], 'the app is not told of what it has written itself, and the keys go where they went').toEqual(['was there', []]);
+  await run(page, 'over.focus', 'key');
+  await expect(field(page)).toBeFocused();
+  expect([await said(page), await down()], 'the keys go into it, and the page stays').toEqual([['key: keyboard'], 0]);
+  await page.keyboard.type(' before');
+  expect(await run(page, 'over.holds', 'key'), 'whoever types goes on behind it').toBe('was there before');
+  await run(page, 'over.write', 'key', '');
+  await page.keyboard.type('x');
+  expect(await run(page, 'over.holds', 'key'), 'it can be emptied').toBe('x');
+
+  // By itself a browser brings a field that gets the keyboard into sight.
+  await field(page).evaluate(field => { field.blur(); scrollTo(0, 0); });
+  expect(await down()).toBe(0);
+  await field(page).evaluate(field => { field.focus(); });
+  await expect.poll(down, 'this page can be seen to move').toBeGreaterThan(1000);
+  expect(seen.errors).toEqual([]);
+});
+
+test('its letters are the app\'s own wherever the build names a file for them', async ({ page, server, seen }) => {
+  await overACanvas(page, server);
+  // Sixty narrow letters, in a field that is far too narrow for them.
+  const lay = async name => {
+    await run(page, 'over.field', name, 'app');
+    await run(page, 'over.place', name, '30 40 60 42');
+    await run(page, 'over.write', name, 'i'.repeat(60));
+  };
+  const written = name => page.getByRole('textbox', { name: 'The name of ' + name }).evaluate(field => [getComputedStyle(field).fontFamily.replace(/["']/g, ''), field.scrollWidth]);
+  const faces = () => page.evaluate(() => [...document.fonts].map(font => [font.family.replace(/["']/g, ''), font.status]));
+  const named = file => page.evaluate(file => { globalThis.__exv2 = { fonts: { 400: new URL(file, location.href).href } }; }, file);
+  await lay('one');
+  const [family, across] = await written('one');
+  expect([family, await faces()], 'with no file named it is written as the page is, in letters that are all as wide').toEqual(['monospace', []]);
+
+  await named('../../shell/fonts/Inter-Regular.otf');
+  await lay('two');
+  await expect.poll(faces).toEqual([['exv2', 'loaded']]);
+  const own = await written('two');
+  expect(own[0], 'what the app\'s font lacks comes from the page\'s').toBe('exv2, monospace');
+  expect(own[1], 'and there the narrow letters are narrow').toBeLessThan(across / 2);
+  await lay('three');
+  expect([await written('three'), await faces()], 'the page gets the file once').toEqual([own, [['exv2', 'loaded']]]);
+
+  // A file that is no font: the letters are the page's, and the page reports nothing.
+  await overACanvas(page, server);
+  await named('start.mjs');
+  await lay('four');
+  await expect.poll(faces).toEqual([['exv2', 'error']]);
+  expect((await written('four'))[1]).toBe(across);
   expect(seen.errors).toEqual([]);
 });
 

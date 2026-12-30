@@ -322,5 +322,6 @@ internal fun Modifier.fainter(under: Color, shows: Float, radius: Dp): Modifier 
 internal fun DrawScope.drawBar(filled: Double, c: Palette, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
     drawField(c.track, radius, topLeft, size)
     val width = size.width * filled.toFloat()
-    if (width > 0f) drawField(c.accent, radius, topLeft, Size(width, size.height))
+    // Two pixels at the least, as soon as there is anything: a narrower field is one more kind of drawing (drawField).
+    if (width > 0f) drawField(c.accent, radius, topLeft, Size(width.coerceAtLeast(2f), size.height))
 }

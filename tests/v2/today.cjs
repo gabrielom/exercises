@@ -276,6 +276,16 @@ async function trained(days, holds = {}) {
   for (const [back, id] of Object.entries(holds)) holdsOf(id).forEach((ex, at) => log.push({ t: NOW - back * DAY - 5 * 3600 * 1000 + at * 60000, d: dayOf(back), ex, mode: 'time', v: 60, routine: true }));
   return log.sort((a, b) => a.t - b.t);
 }
+// All of série E but its last exercise, done from five past eight this morning on, three sets of ten each. Two weights went up on the way, and one went down.
+async function allButOne() {
+  const { ofSeries } = await catalog(), done = ofSeries('e').slice(0, -1), at = i => NOW - 115 * 60000 + i * 6 * 60000, change = (ex, from, to, i) => ({ t: at(i), d: '2026-10-16', ex, from, to });
+  return {
+    log: done.flatMap(ex => [0, 1, 2].map(() => ex)).map((ex, i) => ({ t: at(i), d: '2026-10-16', ex: ex.id, mode: 'reps', v: 10, w: ex.weight })),
+    wlog: [change('smith-bench-press', 27.5, 30, 1), change('crossover-single', 6, 5, 9), change('french-press-cable', 35, 40, 12)],
+  };
+}
+// Three sets of thirty with 20 kg come to that at ten o'clock.
+const LAST = { line: '18 sets · 240 reps · 5,490 kg · 1h 55', up: [['Smith Machine Bench Press', '27.5 → 30 kg'], ['Cable French Press', '35 → 40 kg']] };
 const holds = stored => {
   if (location.protocol === 'about:' || localStorage.getItem('exercises.log')) return;
   for (const [key, value] of Object.entries(stored)) localStorage.setItem('exercises.' + key, JSON.stringify(value));
@@ -298,4 +308,4 @@ async function bothExercises(fixtures, stored, look = {}) {
 // What the card says to someone who has logged nothing yet.
 const FIRST = { title: 'Série A', status: '7 exercises', about: 'chest & triceps', filled: 0, action: 'Start' };
 
-module.exports = { NOW, DAY, FIRST, catalog, trained, dressed, bothExercises };
+module.exports = { NOW, DAY, FIRST, LAST, catalog, trained, allButOne, dressed, bothExercises };

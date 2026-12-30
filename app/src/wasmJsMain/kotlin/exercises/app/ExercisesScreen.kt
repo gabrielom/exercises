@@ -31,6 +31,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
     val app = session.app
     val sizes = look.sizes
     val view = where.view
+    val scope = rememberCoroutineScope()
 
     // In front of the classic app's categories stands v2's own: what is to be trained today.
     val chip = remember(where, asked) { app.grid.todayChip() }
@@ -193,9 +195,9 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
                     } else {
                         TileView(
                             exercise = tile.exercise.id, name = tile.exercise.name, logged = tile.logged,
-                            weight = tile.weight, prescription = tile.prescription, look = look, thumbs = session.thumbs,
+                            weight = tile.weight, prescription = tile.prescription, look = look, thumbs = session.thumbs, growing = session.growing,
                             modifier = told, onOpen = session::open,
-                        ) { if (!session.measuring) app.grid.tick(it) }
+                        ) { if (!session.measuring && app.grid.tick(it) == true) session.growing.begin(it, scope) { session.still(look) } }
                     }
                 }
             }
@@ -287,7 +289,7 @@ private fun ThemeButton(look: Look, end: Dp, onClick: () -> Unit) {
 @Composable
 private fun TileView(
     exercise: String, name: String, logged: Boolean, weight: String?, prescription: String,
-    look: Look, thumbs: Thumbs, modifier: Modifier, onOpen: (String) -> Unit, onTick: (String) -> Unit,
+    look: Look, thumbs: Thumbs, growing: Growing, modifier: Modifier, onOpen: (String) -> Unit, onTick: (String) -> Unit,
 ) {
     DisposableEffect(exercise) { onDispose { thumbs.hides(exercise) } }
     val c = look.c
@@ -306,7 +308,7 @@ private fun TileView(
                     .semantics { contentDescription = if (logged) "Undo today’s set of $name" else "Quick-log $name" },
                 contentAlignment = Alignment.Center,
             ) {
-                Tick(logged, c)
+                Tick(logged, c) { growing.shareOf(exercise) }
             }
         }
         Spacer(Modifier.height(5.dp))
@@ -325,23 +327,39 @@ private fun TileView(
 
 private val TilePressed = Pressed.shrunkTo(0.97f)
 
-/** The round mark on a tile, and on a plan that is done. With its ring and its check it is one drawing, kept as a picture: there are two of them in a theme. */
+/**
+ * The round mark on a tile, and on a plan that is done. With its ring and its
+ * check it is one drawing, kept as a picture: there are two of them in a
+ * theme. One that is growing into its place is a field on the mark that was
+ * there before, with its check on it.
+ *
+ * @param grows for how much of its time it has been growing, from 0 to 1 ([Growing])
+ */
 @Composable
-internal fun Tick(logged: Boolean, c: Palette, modifier: Modifier = Modifier) {
+internal fun Tick(logged: Boolean, c: Palette, modifier: Modifier = Modifier, grows: () -> Float = { 1f }) {
     Spacer(
         modifier.size(26.dp).drawBehind {
-            drawKept(TickMark(logged, c)) {
+            val share = if (logged) grows() else 1f
+            val whole = logged && share == 1f
+            drawKept(TickMark(whole, c)) {
                 val edge = border(1.5.dp)
-                drawCircle(if (logged) c.accent else c.card.copy(alpha = 0.85f))
-                drawCircle(if (logged) c.accent else c.checkBorder, radius = (size.minDimension - edge) / 2, style = Stroke(edge))
+                drawCircle(if (whole) c.accent else c.card.copy(alpha = 0.85f))
+                drawCircle(if (whole) c.accent else c.checkBorder, radius = (size.minDimension - edge) / 2, style = Stroke(edge))
                 // The check is half as large as the mark, in its middle.
                 inset(size.minDimension / 4) {
-                    if (logged) strokes(Icons.checkLogged, c.tickInk) else strokes(Icons.check, c.muted)
+                    if (whole) strokes(Icons.checkLogged, c.tickInk) else strokes(Icons.check, c.muted)
                 }
             }
+            if (share == 1f) return@drawBehind
+            val across = size.minDimension * Growing.size(share)
+            drawField(c.accent, across, Offset((size.width - across) / 2, (size.height - across) / 2), Size(across, across))
+            drawKept(TickSign(c)) { inset(size.minDimension / 4) { strokes(Icons.checkLogged, c.tickInk) } }
         },
     )
 }
 
 /** Which of the tick's drawings: logged or not, in which theme. */
 private data class TickMark(val logged: Boolean, val c: Palette)
+
+/** The check of a mark that is logged, by itself. */
+private data class TickSign(val c: Palette)

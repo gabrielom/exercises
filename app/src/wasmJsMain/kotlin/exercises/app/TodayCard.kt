@@ -112,7 +112,7 @@ private fun PlanOf(plan: TodayPlan, opens: Boolean, session: Session, look: Look
     Part(
         TodayWords.TODAY, type.todayLabelLit, plan.title, plan.status, if (finished) type.todayStatusDone else type.todayStatus,
         about = plan.summary?.takeIf { finished }?.inOneLine() ?: plan.about,
-        filled = plan.done.toDouble() / plan.of, look = look,
+        filled = plan.done.toDouble() / plan.of, session = session, look = look,
         modifier = if (opens) Modifier.opens { if (!session.measuring) session.app.today.open() } else Modifier,
         end = {
             val action = plan.action
@@ -131,13 +131,16 @@ private fun PlanOf(plan: TodayPlan, opens: Boolean, session: Session, look: Look
 private fun RoutineOf(card: SeriesCard, session: Session, look: Look) {
     Part(
         Screens.TAB_NAMES.getValue(Screens.ROUTINE), look.type.todayLabel, card.title, if (card.resumes) card.status else card.meta, look.type.todayStatus,
-        about = card.blocks, filled = Drawn.filled(card.bar), look = look,
+        about = card.blocks, filled = Drawn.filled(card.bar), session = session, look = look,
         modifier = Modifier.opens { if (!session.measuring) session.app.screens.show(Screens.ROUTINE) },
         end = { Go(card.action, card.title, soft = true, look) { session.startCorpo() } },
     ) {}
 }
 
 private val PressedPart = Pressed.shrunkTo(0.985f)
+
+/** How long the bar is on its way when an exercise more is done. */
+private const val BAR_MS = 300
 
 private fun Modifier.opens(onTap: () -> Unit): Modifier = clickable(interactionSource = null, indication = PressedPart, role = Role.Button, onClick = onTap)
 
@@ -146,14 +149,15 @@ private fun Modifier.opens(onTap: () -> Unit): Modifier = clickable(interactionS
  * button at the right, and a bar under both. The bar is there from the start.
  * So nothing below the card moves when the first set is logged.
  *
- * @param filled how much of the bar, from 0 to 1
+ * @param filled how much of the bar, from 0 to 1. The bar goes to its next length by itself
  */
 @Composable
 private fun Part(
     label: String, labelled: TextStyle, title: String, status: String, stated: TextStyle, about: String, filled: Double,
-    look: Look, modifier: Modifier, end: @Composable () -> Unit, more: @Composable () -> Unit,
+    session: Session, look: Look, modifier: Modifier, end: @Composable () -> Unit, more: @Composable () -> Unit,
 ) {
     val type = look.type
+    val bar = goesTo(filled.toFloat(), BAR_MS) { session.still(look) }
     Column(modifier.fillMaxWidth().padding(bottom = 13.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(start = 14.dp, top = 12.dp, bottom = 10.dp)) {
@@ -168,7 +172,7 @@ private fun Part(
             }
             end()
         }
-        Spacer(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(3.dp).drawBehind { drawBar(filled, look.c, 2.dp.toPx()) })
+        Spacer(Modifier.padding(horizontal = 14.dp).fillMaxWidth().height(3.dp).drawBehind { drawBar(bar.at.toDouble(), look.c, 2.dp.toPx()) })
         more()
     }
 }

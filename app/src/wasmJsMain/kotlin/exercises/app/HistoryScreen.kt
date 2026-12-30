@@ -1,7 +1,6 @@
 package exercises.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -99,7 +98,6 @@ private val ROUND = 14.dp
 /** Where the row's delete button shows, and how long a row that was let go is on its way: the classic app's `.18s ease`. */
 private val BIN = Swipe.OPEN.dp
 private const val GLIDE_MS = 180
-private val Ease = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 /**
  * @param showing the page as the core publishes it, null while another screen shows

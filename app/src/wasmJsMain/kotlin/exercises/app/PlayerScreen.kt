@@ -1,7 +1,6 @@
 package exercises.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
@@ -18,7 +17,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,6 +26,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,7 +35,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -58,7 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import exercises.core.ClosingPage
 import exercises.core.Countdown
@@ -70,7 +68,6 @@ import exercises.core.PlayerWeight
 import exercises.core.PlayerWords
 import exercises.core.RepsCounter
 import exercises.core.TimerLength
-import kotlin.math.roundToInt
 
 // The player: one exercise at a time, over the screen and the tab bar. What
 // stands on its page and what a tap does is the core's (PlayerEngine, its
@@ -82,9 +79,6 @@ import kotlin.math.roundToInt
  * classic app's half second (js/app.js, "Long-press the weight value").
  */
 private const val LONG_PRESS_MS = 500L
-
-/** The classic app's "ease", for an exercise that comes in from the side. */
-private val Ease = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 private val Shrunk94 = Pressed.shrunkTo(0.94f)
 
@@ -114,6 +108,11 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
         // The page is drawn again without the slide when Edit or the way of counting is tapped: that ends one on its way.
         if (slides) slide.animateTo(1f, tween(220, easing = Ease)) else slide.snapTo(1f)
     }
+
+    // The one before it comes from the left, where it lies. In the classic app that one comes from the right as well.
+    val was = remember { intArrayOf(state.index) }
+    val side = remember(state.index) { if (state.index < was[0]) -1 else 1 }
+    SideEffect { was[0] = state.index }
 
     // The classic app makes its card anew at every drawing, so a card that was pushed up starts at its top again.
     val scroll = remember(state.index, exercise?.editing, exercise?.counting, exercise == null) { ScrollState(0) }
@@ -150,23 +149,12 @@ internal fun PlayerLayer(session: Session, playing: State<PlayerState?>, look: L
             },
             body = {
                 Box(
-                    Modifier.fillMaxWidth()
-                        // An exercise that comes in is pushed aside by whole pixels, and over
-                        // it lies a veil of the page's own colour that thins out. On the screen
-                        // that is the classic app's fade to the last bit, and it is made of
-                        // what the app draws anyway: a page drawn half transparent would be a
-                        // kind of drawing of its own, and its first frame would wait (Kept.kt).
-                        .offset { IntOffset(((1f - slide.value) * 26.dp.toPx()).roundToInt(), 0) }
-                        .drawWithContent {
-                            drawContent()
-                            val veil = 1f - slide.value
-                            if (veil > 0f) drawRect(surface, alpha = veil)
-                        },
+                    Modifier.fillMaxWidth().comesOn(DpOffset(26.dp * side, 0.dp), surface) { slide.value },
                     contentAlignment = Alignment.Center,
                 ) {
                     when (page) {
                         is ExercisePage -> Exercise(page, session, player, look, surface, figure = minOf(width * 0.52f, 190.dp))
-                        is ClosingPage -> Closing(page, look, onBack = player::close)
+                        is ClosingPage -> Closing(page, session, look, surface, onBack = player::close)
                     }
                 }
             },
@@ -555,28 +543,38 @@ private fun Clock(countdown: Countdown, look: Look, onTap: () -> Unit) {
     }
 }
 
+/** How long the words of the page after a list are on their way. */
+private const val RISES_MS = 320
+
 /**
  * The page after the last exercise of a list: how many of them have a set
  * today, and the way back. Between the two stands what was done, and which
  * weights went up on the way, which is v2's own.
+ *
+ * What it says rises into its place, which is v2's own as well. The way back
+ * stands where it stays from the first frame on, for a finger that is there.
  */
 @Composable
-private fun Closing(page: ClosingPage, look: Look, onBack: () -> Unit) {
+private fun Closing(page: ClosingPage, session: Session, look: Look, surface: Color, onBack: () -> Unit) {
+    val words = remember { Goes(if (session.still(look)) 1f else 0f) }
+    LaunchedEffect(words) { words.to(1f, RISES_MS, Ease) { session.still(look) } }
     Column(
         Modifier.widthIn(max = 520.dp).fillMaxWidth().padding(vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        BasicText(PlayerWords.CLOSING_TITLE, Modifier.semantics { heading() }, style = look.type.closingTitle)
-        Spacer(Modifier.height(9.dp))
-        // The flexed arm at its end is one of the characters that the app draws.
-        Words(page.line, look.type.closingLine)
-        val summary = page.summary
-        if (summary != null) {
-            Spacer(Modifier.height(4.dp))
-            BasicText(summary.inOneLine().brokenAtItsDots(), style = look.type.closingSummary)
-            if (summary.up.isNotEmpty()) {
-                Spacer(Modifier.height(20.dp))
-                WentUp(summary.up, look, Modifier.lined(look.c.card, look.c.line, 1.dp, 14.dp).padding(horizontal = 15.dp, vertical = 13.dp))
+        Column(Modifier.fillMaxWidth().comesOn(DpOffset(0.dp, 14.dp), surface) { words.at }, horizontalAlignment = Alignment.CenterHorizontally) {
+            BasicText(PlayerWords.CLOSING_TITLE, Modifier.semantics { heading() }, style = look.type.closingTitle)
+            Spacer(Modifier.height(9.dp))
+            // The flexed arm at its end is one of the characters that the app draws.
+            Words(page.line, look.type.closingLine)
+            val summary = page.summary
+            if (summary != null) {
+                Spacer(Modifier.height(4.dp))
+                BasicText(summary.inOneLine().brokenAtItsDots(), style = look.type.closingSummary)
+                if (summary.up.isNotEmpty()) {
+                    Spacer(Modifier.height(20.dp))
+                    WentUp(summary.up, look, Modifier.lined(look.c.card, look.c.line, 1.dp, 14.dp).padding(horizontal = 15.dp, vertical = 13.dp))
+                }
             }
         }
         Spacer(Modifier.height(21.dp))

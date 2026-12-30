@@ -13,7 +13,7 @@ const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
 const { tap, tab, button, said, tileOf } = require('./app.cjs');
 const { nothingWentWrong } = require('./beside.cjs');
-const { NOW, DAY, catalog, trained, bothExercises } = require('./today.cjs');
+const { NOW, DAY, LAST, catalog, trained, allButOne, bothExercises } = require('./today.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo' });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
@@ -158,16 +158,6 @@ test('whoever trains with the routine only is offered that and no word in the ba
 });
 
 // ————— the end of a list —————
-// All of série E but its last exercise, done from five past eight this morning on, three sets of ten each. Two weights went up on the way, and one went down.
-async function allButOne() {
-  const { ofSeries } = await catalog(), done = ofSeries('e').slice(0, -1), at = i => NOW - 115 * 60000 + i * 6 * 60000, change = (ex, from, to, i) => ({ t: at(i), d: '2026-10-16', ex, from, to });
-  return {
-    log: done.flatMap(ex => [0, 1, 2].map(() => ex)).map((ex, i) => ({ t: at(i), d: '2026-10-16', ex: ex.id, mode: 'reps', v: 10, w: ex.weight })),
-    wlog: [change('smith-bench-press', 27.5, 30, 1), change('crossover-single', 6, 5, 9), change('french-press-cable', 35, 40, 12)],
-  };
-}
-// Three sets of thirty with 20 kg come to that at ten o'clock.
-const LAST = { line: '18 sets · 240 reps · 5,490 kg · 1h 55', up: [['Smith Machine Bench Press', '27.5 → 30 kg'], ['Cable French Press', '35 → 40 kg']] };
 // Both apps on the page that comes after the last exercise of série E.
 async function atTheEnd(fixtures, look) {
   const both = await bothExercises(fixtures, await allButOne(), look), { page } = fixtures, { says, go, onBoth } = both;

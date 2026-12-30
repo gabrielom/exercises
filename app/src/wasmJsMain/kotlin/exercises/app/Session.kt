@@ -45,6 +45,9 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     /** Every finger and every turn of the wheel, before the screen hears of it: the viewer's, and the pinch that is nobody's. */
     val fingers = Fingers(app.viewer, app.keypad, ::touched)
 
+    /** The mark of the exercise that was ticked last, while it grows into its place. */
+    val growing = Growing()
+
     /** The first filter bar, sideways. */
     val categoryBar = ScrollState(0)
 

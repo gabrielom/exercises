@@ -33,6 +33,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -115,11 +116,9 @@ internal fun PaletteLayer(session: Session, finding: State<PaletteState?>, look:
             Asked(session, state.typed, look)
             Rule(line, look)
             // Where it is the last thing on the card, it ends above the card's round corners.
-            val list = Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = if (keys) 0.dp else EDGE).height(SHOWN)
-            if (state.items.isEmpty()) {
-                Box(list, contentAlignment = Alignment.TopCenter) { BasicText(PaletteWords.NOTHING, Modifier.padding(top = 24.dp), style = look.type.findNothing) }
-            } else {
-                Found(session, state, look, withKeys = wide, list)
+            Box(Modifier.fillMaxWidth().weight(1f, fill = false).padding(bottom = if (keys) 0.dp else EDGE).height(SHOWN), contentAlignment = Alignment.TopCenter) {
+                Found(session, state, look, withKeys = wide)
+                if (state.items.isEmpty()) BasicText(PaletteWords.NOTHING, Modifier.padding(top = 24.dp), style = look.type.findNothing)
             }
             if (keys) {
                 Rule(line, look)
@@ -181,17 +180,26 @@ private fun keyOf(item: PaletteItem): String = item.exercise?.id ?: "${item.name
  * @param withKeys the chosen line shows that Enter goes there
  */
 @Composable
-private fun Found(session: Session, state: PaletteState, look: Look, withKeys: Boolean, modifier: Modifier) {
+private fun Found(session: Session, state: PaletteState, look: Look, withKeys: Boolean) {
     val place = rememberLazyListState()
     val mouse = remember { Mouse() }
     val density = LocalDensity.current
     // The chosen line is on the screen from the first frame with it on. What is found anew begins at its top.
     DisposableEffect(state) {
-        if (state.typed != mouse.typed) place.requestScrollToItem(0) else if (state.chosen != mouse.chose) place.bringOn(state.chosen, density)
+        val anew = state.typed != mouse.typed
+        // What the mouse has chosen is under it, and stays there.
+        if (anew || state.chosen != mouse.chose) {
+            place.bringOn(state.chosen, density, anew)
+            mouse.chose = -1
+        }
         mouse.typed = state.typed
         onDispose { }
     }
-    LazyColumn(modifier.pointerInput(place) { mouse.chooses(session, place, this) }, place, contentPadding = PaddingValues(vertical = EDGE)) {
+    LazyColumn(
+        // How much of the list shows is known once it is laid out, and is another in a window that has become lower.
+        Modifier.fillMaxSize().onSizeChanged { place.bringOn(state.chosen, density) }.pointerInput(place) { mouse.chooses(session, place, this) },
+        place, contentPadding = PaddingValues(vertical = EDGE),
+    ) {
         items(state.items.size, key = { keyOf(state.items[it]) }) { at ->
             val item = state.items[at]
             Line(item, at == state.chosen, session, look, withKeys, Modifier.toldOnScreen(OnScreen.List(place), keyOf(item))) { session.goTo(at) }
@@ -202,22 +210,25 @@ private fun Found(session: Session, state: PaletteState, look: Look, withKeys: B
 /** How far the list is scrolled, in pixels. Its lines are equally high. */
 private fun LazyListState.scrolled(line: Int): Int = firstVisibleItemIndex * line + firstVisibleItemScrollOffset
 
-/** Scrolls as little as it takes for all of a line to show. */
-private fun LazyListState.bringOn(chosen: Int, density: Density) {
+/**
+ * Scrolls as little as it takes for all of a line to show.
+ *
+ * @param anew from the top, wherever the list is
+ */
+private fun LazyListState.bringOn(chosen: Int, density: Density, anew: Boolean = false) {
     val high = with(density) { LINE.roundToPx() }
     val room = layoutInfo.viewportSize.height - 2 * with(density) { EDGE.roundToPx() }
-    if (room <= 0) return
-    val at = scrolled(high)
+    val at = if (anew) 0 else scrolled(high)
     val top = chosen * high
-    val to = if (top < at) top else if (top + high > at + room) top + high - room else return
-    requestScrollToItem(to / high, to % high)
+    val to = if (top < at) top else if (room > 0 && top + high > at + room) top + high - room else at
+    if (anew || to != at) requestScrollToItem(to / high, to % high)
 }
 
 /** The mouse chooses the line that it is moved over. One that rests chooses none, also when the lines are scrolled away under it, and Compose says of such a one that it moved. */
 private class Mouse {
     private var at: Offset? = null
 
-    /** The line that it has chosen last, and what was typed when the list was last drawn. */
+    /** The line that it has chosen, until another one is, and what was typed when the list was last drawn. */
     var chose = -1
     var typed: String? = null
 

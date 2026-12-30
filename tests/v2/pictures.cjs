@@ -28,7 +28,7 @@
 //   sign     it is a sign that is drawn, and not letters
 //   bowed    it is a sign that is nearly a circle: one renderer draws so thin a bow a little heavier than the other
 //   over     it floats over the page
-//   shadow   it throws a small one, in which its edges are found: they are held to the classic app's picture
+//   shadow   it throws one, in which its edges are found: they are held to the classic app's picture
 //   pressed  a finger rests on it, and it is a little smaller for that: its edges lie wherever that puts them, and not on whole pixels
 //   soft     it is not measured: its edges lie in a shadow, or are none of its own
 //   foot     it is the bar at the foot or stands on it

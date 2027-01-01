@@ -32,26 +32,13 @@ private data class SaysToAMouse(val words: Density.(Offset) -> String?) : Modifi
 }
 
 private class SaysToAMouseNode(var words: Density.(Offset) -> String?) : Modifier.Node(), PointerInputModifierNode {
+    // Compose tells what the mouse has left before it tells what it has come to, so the last word is that of the thing under it.
     override fun onPointerEvent(pointerEvent: PointerEvent, pass: PointerEventPass, bounds: IntSize) {
         if (pass != PointerEventPass.Main) return
         val mouse = pointerEvent.changes.fastFirstOrNull { it.type == PointerType.Mouse } ?: return
-        say(if (pointerEvent.type == PointerEventType.Exit) null else requireDensity().words(mouse.position))
+        BrowserPage.says(if (pointerEvent.type == PointerEventType.Exit) null else requireDensity().words(mouse.position))
     }
 
-    override fun onCancelPointerInput() = say(null)
-
-    // What has gone says nothing any more, also when the mouse has not moved since.
-    override fun onDetach() = say(null)
-
-    private fun say(now: String?) {
-        // The thing that the mouse has come to may have had its say before this one hears that it has left.
-        if (now == null && saying !== this) return
-        saying = if (now == null) null else this
-        BrowserPage.says(now)
-    }
-
-    private companion object {
-        /** Whose words they are at the moment. */
-        var saying: SaysToAMouseNode? = null
-    }
+    // Heard when something else has taken the mouse, and when this goes from under one that nobody has moved.
+    override fun onCancelPointerInput() = BrowserPage.says(null)
 }

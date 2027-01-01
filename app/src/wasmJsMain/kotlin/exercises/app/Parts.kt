@@ -256,33 +256,43 @@ internal fun PaleWideButton(words: String, look: Look, onTap: () -> Unit) {
 private val ShrunkAnswer = Pressed.shrunkTo(0.97f)
 
 /**
- * The two answers to what lies over the screen and waits for one, side by
- * side: first the one that leaves everything as it is.
+ * The answer that does it, to what lies over the screen and waits for one.
  *
- * @param takesAway the other one takes something away, and is red
+ * @param takesAway it takes something away, and is red
  */
 @Composable
-internal fun TwoAnswers(no: String, yes: String, look: Look, modifier: Modifier = Modifier, takesAway: Boolean = false, onNo: () -> Unit, onYes: () -> Unit) {
+internal fun Answer(words: String, look: Look, modifier: Modifier = Modifier, takesAway: Boolean = false, onTap: () -> Unit) {
     val c = look.c
+    BasicText(
+        words,
+        modifier
+            .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onTap)
+            .field(if (takesAway) c.danger else c.accent, 14.dp)
+            .padding(vertical = 14.dp),
+        style = if (takesAway) look.type.answerTakesAway else look.type.answerDoes, maxLines = 1,
+    )
+}
+
+/** Any other answer, with a line around it: "Cancel", or another way to go on. */
+@Composable
+internal fun PaleAnswer(words: String, look: Look, modifier: Modifier = Modifier, onTap: () -> Unit) {
+    val c = look.c
+    BasicText(
+        words,
+        modifier
+            .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onTap)
+            .lined(c.card, c.lineStrong, 1.5.dp, 14.dp)
+            .padding(vertical = 14.dp),
+        style = look.type.answer, maxLines = 1,
+    )
+}
+
+/** Two answers side by side: first the one that leaves everything as it is. */
+@Composable
+internal fun TwoAnswers(no: String, yes: String, look: Look, modifier: Modifier = Modifier, takesAway: Boolean = false, onNo: () -> Unit, onYes: () -> Unit) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        BasicText(
-            no,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onNo)
-                .lined(c.card, c.lineStrong, 1.5.dp, 14.dp)
-                .padding(vertical = 14.dp),
-            style = look.type.answer, maxLines = 1,
-        )
-        BasicText(
-            yes,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button, onClick = onYes)
-                .field(if (takesAway) c.danger else c.accent, 14.dp)
-                .padding(vertical = 14.dp),
-            style = if (takesAway) look.type.answerTakesAway else look.type.answerDoes, maxLines = 1,
-        )
+        PaleAnswer(no, look, Modifier.weight(1f), onNo)
+        Answer(yes, look, Modifier.weight(1f), takesAway, onYes)
     }
 }
 

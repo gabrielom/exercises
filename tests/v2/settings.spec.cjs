@@ -347,7 +347,7 @@ test.describe('on other devices', () => {
       await push(150, [8, 200]);
       await tap(page, row('Reset weight changes'));
       await go(600);
-      expect((await itself()).asked.yes).toBe('Clear');
+      expect((await itself()).asked.answers).toEqual(['Cancel', 'Clear']);
       await alike(`${where} the question`, thing => !!thing.over);
       await page.keyboard.press('Escape');
       await go(450);

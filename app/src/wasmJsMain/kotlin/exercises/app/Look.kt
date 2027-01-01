@@ -323,9 +323,9 @@ internal class Type(family: FontFamily, c: Palette) {
     val syncDevices = base.copy(color = c.muted, fontSize = 11.sp)
     val syncGist = SpanStyle(color = c.accentDark)
 
-    // A question that Settings ask, which is v2's own: what is asked, and what there is to know.
-    val questionAsks = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.35.em)
-    val questionSays = base.copy(color = c.muted2, fontSize = 13.sp)
+    // A question that Settings ask, which is v2's own: what is asked, and what there is to know. Its lines are whole points high, so that a question of any length is as high on every screen.
+    val questionAsks = base.copy(fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 21.sp)
+    val questionSays = base.copy(color = c.muted2, fontSize = 13.sp, lineHeight = 19.sp)
 
     // The keypad, which is v2's own. Its texts are the player's in kind: the question as the
     // line under a name, the number as a number that counts, OK as the large button.

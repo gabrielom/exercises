@@ -223,7 +223,7 @@ internal fun Root(session: Session) {
         // The figure on a screen of its own lies over everything, the message included, as in the classic app.
         ViewerLayer(session, viewing, look, crossRight)
         // A question that Settings ask is asked with nothing of the above open.
-        QuestionLayer(session, question, look)
+        QuestionLayer(session, question, look, width = width, height = height)
     }
 }
 

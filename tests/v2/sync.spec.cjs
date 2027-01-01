@@ -26,6 +26,27 @@ const shared = () => ({
   devices: { aaaa: { id: 'aaaa', name: 'iPad', seen: NOW - 3 * DAY }, bbbb: { id: 'bbbb', name: 'iPhone', seen: NOW - 2 * DAY } },
 });
 
+// What the app holds and the classic app does not, as much of it as makes the
+// question before its first sync as long as it gets: sets that were logged in
+// it alone, choices for twelve exercises, and a set that was deleted there.
+// The rules of it have their own tests (JoinTest in core/), and the next test
+// but one does such things with the app's own buttons.
+const TWELVE = ['pec-deck', 'chest-press', 'bench-press-flat', 'triceps-pushdown', 'leg-curl-lying', 'hip-abductor', 'hip-adductor', 'ab-machine', 'seated-row-high', 'seated-row-low', 'preacher-curl', 'leg-press-90'];
+const holdsMore = page => page.evaluate(([now, exercises]) => {
+  const read = key => JSON.parse(localStorage.getItem('exv2.data.' + key) || 'null'), write = (key, value) => localStorage.setItem('exv2.data.' + key, JSON.stringify(value));
+  const [first, ...others] = read('log');
+  write('log', [...others, ...Array.from({ length: 1234 }, (_, i) => ({ ...first, t: now - (1234 - i) * 1000, d: '2026-10-14' }))]);
+  write('deleted', [...(read('deleted') || []), `${first.t}|${first.ex}|`]);
+  write('prefs', { ...read('prefs'), ...Object.fromEntries(exercises.map(ex => [ex, { reps: 7, _ts: now }])) });
+}, [NOW, TWELVE]);
+const LONGEST = {
+  says: [
+    'Take along what you did in v2 so far?', 'v2 holds 1,234 sets that the classic app does not have, and changed weights or reps for 12 exercises.',
+    'Take it along, and every device that syncs gets it. Leave it out, and it is deleted here.', 'What you deleted in v2 alone comes back.',
+  ],
+  answers: ['Take along', 'Leave out', 'Cancel'],
+};
+
 async function bothSyncing(fixtures, look = {}) {
   const { context, page, seen } = fixtures, gists = { files: { [GIST]: JSON.stringify(shared()) } }, asked = [];
   await gitHubFor(context, gists, asked);
@@ -191,7 +212,7 @@ test('a connected device syncs at a tap, hands out its setup code, and is discon
   // ————— "Disconnect" —————
   const words = await classicAsks('sync-off', false);
   const ask = async () => { await tap(page, button(page, 'Disconnect')); await go(600); return (await itself()).asked; };
-  expect(await ask(), 'the classic app\'s own question').toEqual({ says: words, yes: 'Disconnect' });
+  expect(await ask(), 'the classic app\'s own question').toEqual({ says: words, answers: ['Cancel', 'Disconnect'] });
   await alike('the question', thing => !!thing.over);
   await tap(page, button(page, 'Cancel'));
   await go(450);
@@ -241,6 +262,105 @@ test('where the classic app on the device syncs already, one tap joins its gist,
   expect(after, 'the classic app\'s connection is as it was').toEqual(theirs);
   await alike('the page of the two that sync');
   expect(neverMeasured().filter(name => /Join|classic app on/.test(name)), 'and what is offered was measured').toEqual([]);
+  await wentWrong();
+});
+
+test('before the app syncs for the first time it asks what is to become of what was done in it alone, on a card with three answers, and does as it is told', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(300_000);
+  const { beside, gists, asked, alike, same, drawnAlike, told, open, go, show, push, hold, letGo, says, classicSays, field, theirField, stored, wentWrong, itself, neverMeasured } = await bothSyncing({ context, page, server, seen, tmp });
+  const press = async locator => { await tap(page, locator); await go(450); };
+  // The gist, and what each of the two apps holds: how many sets, how many of them were logged in this test, how many deletions, and the weight of an exercise.
+  const held = async () => {
+    const own = await page.evaluate(() => ['exercises.', 'exv2.data.'].map(prefix => Object.fromEntries(['log', 'deleted', 'prefs'].map(key => [key, JSON.parse(localStorage.getItem(prefix + key) || 'null')]))));
+    return [JSON.parse(gists.files[GIST]), ...own].map(({ log, deleted, prefs }) => ({ sets: log.length, logged: log.filter(set => set.t >= NOW).length, deleted: deleted.length, weight: prefs['chest-press']?.weight ?? null }));
+  };
+  // ————— the app is tried out —————
+  // An exercise is logged, the weight of another one is raised, and yesterday's three sets are deleted: in the app alone.
+  const triedOut = async () => {
+    await show('Exercises');
+    await go(450);
+    await press(ticks(page).nth(1));
+    await press(page.getByRole('button', { name: /^Chest Press/ }).first());
+    await press(button(page, 'Edit weight, reps and timer'));
+    await press(button(page, 'More weight'));
+    await press(button(page, 'Close'));
+    await press(tab(page, 'History'));
+    await press(page.getByRole('button', { name: /^Yesterday/ }));
+    await press(page.getByRole('button', { name: /^Pec Deck/ }).first());
+    await press(button(page, 'Delete these sets'));
+    await go(5000);
+    await open();
+    asked.length = 0;
+  };
+  const asks = async name => { await tap(page, button(page, name)); await go(600); return (await itself()).asked; };
+  await open();
+  await theirField.click();
+  await beside.keyboard.type(TOKEN);
+  await beside.click('[data-act="sync-connect"]');
+  await classicSays('Sync connected · 1 set pulled');
+  await go(5000);
+  await awayAndBack(page);
+  const before = { sets: 1291, logged: 0, deleted: 1, weight: null }, alone = { sets: 1291, logged: 3, deleted: 4, weight: 51 };
+  expect(await held(), 'the app has taken in what the classic app got from the gist').toEqual([before, before, before]);
+  await triedOut();
+  expect(await held(), 'what is done in the app stays there for now').toEqual([before, before, alone]);
+
+  // ————— "Cancel" —————
+  const question = { ...LONGEST, says: LONGEST.says.with(1, 'v2 holds 3 sets that the classic app does not have, and changed weights or reps for 1 exercise.') };
+  // So far down the page no words of it lie right behind the edges of the card.
+  await push(113);
+  expect(await asks('Join its sync')).toEqual(question);
+  const card = thing => !!thing.over;
+  await alike('the question', card);
+  expect(await quiet(page), 'while it is open no other build is started').toBe(false);
+  for (const answer of question.answers) {
+    await hold(beside.locator('.asked button', { hasText: answer }));
+    await drawnAlike(`the question with a finger on "${answer}" is drawn as it is to be`, { only: card });
+    await letGo();
+  }
+  expect(neverMeasured().filter(name => /question|dimmed|Take|Leave|Cancel|v2 holds|you deleted/.test(name)), 'and everything on the card was measured').toEqual([]);
+  const gone = why => expect.poll(async () => (await told()).some(thing => thing.role === 'dialog'), { message: why }).toBe(false);
+  for (const [how, no] of [['"Cancel"', () => tap(page, button(page, 'Cancel'))], ['Back', () => page.goBack()]]) {
+    await no();
+    await go(450);
+    await gone(how + ' takes the question away');
+    await same('and leaves the page as it was');
+    expect((await stored())[1], 'the app does not sync').toBe(null);
+    expect(await asks('Join its sync'), 'and asks again the next time').toEqual(question);
+  }
+  expect(await held(), 'nothing has become of anything').toEqual([before, before, alone]);
+  expect(asked, 'and GitHub was not asked').toEqual([]);
+
+  // ————— "Leave out" —————
+  const ROUND = ['GET /gists/' + GIST, 'PATCH /gists/' + GIST];
+  await tap(page, button(page, 'Leave out'));
+  await says('Sync connected');
+  await go(5000);
+  expect(asked).toEqual(ROUND);
+  expect(await held(), 'the app has what the classic app has, and nobody has heard of the rest').toEqual([before, before, before]);
+  await same('the page of an app that syncs');
+
+  // ————— "Take along" —————
+  // The app leaves the gist, is tried out again, and is connected with a token this time.
+  expect((await asks('Disconnect')).answers).toEqual(['Cancel', 'Disconnect']);
+  await press(button(page, 'Disconnect'));
+  await itself();
+  await go(5000);
+  await triedOut();
+  expect(await held()).toEqual([before, before, alone]);
+  await field.click();
+  await page.keyboard.type(TOKEN);
+  expect(await asks('Connect')).toEqual(question);
+  await tap(page, button(page, 'Cancel'));
+  await go(450);
+  expect(await field.inputValue(), 'what was typed stands there still').toBe(TOKEN);
+  await asks('Connect');
+  await tap(page, button(page, 'Take along'));
+  await says('Sync connected · 3 sets pulled');
+  await go(5000);
+  expect(asked).toEqual(['GET /gists?per_page=100', ...ROUND]);
+  const after = { sets: 1294, logged: 3, deleted: 1, weight: 51 };
+  expect(await held(), 'the sets and the weight are shared, and what was deleted is back').toEqual([after, before, after]);
   await wentWrong();
 });
 
@@ -506,6 +626,43 @@ test.describe('on other devices', () => {
     await inEachWindow('a device that is connected');
     await wentWrong();
   });
+
+  test('in such windows the question about what was done in the app alone stands as it is to. Where there is no height for its three answers they stand side by side, and where it does not fit at all it can be scrolled', async ({ context, page, server, seen, tmp }) => {
+    test.setTimeout(300_000);
+    const { beside, go, alike, open, resize, push, itself, field, theirField, asked, wentWrong } = await bothSyncing({ context, page, server, seen, tmp }, { dark: true });
+    await open();
+    await holdsMore(page);
+    // The same is typed into both, so that the page under the question is the same.
+    for (const at of [theirField, field]) await at.fill('ghp');
+    let dark = true;
+    // So far down the page no words of it lie right behind the edges of the card.
+    for (const [width, height, strip, darkNow, down, where] of [
+      [1194, 834, 20, true, 59, 'on a tablet that lies on its side'], [700, 900, 0, false, 26, 'in a window that is not quite wide'], [844, 390, 21, false, 135, 'on a phone that lies on its side'], [568, 320, 0, false, 170, 'on a small one that does'],
+      [360, 640, 0, true, 142, 'on a small phone'], [320, 560, 0, false, 20, 'on a smaller one'], [320, 400, 0, false, 53, 'in a window that is lower than the question'],
+    ]) {
+      if (darkNow !== dark) {
+        for (const of of [page, beside]) await of.emulateMedia({ colorScheme: darkNow ? 'dark' : 'light' });
+        await go(450);
+        dark = darkNow;
+      }
+      await resize(width, height, strip);
+      await push(-5000, [8, 60]);
+      await push(down, [8, 60]);
+      await tap(page, button(page, 'Connect'));
+      await go(600);
+      expect((await itself()).asked, where).toEqual(width > 500 && height < 440 ? { ...LONGEST, answers: LONGEST.answers.toReversed() } : LONGEST);
+      await alike(`${where} the question`, thing => !!thing.over);
+      if (height === 400) {
+        await push(5000, [160, 200]);
+        await alike(`${where} the end of it`, thing => !!thing.over);
+      }
+      await tap(page, button(page, 'Cancel'));
+      await go(450);
+      expect((await itself()).asked, '"Cancel" takes it away').toBe(null);
+    }
+    expect(asked, 'GitHub was not asked').toEqual([]);
+    await wentWrong();
+  });
 });
 
 for (const { pixels, where, width, height, fine } of [
@@ -516,7 +673,7 @@ for (const { pixels, where, width, height, fine } of [
   test.use({ deviceScaleFactor: pixels, viewport: { width, height } });
   test(`${where} the card is drawn with the same five kinds of drawing`, async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
-    const { alike, same, open, go, onBoth, field, beside, connected, wentWrong } = await bothSyncing({ context, page, server, seen, tmp });
+    const { alike, same, open, go, onBoth, push, field, beside, connected, itself, wentWrong } = await bothSyncing({ context, page, server, seen, tmp });
     const looks = async what => (fine ? alike(what) : (await go(450), same(what, 5)));
     await open();
     await looks('how to begin');
@@ -531,8 +688,16 @@ for (const { pixels, where, width, height, fine } of [
     await looks('the page with the setup code');
     await tap(page, button(page, 'Disconnect'));
     await go(600);
-    await page.keyboard.press('Escape');
-    await go(450);
+    await tap(page, button(page, 'Disconnect'));
+    await go(5000);
+    await holdsMore(page);
+    await itself();
+    // So far down the page no words of it lie right behind the edges of the card.
+    await push(113);
+    await tap(page, button(page, 'Join its sync'));
+    await go(600);
+    expect((await itself()).asked).toEqual(LONGEST);
+    if (fine) await alike('the question with three answers', thing => !!thing.over); else await same('the question with three answers', 5);
     await wentWrong();
   });
 });

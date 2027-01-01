@@ -46,17 +46,24 @@ const styles = line => `
   .turn i { position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 8px; background: var(--card); }
   .turn.on { background: var(--accent); }
   .turn.on i { left: 19px; }
-  .asked { position: fixed; inset: 0; z-index: 100; background: rgba(24, 25, 20, 0.5); display: grid; place-items: center; padding: 24px; }
+  .asked { position: fixed; inset: 0; z-index: 100; background: rgba(24, 25, 20, 0.5); display: grid; place-items: center; padding: 8px 24px; overflow-y: auto; }
   .asked > div { width: 100%; max-width: 340px; background: var(--card); border: 1px solid var(--line); border-radius: 22px; padding: 19px 17px 17px; display: grid; gap: 8px; }
-  .asked h3 { font-size: 15.5px; font-weight: 600; line-height: 1.35; letter-spacing: 0; }
-  .asked p { font-size: 13px; color: var(--muted2); }
-  .asked .two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
-  .asked button { font-size: 15.5px; font-weight: 600; text-align: center; border-radius: 14px; padding: 14px 0; }
-  .asked button:first-child { box-shadow: inset 0 0 0 ${line}px var(--line-strong); }
-  .asked button:last-child { background: var(--danger); color: #f7f2f0; }
+  .asked h3 { font-size: 15.5px; font-weight: 600; line-height: 21px; letter-spacing: 0; }
+  .asked p { font-size: 13px; line-height: 19px; color: var(--muted2); }
+  .asked .two, .asked .three { display: grid; gap: 8px; margin-top: 10px; }
+  .asked .two { grid-template-columns: 1fr 1fr; }
+  .asked button { font-size: 15.5px; font-weight: 600; text-align: center; border-radius: 14px; padding: 14px 0; box-shadow: inset 0 0 0 ${line}px var(--line-strong); }
+  .asked .does { box-shadow: none; background: var(--accent); color: #f7f8f2; }
+  .asked .takes { box-shadow: none; background: var(--danger); color: #f7f2f0; }
   .asked button:active { transform: scale(0.97); }
+  @media (max-height: 439px) and (min-width: 528px) {
+    .asked > div:has(.three) { max-width: 480px; }
+    .asked .three { grid-template-columns: 1fr 1fr 1fr; }
+  }
 `;
-const dress = ({ noSync, rows, styles }) => {
+// How an answer looks by what it does: it goes on, or it takes something away. Any other has a line around it.
+const LOOKS = { 'Take along': 'does', Clear: 'takes', Delete: 'takes', Disconnect: 'takes' };
+const dress = ({ noSync, rows, styles, looks }) => {
   document.head.append(Object.assign(document.createElement('style'), { textContent: styles }));
   // What v2 says of itself and what it asks at the moment, as the test finds it. The page is written anew with it when it says something else, and after each drawing of the classic app's.
   globalThis.__its = { version: '', says: '', pill: 'Check', idle: false, first: false, asked: null, devices: null, join: null };
@@ -89,8 +96,8 @@ const dress = ({ noSync, rows, styles }) => {
     );
     document.querySelector('.asked')?.remove();
     if (!its.asked) return;
-    const [first, ...more] = its.asked.says;
-    document.body.append(element('div', { className: 'asked' }, element('div', {}, element('h3', { textContent: first }), ...more.map(text => element('p', { textContent: text })), element('div', { className: 'two' }, element('button', { textContent: 'Cancel' }), element('button', { textContent: its.asked.yes })))));
+    const [first, ...more] = its.asked.says, answers = its.asked.answers.map(words => element('button', { className: looks[words] ?? '', textContent: words }));
+    document.body.append(element('div', { className: 'asked' }, element('div', {}, element('h3', { textContent: first }), ...more.map(text => element('p', { textContent: text })), element('div', { className: answers.length > 2 ? 'three' : 'two' }, ...answers))));
   };
 };
 
@@ -237,7 +244,7 @@ const DOWN = 2.5;
 //   sync   whether the page may ask GitHub, as the one that is served may. Where it may not, the app says that it does not sync
 async function bothSettings(fixtures, { sync = true, ...look } = {}) {
   const both = await bothApps(fixtures, { store: [holdsData, NOW], read: settingsPage, now: NOW, long: true, shell: sync ? null : shellThatMayAsk(fixtures.tmp), ...look }), { page } = fixtures, { beside, go, onBoth, show, told } = both;
-  await beside.evaluate(dress, { noSync: sync ? null : NO_SYNC, rows: ROWS, styles: styles(Math.floor(1.5 * both.scale) / both.scale) });
+  await beside.evaluate(dress, { noSync: sync ? null : NO_SYNC, rows: ROWS, styles: styles(Math.floor(1.5 * both.scale) / both.scale), looks: LOOKS });
   // The classic app has the browser ask, and the browser takes the answer that the test has ready.
   const asks = [];
   let answer = false;
@@ -258,7 +265,7 @@ async function bothSettings(fixtures, { sync = true, ...look } = {}) {
     // Of sync: the names of the devices, behind when it was, and what is offered while the classic app syncs and v2 does not.
     const devices = all.findIndex(thing => thing.says.startsWith('Synced ')), join = all.findIndex(thing => thing.says.startsWith('The classic app on this device syncs already'));
     const its = asked
-      ? { asked: { says: all.filter(thing => thing.role === 'heading' || thing.role === 'text').map(thing => thing.says), yes: all.filter(thing => thing.role === 'button').at(-1).says } }
+      ? { asked: { says: all.filter(thing => thing.role === 'heading' || thing.role === 'text').map(thing => thing.says), answers: all.filter(thing => thing.role === 'button').map(thing => thing.says) } }
       : { asked: null, devices: devices < 0 ? null : all[devices + 1].says, join: join < 0 ? null : { says: all[join].says, button: all[join + 1].says, idle: await button(page, all[join + 1].says).first().isDisabled() }, ...(at < 0 ? {} : { version: all[at].says.slice(8), says: all[at + 1].says, pill, idle: await button(page, pill).isDisabled() }), ...(first ? { first: first.chosen === 'true' } : {}) };
     await beside.evaluate(its => { Object.assign(globalThis.__its, its); globalThis.__dressed(); }, its);
     return its;

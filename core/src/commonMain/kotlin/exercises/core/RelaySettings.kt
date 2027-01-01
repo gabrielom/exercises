@@ -126,6 +126,8 @@ class RelaySettings internal constructor(
     private val questions: Questions,
     /** Where the app is ([Host.address]). */
     private val address: String,
+    /** Goes on, once it is settled what becomes of what was done in the preview alone ([Settings.first]). */
+    private val first: (go: () -> Unit) -> Unit,
     /** Settings are on the screen, and no question lies over them. */
     private val reached: () -> Boolean,
 ) {
@@ -220,7 +222,7 @@ class RelaySettings internal constructor(
     /** "Start", on the first device. */
     fun start() {
         on<RelaySetup>() ?: return
-        begin(RelayWork.STARTING) { done -> sync.start(chosen, done) }
+        first { begin(RelayWork.STARTING) { done -> sync.start(chosen, done) } }
     }
 
     /**
@@ -237,7 +239,9 @@ class RelaySettings internal constructor(
             if (!sync.possible) toast.say(NOT_HERE) else if (sync.connected) toast.say(ALREADY)
         }
         on<RelaySetup>() ?: return
-        begin(RelayWork.JOINING) { done -> sync.join(text, done) }
+        val join = { begin(RelayWork.JOINING) { done -> sync.join(text, done) } }
+        // What no relay is even asked about is said at once.
+        if (sync.refuses(text) == null) first(join) else join()
     }
 
     private fun begin(work: RelayWork, how: (done: (SyncResult) -> Unit) -> Unit) {

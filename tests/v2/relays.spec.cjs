@@ -252,6 +252,12 @@ async function device(browser, server, errors, { clock = false } = {}) {
 function withWords(device) {
   const { page } = device;
   const card = async () => (await run(page, 'relays.card')).split('\n');
+  // Does something that the app says a word about when it is through, and gives back that word.
+  const said = async (what, a = '') => {
+    await run(page, what, a);
+    await expect.poll(async () => (await card()).includes('work none'), { message: 'it is through', timeout: 20_000 }).toBe(true);
+    return run(page, 'app.message');
+  };
   return Object.assign(device, {
     card,
     // Where the devices will meet, on one that does not sync yet.
@@ -261,11 +267,13 @@ function withWords(device) {
       for (const address of proposed) await run(page, 'relays.remove', address);
       expect((await card()).slice(3)).toEqual(addresses.map(address => address + ' nothing'));
     },
-    // Does something that the app says a word about when it is through, and gives back that word.
-    said: async (what, a = '') => {
+    said,
+    // The same where the preview holds sets of its own: it asks what is to become of them first, before any relay is called.
+    takenAlong: async (what, a = '') => {
       await run(page, what, a);
-      await expect.poll(async () => (await card()).includes('work none'), { message: 'it is through', timeout: 20_000 }).toBe(true);
-      return run(page, 'app.message');
+      expect((await run(page, 'app.asks')).split('\n')[0]).toBe('Take along what you did in v2 so far?');
+      expect((await card()).slice(0, 2)).toEqual(['setup', 'work none']);
+      return said('app.answer', 'yes');
     },
     log: (exercise, count) => run(page, 'app.log', exercise, String(count)),
     sets: async exercise => Number(await run(page, 'app.sets', exercise)),
@@ -282,7 +290,7 @@ test('two devices sync through three relays with no account anywhere, and the re
   const one = await device(browser, server, errors);
   await one.log('calf-press', 2);
   await one.meet(addresses);
-  expect(await one.said('relays.start')).toBe('Sync connected');
+  expect(await one.takenAlong('relays.start')).toBe('Sync connected');
   expect(await one.with()).toEqual(Object.fromEntries(addresses.map(address => [address, EVERYTHING])));
 
   // Its code, on the other one.
@@ -293,7 +301,7 @@ test('two devices sync through three relays with no account anywhere, and the re
   expect(Number(squares), 'and as a picture').toBeGreaterThan(20);
   const two = await device(browser, server, errors);
   await two.log('squat', 3);
-  expect(await two.said('relays.join', code)).toBe('Sync connected · 2 sets pulled');
+  expect(await two.takenAlong('relays.join', code)).toBe('Sync connected · 2 sets pulled');
   expect([await two.sets('calf-press'), await two.sets('squat')]).toEqual([2, 3]);
   expect(await two.with(), 'it has the relays from the code').toEqual(await one.with());
   expect(await one.said('relays.sync')).toBe('Synced · 3 new sets pulled');
@@ -437,7 +445,7 @@ test('in a real release: a link brings a setup code and joining takes a tap, and
   await settled(page);
   await first.log('calf-press', 2);
   await first.meet([relay.address]);
-  expect(await first.said('relays.start')).toBe('Sync connected');
+  expect(await first.takenAlong('relays.start')).toBe('Sync connected');
   await run(page, 'relays.code');
   const [code, link] = await first.code();
   expect(link).toBe(server.v2 + '#' + code);
@@ -455,7 +463,7 @@ test('in a real release: a link brings a setup code and joining takes a tap, and
   expect(await again.card()).toEqual(['setup', 'work none', 'brought ' + code, expect.any(String), expect.any(String), expect.any(String)]);
   expect(relay.heard, 'nobody has been asked anything').toEqual([]);
   expect(new URL(page.url()).hash, 'the code does not stay in the address').toBe('');
-  expect(await again.said('relays.join', code)).toBe('Sync connected');
+  expect(await again.takenAlong('relays.join', code)).toBe('Sync connected');
   expect(await again.with()).toEqual({ [relay.address]: EVERYTHING });
   await run(page, 'relays.code');
   expect((await again.code())[1], 'its own link is the same, whatever stood behind the address it was opened with').toBe(link);

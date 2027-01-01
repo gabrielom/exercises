@@ -367,6 +367,13 @@ internal class FakeRelays(private val clock: FakeClock, vararg addresses: String
 
     fun arrive() = onTheWay.removeFirst()()
 
+    /** Whoever has called is gone, as a page is that was closed: what was on its way arrives nowhere any more. */
+    fun forget() {
+        for (line in lines) line.close()
+        onTheWay.clear()
+        far.clear()
+    }
+
     /** Everything arrives, and whatever is said on it. */
     fun arriveAll() {
         var most = 200_000

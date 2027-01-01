@@ -512,6 +512,51 @@ test.describe('the network', () => {
     await one.context.close();
   });
 
+  test('what was deleted in the preview alone comes back when it joins, and what was logged there goes along or stays out, as it is told', async ({ browser, server }) => {
+    await mayAsk(server, ...GITHUB);
+    const errors = [], gists = { files: {} };
+    const shared = () => { const { log, deleted } = JSON.parse(gists.files.made1); return [log.map(e => e.ex).sort(), deleted]; };
+    const logged = ['calf-press', 'calf-press', 'push-up'];
+    for (const answer of ['no', 'other', 'yes']) {
+      // Each time another phone, with the classic app on the gist that the others are on.
+      const one = await withClassic(await device(browser, gists, errors), server), inClassic = one.inClassic;
+      if (!gists.files.made1) {
+        await inClassic('log', set('calf-press', 30), 2);
+        await inClassic('log', set('push-up', 20), 1);
+      }
+      await inClassic('connect', TOKEN);
+      expect(shared()).toEqual([logged, []]);
+      const v2 = await one.context.newPage(), theirs = await storedAs(one.page, 'exercises.');
+      await open(v2, server);
+      await expect.poll(() => storedAs(v2, 'exercises.'), { message: 'what the classic app has stored has reached this page' }).toEqual(theirs);
+      await run(v2, 'app.start');
+      expect(await run(v2, 'app.delete', 'push-up')).toBe('1');
+      await run(v2, 'app.log', 'plank', '3');
+      one.asked();
+
+      await run(v2, 'app.join');
+      expect(await run(v2, 'app.asks')).toBe(['Take along what you did in v2 so far?', 'v2 holds 3 sets that the classic app does not have.',
+        'Take it along, and every device that syncs gets it. Leave it out, and it is deleted here.', 'What you deleted in v2 alone comes back.'].join('\n'));
+      expect(one.asked(), 'nobody is asked before that').toEqual([]);
+      const before = await storedAs(v2, 'exv2.data.');
+      await run(v2, 'app.answer', answer);
+      if (answer === 'no') {
+        expect(await run(v2, 'app.sync')).toBe('the classic app\'s is offered');
+        expect(await storedAs(v2, 'exv2.data.')).toEqual(before);
+        expect(one.asked()).toEqual([]);
+        expect(shared()).toEqual([logged, []]);
+      } else {
+        await expect.poll(() => run(v2, 'app.message')).toBe('Sync connected' + (answer === 'yes' ? ' · 1 set pulled' : ''));
+        expect(shared()).toEqual([answer === 'yes' ? [...logged.slice(0, 2), 'plank', 'plank', 'plank', 'push-up'] : logged, []]);
+        // The classic app on that phone has lost nothing, and has what came along.
+        expect(await inClassic('now')).toEqual({ pulled: answer === 'yes' ? 3 : 0 });
+        expect(await storedAs(v2, 'exv2.data.')).toEqual(await storedAs(one.page, 'exercises.'));
+      }
+      await one.context.close();
+    }
+    expect(errors, 'no page errors').toEqual([]);
+  });
+
   test('in a real release: v2\'s own worker lets such a request pass and keeps nothing of it', async ({ page, server, hub, seen, tmp }) => {
     const A = server.build('A', 1000, { app: probeApp, shell: shellThatMayAsk(tmp, hub.address) });
     await server.serve(A);

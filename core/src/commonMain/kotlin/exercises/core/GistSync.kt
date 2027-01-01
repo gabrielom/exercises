@@ -3,6 +3,7 @@ package exercises.core
 import exercises.core.json.Js
 import exercises.core.json.JsTypeError
 import exercises.core.json.Json
+import exercises.core.json.JsonArray
 import exercises.core.json.JsonBool
 import exercises.core.json.JsonNull
 import exercises.core.json.JsonNumber
@@ -96,6 +97,9 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
     /** When the last sync went through, as it is stored. */
     internal fun lastSync(): JsonValue? = stored("lastSync")
 
+    /** A first sync has gone through, so what is here is at the gist as well. */
+    internal val synced: Boolean get() = Js.truthy(lastSync())
+
     /** The gist's name, as it is stored. */
     internal fun gist(): JsonValue? = stored("gistId")
 
@@ -119,11 +123,46 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
      */
     fun connect(text: String, done: (SyncResult) -> Unit) = ask(done) { connect(text) }
 
-    private suspend fun connect(text: String): Int? {
+    /** Why this is refused before GitHub is asked about it, or null: it is a setup code or can be a token. */
+    internal fun refuses(text: String): String? = try {
+        typed(text)
+        null
+    } catch (e: SyncException) {
+        e.message
+    }
+
+    /** What was typed: the token, and the whole of the connection where it is a setup code. */
+    private fun typed(text: String): Pair<String, JsonObject?> {
         val token = Js.trim(text)
         if (token.isEmpty()) throw SyncException("paste a token or setup code first")
-
         val paired = readSetupCode(token)
+        // No request can carry these, so this one would look as if there were no network.
+        if (paired == null && token.any { it.code > 0xff || it == '\n' || it == '\r' || it.code == 0 }) throw SyncException("that is no token and no setup code")
+        return token to paired
+    }
+
+    /**
+     * Called before anything that is stored here goes into a gist that this
+     * device has not synced with yet, or meets what is there. False if
+     * nothing may go out.
+     *
+     * To the preview what was deleted there so far was its own affair
+     * ([Preview.comeBack]).
+     */
+    internal var first: () -> Boolean = { true }
+
+    /** Returns how many sets came back with it. */
+    private fun begin(): Int {
+        val had = sets()
+        if (!first()) throw SyncException(NOT_STORED)
+        return sets() - had
+    }
+
+    /** How many sets are stored here. */
+    private fun sets(): Int = (store.get("log") as? JsonArray)?.size ?: 0
+
+    private suspend fun connect(text: String): Int? {
+        val (token, paired) = typed(text)
         if (paired != null) {
             keep(paired)
             try {
@@ -135,17 +174,16 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
             }
         }
 
-        // No request can carry these, so this one would look as if there were no network.
-        if (token.any { it.code > 0xff || it == '\n' || it == '\r' || it.code == 0 }) throw SyncException("that is no token and no setup code")
-
         val gists = gitHub("GET", "/gists?per_page=100", JsonString(token))
-        val gist = readable { Js.iterate(gists).firstOrNull { Js.truthy(fileOf(it)) } } ?: gitHub("POST", "/gists", JsonString(token), JsonObject.build {
+        val there = readable { Js.iterate(gists).firstOrNull { Js.truthy(fileOf(it)) } }
+        val back = if (there == null) begin() else 0
+        val gist = there ?: gitHub("POST", "/gists", JsonString(token), JsonObject.build {
             put("description", DESCRIPTION)
             put("public", JsonBool.FALSE)
             put("files", fileWith(Json.stringify(sync.payload())))
         })
         keep(connectionTo(JsonString(token), readable { Js.prop(gist, "id") }))
-        return round()
+        return round(back)
     }
 
     private fun connectionTo(token: JsonValue, gist: JsonValue?): JsonObject = JsonObject.build {
@@ -235,8 +273,12 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
         if (now != null) now.others += done else ask(done) { round() }
     }
 
-    /** Returns how many sets came in, or null: there was no gist to sync with, or there is none any more. */
-    private suspend fun round(): Int? {
+    /**
+     * Returns how many sets came in, or null: there was no gist to sync with,
+     * or there is none any more. Those that came [back] before its gist was
+     * made are counted with them.
+     */
+    private suspend fun round(back: Int = 0): Int? {
         val c = connection() ?: return null
         val mine = Round(c)
         under = mine
@@ -246,15 +288,20 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
             // The device was disconnected while GitHub answered, or all its data were deleted. The classic app would bring everything back.
             if (!still(c)) return null
             val before = CONTENT.map(store::text)
+            val had = sets() - back
+            // The connection is new until a first sync has gone through, whatever became of the page in between.
+            if (!Js.truthy(Js.prop(c, "lastSync"))) begin()
             val out = sync.merge(shared)
+            // What came back a moment ago counts as well, unless it went again at once: another device has deleted it.
+            val pulled = maxOf(0, sets() - had)
             // Then the file must not be written from what is stored here: the other devices' sets would be missing in it. The classic app does so.
             if (store.failedWrites.value.any { it in WRITTEN }) throw SyncException(NOT_STORED)
             if (CONTENT.map(store::text) != before) brought()
             if (out.push != null) write(c, out.push)
             // Nothing is noted of a connection that has gone. The classic app would leave half of one behind.
             if (still(c)) sync.finished()
-            result = SyncResult.Done(out.pulled)
-            return out.pulled
+            result = SyncResult.Done(pulled)
+            return pulled
         } catch (e: Exception) {
             result = failure(e)
             throw e

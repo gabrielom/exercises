@@ -101,9 +101,13 @@ internal class Takeover(private val storage: Storage, private val store: Store, 
     /** What stands for the relays that a copy of the data syncs through, or null. */
     private fun secret(store: Store): JsonValue? = (store.get(RelaySync.KEY) as? JsonObject)?.get("secret")?.takeIf(Js::truthy)
 
-    /** What was deleted in the preview was deleted on every device: it synced with those that the app syncs with from now on. */
-    private fun shared(): Boolean = listOf(::gist, ::secret).any { of ->
-        val theirs = of(old)
+    /**
+     * What was deleted in the preview was deleted on every device: it has
+     * synced with those that the app syncs with from now on. Before its first
+     * sync a deletion was still the preview's alone ([GistSync.first]).
+     */
+    private fun shared(): Boolean = listOf("sync" to ::gist, RelaySync.KEY to ::secret).any { (key, of) ->
+        val theirs = of(old)?.takeIf { Js.truthy(Js.prop(old.get(key)!!, "lastSync")) }
         theirs != null && of(store).let { ours -> ours == null || Js.strictEquals(theirs, ours) }
     }
 

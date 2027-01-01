@@ -173,7 +173,9 @@ class RelayPartsTest {
             val byFile = copy(ours, "ours")
             val pulled = Sync(byFile, clock).merge(file).pulled
             val byParts = copy(ours, "ours")
-            assertEquals(pulled, Sync(byParts, clock).take(RelayContent.together(parts.map { it.holds }, clock.nowMs())), "round $round")
+            val had = byParts.log().size
+            Sync(byParts, clock).take(RelayContent.together(parts.map { it.holds }, clock.nowMs()))
+            assertEquals(pulled, maxOf(0, byParts.log().size - had), "round $round")
             assertEquals(things(byFile), things(byParts), "round $round")
             sets += pulled
 

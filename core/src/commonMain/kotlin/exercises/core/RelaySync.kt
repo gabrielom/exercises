@@ -171,6 +171,19 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
     /** When a round last went through, as it is stored. */
     internal fun lastSync(): JsonValue? = stored()?.get("lastSync")
 
+    /** A first round has gone through, so what is here is at the relays as well. */
+    internal val synced: Boolean get() = Js.truthy(lastSync())
+
+    /**
+     * Called before anything that is stored here meets what the relays hold,
+     * on a device that has not synced through them yet. False if nothing may
+     * go out ([GistSync.first]).
+     */
+    internal var first: () -> Boolean = { true }
+
+    /** How many sets are stored here. */
+    private fun sets(): Int = (store.get("log") as? JsonArray)?.size ?: 0
+
     /** What another device needs to join, or null where this one does not sync. It is as much of a secret as the data are. */
     fun setupCode(): String? = stored()?.let { RelayCode.write(RelayCode.secret(secretOf(it)!!)!!, addresses(it["relays"])) }
 
@@ -287,9 +300,16 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
      * goes there.
      */
     fun join(code: String, done: (SyncResult) -> Unit) {
-        val invite = try { RelayCode.read(code) } catch (e: RelayCode.DamagedException) { return done(SyncResult.Failed(DAMAGED)) }
+        refuses(code)?.let { return done(SyncResult.Failed(it)) }
         // The others know better which relays there are by now, so whatever they say of them counts.
-        if (invite == null) done(SyncResult.Failed(NO_CODE)) else connect(invite, 0, done)
+        connect(RelayCode.read(code)!!, 0, done)
+    }
+
+    /** Why this is refused before a relay is asked, or null: it is a setup code. */
+    internal fun refuses(code: String): String? = try {
+        if (RelayCode.read(code) == null) NO_CODE else null
+    } catch (e: RelayCode.DamagedException) {
+        DAMAGED
     }
 
     private fun connect(invite: RelayInvite, relaysAt: Long, done: (SyncResult) -> Unit) {
@@ -370,11 +390,23 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         /** Why this device could not take in what a relay had for it. */
         var failed: String? = null
         var over = false
+
+        /** How many more sets there are here than there were. */
         private var pulled = 0
+        private var new = !synced
 
         fun begin() {
             sync.present()
             visitAll()
+        }
+
+        /** What is stored here is about to meet what a relay holds. */
+        fun meet() {
+            if (!new) return
+            val had = sets()
+            if (!first()) throw NotTaken(NOT_STORED)
+            new = false
+            pulled += sets() - had
         }
 
         /** Every relay on the list is asked, and one that was taken off it is told. Those that were asked already are left alone. */
@@ -388,8 +420,9 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
         /** Something has come that this device did not have. */
         fun take(news: List<RelayContent>) {
+            val had = sets()
             // The merge can work with nothing but lists where lists should be.
-            val sets = try {
+            try {
                 sync.take(RelayContent.together(news, clock.nowMs()))
             } catch (e: StoreFormatException) {
                 throw NotTaken(NOT_READ)
@@ -398,7 +431,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             }
             // Then nothing must be left at a relay in the place of what it holds: the other devices' sets would be missing in it.
             if (store.failedWrites.value.any { it in WRITTEN }) throw NotTaken(NOT_STORED)
-            pulled += sets
+            pulled += sets() - had
             for (one in news) (one.content[RelayContent.RELAYS] as? JsonObject)?.let(::adopt)
             brought()
             visitAll()
@@ -429,7 +462,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             if (!still(secret)) return SyncResult.Dropped
             failed?.let { return SyncResult.Failed(it) }
             val list = visits.filter { !it.leaving }
-            if (list.any { it.through }) return SyncResult.Done(pulled)
+            if (list.any { it.through }) return SyncResult.Done(maxOf(0, pulled))
             // What a relay has said tells more than that others were not there.
             return SyncResult.Failed(list.firstOrNull { it.open }?.why ?: NONE_REACHED)
         }
@@ -712,6 +745,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
             val theirs = HashMap<String, RelayContent>()
             for ((name, m) in found) wait<JsonObject?>(ANSWER_MS) { round.seal.open(name, m.content, it) }?.let { theirs[name] = RelayContent(it, clock.nowMs()) }
+            round.meet()
             val mine = round.parts().associateBy { round.keys.nameOf(it.name) }
             val news = theirs.filter { (name, one) -> !(mine[name]?.holds?.covers(one) ?: one.empty) }.values.toList()
             if (news.isNotEmpty()) round.take(news)

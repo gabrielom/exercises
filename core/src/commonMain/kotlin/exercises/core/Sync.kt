@@ -148,9 +148,11 @@ class Sync(private val store: Store, private val clock: Clock) {
     /**
      * Merges what has come from other devices in some other way than in the
      * shared file. It has the shape of that file, and can lack some of its
-     * fields. Returns how many sets this device did not have before.
+     * fields.
      */
-    internal fun take(content: JsonObject): Int = maxOf(0, join(content).pulled)
+    internal fun take(content: JsonObject) {
+        join(content)
+    }
 
     /** What is stored here after a merge. */
     private class Joined(val log: JsonArray, val prefs: JsonObject, val deleted: JsonArray, val wlog: JsonArray, val devices: JsonObject, val pulled: Int)

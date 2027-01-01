@@ -1,0 +1,68 @@
+name: ask real relays
+
+# Leaves a made-up log at the three relays that v2 proposes and prints what each
+# of them does with it: tests/real-relays.cjs, for docs/rewrite/M10.md. It runs
+# here because it takes a machine that may open lines to them.
+#
+# It publishes something. So no ordinary push starts it: only one that changes
+# this file on the branch milestone 10 is written on, or somebody by hand.
+# Nobody's data goes into it, and it is given no secrets.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - 'claude/project-thread-wofc1g'
+    paths:
+      - '.github/workflows/real-relays.yml'
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # Nothing: a new log is left there. Or the setup code that an earlier report
+  # ends with: then it looks what has become of that one. And what else to say
+  # with it: --clear asks the relays to delete it afterwards.
+  AFTER: ''
+  WITH: ''
+
+jobs:
+  ask:
+    name: What they do with it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            **/*.gradle.kts
+            **/gradle.properties
+            gradle/libs.versions.toml
+            gradle/wrapper/gradle-wrapper.properties
+            .github/workflows/real-relays.yml
+
+      - name: Build the platform module's probe
+        run: ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution --stacktrace
+
+      - name: Install the two browsers
+        working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium webkit
+
+      - name: Ask them
+        run: |
+          status=0
+          node tests/real-relays.cjs --really ${AFTER:+--after "$AFTER"} $WITH > report.txt 2>&1 || status=$?
+          cat report.txt
+          { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

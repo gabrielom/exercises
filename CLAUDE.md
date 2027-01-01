@@ -658,7 +658,7 @@ Nineteen more, learned in milestone 4:
   looked into before a step is written for it: it can be what the app does
   already.
 
-Thirty more, learned in milestone 5:
+Thirty-one more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -800,6 +800,14 @@ Thirty more, learned in milestone 5:
   headers of a request. It gets into no address, no message and no report.
   What the classic app syncs with is read when Settings are drawn and at the
   tap, and v2 keeps nothing of it before that tap.
+- Until its first sync what is done in the preview is the preview's alone, and
+  it says so. What was deleted there comes back before anything goes out
+  (`Preview.comeBack`, which a sync calls through `GistSync.first` or
+  `RelaySync.first`), and what was logged or changed there is asked about
+  before GitHub or a relay is (`Settings.first`). Every way into a sync goes
+  through both, until one of them has gone through (`synced`). What a sync
+  comes to carry beside sets, preferences and weight changes is looked at in
+  `Preview.own` as well.
 - The preview is a device of its own in the list that the gist keeps, named
   beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
   the cutover that name goes.
@@ -966,9 +974,11 @@ Ten more, learned in milestone 10:
   three keys, the names, the cut by month and year, the encryption, the setup
   code. Every device has to do it alike, and a device may run an older build.
   What is new in it gets a new number, and the old one is still read.
-- No real relay is asked anything, by a test or by hand, before the owner has
-  said so: it publishes something. A test brings its own relays (`FakeRelays`
-  in the core's tests, `tests/relay.cjs` for a browser).
+- Real relays are asked by `tests/real-relays.cjs --really` and by nothing
+  else, the three that v2 proposes, with a made-up log: that is what the owner
+  said yes to. It publishes something, so no push starts it but one that changes
+  its own workflow. A test brings its own relays (`FakeRelays` in the core's
+  tests, `tests/relay.cjs` for a browser).
 - The secret that the devices share is in the stored connection (`relays`) and
   in the setup code with its link and its picture, and nowhere else: in no
   message, no report, no backup, and in no address that goes to a server.
@@ -1118,6 +1128,7 @@ node tests/measure-chromium.cjs                           # starts, memory, comp
 node tests/silent-cache.cjs                               # Chromium's silent cache, with an empty page and a server of its own
 node tests/chromium-touch.cjs                             # what Chromium does with a finger, with an empty page and no server
 node tests/direct.cjs                                     # two pages connected with no relay in between, with a server of its own
+node tests/real-relays.cjs                                # what relays do with what v2 leaves there: three of the tests' own, or with --really three real ones (it publishes)
 node tools/diff-speed.mjs                                 # the classic's data functions and its grid on a two-year log
 ./gradlew :core:jvmTest :core:wasmJsNodeTest --tests 'exercises.core.SpeedTest'   # the core's, on both targets
 ```

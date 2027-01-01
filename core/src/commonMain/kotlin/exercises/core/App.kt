@@ -106,7 +106,7 @@ class App(
         store, clock, language, toast, theme, files, clipboard, sync,
         resetNote = if (preview != null) Preview.ON_RESET else null,
         weightsNote = if (preview != null) Preview.ON_CLEARING_WEIGHTS else null,
-        classicCode = { preview?.setupCode() },
+        preview = preview,
         host = host,
         quiet = ::quiet,
         relaySync = relays,
@@ -156,6 +156,11 @@ class App(
         // What has come one way goes on the other, to a device that knows only that.
         sync.brought = relays::changed
         relays.brought = sync::changed
+        if (preview != null) {
+            // What has come to the others one way is the preview's alone no more when it begins to sync the other way.
+            sync.first = { relays.synced || preview.comeBack() }
+            relays.first = { sync.synced || preview.comeBack() }
+        }
         takeover?.let { store.onReset = it::forget }
         sync.started()
         relays.started()

@@ -74,6 +74,9 @@ class RelaySettingsTest {
         assertEquals(listOf("relay.damus.io", "nos.lol", "relay.primal.net"), mac.setup.relays.map { it.name })
         assertTrue(mac.setup.relays.all { it.says == null && !it.failed && it.canGo })
         mac.on.start()
+        // What the preview holds alone is asked about first ([JoinRelaysTest]).
+        assertEquals(0, net.lines.size)
+        mac.app.settings.questions.yes()
         // The page stays as it is until it is sure that it goes through, and says how it goes.
         assertEquals(RelayWork.STARTING, mac.setup.work)
         assertEquals(listOf("Asking…", "Asking…", "Asking…"), mac.setup.relays.map { it.says })

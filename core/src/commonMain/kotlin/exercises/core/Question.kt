@@ -3,14 +3,23 @@ package exercises.core
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** A question that is asked before the app does what cannot be taken back. It has two answers: [yes] does it, and [no] leaves everything as it is. */
+/**
+ * A question that is asked before the app does what cannot be taken back. It
+ * has two answers: [yes] does it, and [no] leaves everything as it is. One
+ * that can go on in two ways has a third, [other].
+ */
 class Question internal constructor(
-    /** What is asked, in the classic app's words. */
+    /** What is asked, in the classic app's words where it asks the same. */
     val text: String,
     /** The button that does it, named for what it does: "Clear". */
     val yes: String,
     /** What v2 has to add to it in a paragraph of its own, or null. */
     val note: String? = null,
+    /** The button that goes on in another way, named for that, or null: most questions have none. */
+    val other: String? = null,
+    /** [yes] takes something away for good. Its button says so by its colour. */
+    val takesAway: Boolean = true,
+    internal val orElse: () -> Unit = {},
     internal val then: () -> Unit,
 ) {
     val no: String get() = "Cancel"
@@ -26,7 +35,7 @@ class Question internal constructor(
  * under it can be tapped. Whoever draws it sees to that, and that the button
  * which does it does not come on under the finger that has just tapped.
  *
- * Escape and Back are a no ([App.keyboard], [WayBack]). No key is a yes: the
+ * Escape and Back are a no ([App.keyboard], [WayBack]). No key is anything else: the
  * browser's own question takes Enter for one, and an Enter that is held down
  * a moment too long on "Reset all data" would have answered it.
  */
@@ -52,6 +61,14 @@ class Questions {
         published.value = null
         comeOrGone()
         asked.then()
+    }
+
+    /** The button that goes on in the other way. A question without one ([Question.other]) stays. */
+    fun other() {
+        val asked = published.value?.takeIf { it.other != null } ?: return
+        published.value = null
+        comeOrGone()
+        asked.orElse()
     }
 
     /** "Cancel", Escape, Back, and a tap beside the card. True if there was a question. */

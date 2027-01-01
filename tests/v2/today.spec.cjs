@@ -11,7 +11,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
-const { tap, tab, button, said, started, tileOf, listenForSound, sounds } = require('./app.cjs');
+const { tap, tab, button, said, started, tileOf, listenForSound, sounds, wordsAt } = require('./app.cjs');
 const { nothingWentWrong } = require('./beside.cjs');
 const { NOW, DAY, FIRST, LAST, catalog, trained, allButOne, bothExercises } = require('./today.cjs');
 
@@ -49,6 +49,13 @@ test('above the exercises stands what comes next, how far it has got, and a butt
   const both = await bothExercises({ context, page, server, tmp }, { log: await trained(TWO_A_DAY) }), { beside, says, onBoth, go, push, hold, letGo, drawnAlike } = both, alike = compared(both);
   await says({ plan: plan(0) });
   await alike('under "All" the card says what comes next');
+  // The word that the classic app has for a mouse that rests on the sun.
+  const sun = await beside.locator('.themebtn').boundingBox();
+  for (const [of, down] of [[beside, 0], [page, both.appTop]]) {
+    const at = [sun.x + sun.width / 2, sun.y + sun.height / 2 + down];
+    await of.mouse.move(...at);
+    expect(await wordsAt(of, ...at)).toBe('Theme');
+  }
   // It answers a finger that rests on it, and its button does for itself.
   for (const [what, selector] of [['the card', '.td-words'], ['its button', '.td-go']]) {
     await hold(beside.locator(selector));

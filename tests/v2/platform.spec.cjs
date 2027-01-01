@@ -18,6 +18,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, sleep, until, settled, checkForUpdate } = require('./support.cjs');
 const { SKIP, address, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
+const { wordsAt } = require('./app.cjs');
 
 test.skip(...SKIP);
 
@@ -2348,6 +2349,22 @@ test('the page: how fine the screen is and whether motion is to be kept down are
     await page.emulateMedia({ reducedMotion: reduced ? 'no-preference' : 'reduce' });
     expect(await run(page, 'page.reducedMotion')).toBe(String(!reduced));
     await context.close();
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the page: the words beside a mouse that rests are those of the last who said some, wherever on the page the mouse is, and none leaves nothing behind', async ({ page, server, seen }) => {
+  await open(page, server);
+  const kept = () => page.evaluate(() => document.body.getAttribute('title'));
+  expect(await kept()).toBe(null);
+  for (const words of ['2026-10-14 · 11 sets', 'iPhone · just now · this device\niPad · 3 d ago', '"40" & <b>more</b>']) {
+    await run(page, 'page.says', words);
+    expect(await kept()).toBe(words);
+    expect(await wordsAt(page, 20, 20), 'which is where a browser looks for them').toBe(words);
+  }
+  for (const again of [1, 2]) {
+    await run(page, 'page.says', '');
+    expect(await kept(), `none, for the ${again === 1 ? 'first' : 'second'} time`).toBe(null);
   }
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });

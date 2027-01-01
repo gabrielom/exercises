@@ -229,10 +229,22 @@ const awayAndBack = page => page.evaluate(() => {
 // with whether they agree and with what it found, which a failure then shows.
 // Where the steps after it do not build on them, a test can go on with two
 // that do not agree (`soft`), and says all it finds at its end.
-const agree = (read, message, { soft = false } = {}) => expect.configure({ soft }).poll(async () => {
-  const [ok, found] = await read();
-  return ok ? 'they agree' : found;
-}, { message, timeout: 15000 }).toBe('they agree');
+//
+// A reading that is under way when the time is up is waited for. Chromium
+// takes a picture of the window as it is at that moment and puts the window
+// back to that size once it has the picture: a test that had gone on and made
+// it another size would have the old one again.
+const agree = async (read, message, { soft = false } = {}) => {
+  let last;
+  try {
+    await expect.configure({ soft }).poll(async () => {
+      const [ok, found] = await (last = read());
+      return ok ? 'they agree' : found;
+    }, { message, timeout: 15000 }).toBe('they agree');
+  } finally {
+    await Promise.resolve(last).catch(() => {});
+  }
+};
 // Everything the classic app keeps, to the character.
 const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
 const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
@@ -466,6 +478,16 @@ const listenForSound = page => page.addInitScript(() => {
 });
 const sounds = page => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
 
+// What a browser brings up beside a mouse that rests on that place of the page:
+// the `title` of what lies there, or of the nearest thing around it that has one.
+const wordsAt = (page, x, y) => page.evaluate(([x, y]) => {
+  let at = document.elementFromPoint(x, y);
+  for (let next; at && at.shadowRoot && (next = at.shadowRoot.elementFromPoint(x, y)) && next !== at;) at = next;
+  // The page itself has a title of another kind.
+  for (; at; at = at.parentNode || at.host) if (at.getAttribute?.('title')) return at.title;
+  return '';
+}, [x, y]);
+
 // The browser's trail as the page sees it: how deep the entry says it is that
 // the page stands on, which entry of the trail that is (Chromium lists them),
 // and each entry the page has made so far, with the event that the browser
@@ -503,5 +525,5 @@ module.exports = {
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
   classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn,
-  classicColour, inTheAppsFont, everythingTold, stopTheClock, listenForSound, sounds, trailOf, watchTheTrail,
+  classicColour, inTheAppsFont, everythingTold, stopTheClock, listenForSound, sounds, wordsAt, trailOf, watchTheTrail,
 };

@@ -224,9 +224,12 @@ private fun HowItStands(session: Session, sync: SyncStatus, work: SyncWork?, loo
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         Spacer(Modifier.size(8.dp).field(look.c.accent, 4.dp))
         BasicText(SettingsWords.SYNCED + sync.synced, Modifier.lineOf(look.type.settingsRow.line), style = look.type.settingsRow, maxLines = 1)
-        // The names of the devices give way, not when it was.
+        // The names of the devices give way, not when it was. When each was seen last is there for a mouse.
         Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-            BasicText(sync.devices.joinToString(" · ") { it.name }, style = look.type.syncDevices, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicText(
+                sync.devices.joinToString(" · ") { it.name }, Modifier.saysToAMouse { sync.devices.joinToString("\n") { it.title } },
+                style = look.type.syncDevices, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            )
         }
     }
     WhichGist(sync.gist, look)

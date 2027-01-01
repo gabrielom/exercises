@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
-const { quiet, tap, tab, button, said, agree, drawnFine, fingersOn } = require('./app.cjs');
+const { quiet, tap, tab, button, said, agree, drawnFine, fingersOn, wordsAt } = require('./app.cjs');
 const { bothApps, nothingWentWrong } = require('./beside.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo' });
@@ -569,6 +569,79 @@ test('the calendar has a scroll of its own, as in the classic app: the wheel ove
   expect(await calendar()).toBe(end);
   await push(-700, OVER_IT);
   await alike('the weight changes of the spring: the page');
+  await nothingWentWrong(page, seen);
+});
+
+test('a mouse that rests on a square of the calendar or on a weight\'s bar brings up the words that it brings up there in the classic app, and none beside them', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  const both = await bothHistories({ context, page, server, tmp }), { beside, history, row, weights, push, go, appTop, placesOf } = both;
+  const OVER_IT = [195, 300], here = (x, y) => wordsAt(page, x, y + appTop), there = (x, y) => wordsAt(beside, x, y);
+  // The mouse rests on one place of both pages. Down the list a row can stand a little higher in the app.
+  const rest = async (x, y, lower = 0) => {
+    await Promise.all([page.mouse.move(x, y + lower + appTop), beside.mouse.move(x, y)]);
+    return Promise.all([here(x, y + lower), there(x, y)]);
+  };
+  // Everything of its kind that shows on the classic app's page has words. The mouse rests on each, to the right of it and above it, so far from its edge.
+  const onEach = async (selector, least, { right, above, lower }) => {
+    const all = await beside.locator(selector).evaluateAll(all => all.flatMap(one => {
+      const { left, top, width, height } = one.getBoundingClientRect(), on = document.elementFromPoint(left + width / 2, top + height / 2);
+      return on && one.contains(on) ? [[left, top, width, height]] : [];
+    }));
+    expect(all.length, `so many of ${selector} show`).toBeGreaterThanOrEqual(least);
+    const said = [];
+    for (const [left, top, width, height] of all) {
+      for (const [x, y] of [[left + width / 2, top + height / 2], ...(right ? [[left + width + right, top + height / 2]] : []), ...(above ? [[left + width / 2, top - above]] : [])]) {
+        const [app, classic] = await rest(x, y, lower);
+        expect(app, `${selector}, ${x} across and ${y} down`).toBe(classic);
+        said.push(app);
+      }
+    }
+    return said;
+  };
+  await history();
+  const days = await onEach('.heat-grid i', 35, { right: 2.5, above: 2.5 });
+  for (const words of ['2026-10-14 · 11 sets', '2026-10-13 · 6 sets', '2026-10-17 · 0 sets', '']) expect(days, 'also of a day that is still to come, and none between two of them').toContain(words);
+  // Another day comes to lie under a mouse that nobody has moved.
+  const [before] = await rest(...OVER_IT);
+  await push(-126, OVER_IT);
+  const now = await there(...OVER_IT);
+  expect(now).not.toBe(before);
+  expect(await here(...OVER_IT)).toBe(now);
+  // What comes to lie over it takes the words away.
+  await page.keyboard.press('/');
+  await go(300);
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(await here(...OVER_IT)).toBe('');
+  await page.keyboard.press('Escape');
+  await go(300);
+  expect(await rest(...OVER_IT)).toEqual([now, now]);
+  await page.mouse.move(195, 10);
+  expect(await wordsAt(page, 195, 10), 'and so does a mouse that leaves the app').toBe('');
+  const finger = await fingersOn(context, [[page, appTop]]);
+  await finger.down(1, ...OVER_IT);
+  await go(300);
+  expect(await here(...OVER_IT), 'a finger brings up none').toBe('');
+  await finger.lift(1);
+  // None stays when another screen comes on under a mouse that nobody has moved.
+  expect(await rest(...OVER_IT)).toEqual([now, now]);
+  await tab(page, 'Exercises').evaluate(told => told.click());
+  await go(450);
+  await expect(tab(page, 'Exercises')).toHaveAttribute('aria-selected', 'true');
+  expect(await here(...OVER_IT)).toBe('');
+  await history();
+  await weights();
+  const changes = await onEach('.heat-grid i', 35, {});
+  for (const words of [/ 0 changes$/, / 1 change$/, / 2 changes$/]) expect(changes.filter(said => words.test(said)).length, String(words)).toBeGreaterThan(0);
+  await weights();
+
+  // The six small bars of each exercise of a day, and the six of its sheet.
+  await row('Today');
+  const [classics, ours] = await placesOf('Pec Deck Fly');
+  const year = await onEach('.x-bars i', 18, { right: 1.5, above: 2, lower: ours[1] - classics[1] });
+  for (const words of ['Sep–Oct · 45 kg', 'Nov–Dec · no sets', '']) expect(year).toContain(words);
+  await row('Pec Deck Fly');
+  // From one straight to the next, and by way of what is between them.
+  for (const way of [{}, { right: 3 }]) expect(await onEach('.sh-col', 6, way)).toContain('Sep–Oct · 45 kg');
   await nothingWentWrong(page, seen);
 });
 

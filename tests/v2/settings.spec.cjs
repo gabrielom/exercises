@@ -331,14 +331,17 @@ test('a row and the arrow stand on their tint under the mouse until it is let go
 //
 // Here the page may not ask GitHub, and its card on sync is two sentences: so
 // it can be pushed to where none of its lines lies right behind an edge of the
-// question. The whole card is compared in such windows by sync.spec.cjs.
+// question. An edge is looked for in the middle of its side, and the line that
+// says which build this is has other letters in every build: with that one
+// there, the test fails in one build and passes in the next. The whole card is
+// compared in such windows by sync.spec.cjs.
 test.describe('on other devices', () => {
   const HOME = [1194, 1240];
   test.use({ viewport: { width: HOME[0], height: HOME[1] } });
 
   // How wide and how high, how much a home bar takes, in the dark or not, and how far the page is pushed on before it asks.
   const WINDOWS = [
-    [1194, 834, 20, true, 110, 'on a tablet that lies on its side'], [834, 1194, 20, false, 0, 'on a tablet that stands'], [1400, 944, 0, false, 10, 'in a wide window'], [700, 900, 0, false, 32, 'in one that is not quite wide'],
+    [1194, 834, 20, true, 110, 'on a tablet that lies on its side'], [834, 1194, 20, false, 0, 'on a tablet that stands'], [1400, 944, 0, false, 0, 'in a wide window'], [700, 900, 0, false, 14, 'in one that is not quite wide'],
     [844, 390, 21, false, 280, 'on a phone that lies on its side'], [360, 640, 0, true, 100, 'on a small phone'], [320, 560, 0, false, 150, 'on a smaller one'],
   ];
   test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on small ones Settings and their question stand as they are to', async ({ context, page, server, seen, tmp }) => {

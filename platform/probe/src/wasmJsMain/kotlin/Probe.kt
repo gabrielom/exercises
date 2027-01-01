@@ -235,6 +235,8 @@ fun main() {
                 "links.came" -> links.joinToString(" ").also { links.clear() }
                 "page.pixelRatio" -> BrowserPage.pixelRatio().toString()
                 "page.reducedMotion" -> BrowserPage.reducedMotion().toString()
+                // No words are none.
+                "page.says" -> BrowserPage.says(a.ifEmpty { null }).let { "" }
                 // The browser's trail, as the core asks for it.
                 "history.depth" -> BrowserHistory.depth().toString()
                 "history.push" -> BrowserHistory.push(a.toInt()).toString()

@@ -272,6 +272,7 @@ private fun ThemeButton(look: Look, end: Dp, onClick: () -> Unit) {
         Modifier
             .clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "Toggle theme" }
+            .saysToAMouse { "Theme" }
             // As high as the bar beside it, and out to the edge of the window.
             .padding(start = 12.dp, end = end + 4.dp, top = 10.dp, bottom = 22.dp),
     ) {

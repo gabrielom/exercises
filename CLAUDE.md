@@ -939,7 +939,7 @@ Five more, learned in milestone 6:
   nothing: the store hands out a parsed value for as long as its text is the
   same.
 
-Eighteen more, learned in milestone 7:
+Nineteen more, learned in milestone 7:
 
 - What is v2's own and has nothing to be held to in the classic app (Today,
   the keyboard, the palette, links, the weeks in a row) is held by plain
@@ -1021,6 +1021,11 @@ Eighteen more, learned in milestone 7:
   field, which asks the app about it (`onKey` of `BrowserField`), and then by
   the window, where it counts as one that something else has taken. What the
   app does with a key it does at the first of the two.
+- The words that a browser brings up beside a mouse that rests, where the
+  classic app has a `title`, are handed to it by the app (`saysToAMouse` in
+  `app/`): the body of the page wears those of what lies under the mouse. What
+  they say is the core's. A test rests the mouse on both pages and compares
+  the title that a browser would find there (`wordsAt` in `tests/v2/app.cjs`).
 - A page that is loaded again while the test's clock stands still never
   starts. `context.clock.resume()` comes before the reload.
 

@@ -58,6 +58,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,7 @@ import exercises.core.Way
 import exercises.core.WeightBar
 import exercises.core.WeightChanges
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 // The History screen: what was logged as three numbers, as a calendar, and day
@@ -599,22 +601,37 @@ private fun ExerciseOfDay(row: ExerciseRow, look: Look, onTap: () -> Unit) {
             Words(row.name, look.type.rowName)
             BasicText(row.detail, style = look.type.rowDetail)
         }
-        Spacer(Modifier.size(39.dp, 22.dp).drawBehind { drawYear(row.bars, c) })
+        Spacer(Modifier.size(39.dp, YEAR_HIGH).saysToAMouse { barAt(it, row.bars)?.title }.drawBehind { drawYear(row.bars, c) })
         Box(Modifier.widthIn(min = 74.dp), contentAlignment = Alignment.CenterEnd) {
             row.weight?.let { BasicText(it, style = look.type.rowWeight, maxLines = 1) }
         }
     }
 }
 
+private val YEAR_HIGH = 22.dp
+private val THIN_BAR = 4.dp
+private val FROM_BAR_TO_BAR = 7.dp
+
 /** Six bars of two months each, the newest at the end in the full colour. Two months without the exercise keep their place with a short pale stub. */
 private fun DrawScope.drawYear(bars: List<WeightBar>, c: Palette) {
-    val wide = 4.dp.toPx().roundToInt().toFloat()
+    val wide = THIN_BAR.toPx().roundToInt().toFloat()
     bars.forEachIndexed { at, bar ->
-        val height = if (bar.weight == null) 3.dp.toPx() else size.height * ((bar.height ?: 0.0) / 100).toFloat()
-        val top = (size.height - height).roundToInt().toFloat()
+        val top = topOf(bar)
         val color = if (bar.weight == null) c.track else if (at == bars.lastIndex) c.accent else c.heat2
-        if (top < size.height) drawField(color, 2.dp.toPx(), Offset((at * 7).dp.toPx().roundToInt().toFloat(), top), Size(wide, size.height - top))
+        if (top < size.height) drawField(color, 2.dp.toPx(), Offset((FROM_BAR_TO_BAR * at).toPx().roundToInt().toFloat(), top), Size(wide, size.height - top))
     }
+}
+
+private fun Density.topOf(bar: WeightBar): Float {
+    val high = YEAR_HIGH.roundToPx().toFloat()
+    val height = if (bar.weight == null) 3.dp.toPx() else high * ((bar.height ?: 0.0) / 100).toFloat()
+    return (high - height).roundToInt().toFloat()
+}
+
+/** The bar that is drawn there. Between two of them and over a low one is none. */
+private fun Density.barAt(place: Offset, bars: List<WeightBar>): WeightBar? {
+    val at = floor(place.x / FROM_BAR_TO_BAR.toPx()).toInt()
+    return bars.getOrNull(at)?.takeIf { place.x < (FROM_BAR_TO_BAR * at + THIN_BAR).toPx() && place.y >= topOf(it) }
 }
 
 // ————— the weight changes —————

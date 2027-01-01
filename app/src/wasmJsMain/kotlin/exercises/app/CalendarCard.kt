@@ -34,9 +34,11 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import exercises.core.HeatDay
 import exercises.core.HeatWeek
 import exercises.core.HistoryWords
 import exercises.core.LogPage
@@ -111,7 +113,8 @@ private fun sinceWhen(page: LogPage, type: Type): AnnotatedString = buildAnnotat
  *
  * They are one drawing and not a thing each: two years are more than eight
  * hundred. Only the weeks in the window are drawn. A screen reader is told
- * nothing of them, because the list says the same in words.
+ * nothing of them, because the list says the same in words. A mouse that
+ * rests on one is told which day it is and how much was done.
  */
 @Composable
 private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
@@ -125,7 +128,7 @@ private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
         val place = remember(weeks, side) { ScrollState(Int.MAX_VALUE) }
         Box(Modifier.fillMaxWidth().height((step.value * WEEKS - GAP.value).roundToInt().dp).keepsItsScroll().verticalScroll(place)) {
             Spacer(
-                Modifier.fillMaxWidth().height(OVER + step * weeks.size - GAP).drawBehind {
+                Modifier.fillMaxWidth().height(OVER + step * weeks.size - GAP).saysToAMouse { dayAt(it, weeks, side)?.title }.drawBehind {
                     val each = step.toPx()
                     val over = OVER.toPx()
                     val shown = place.viewportSize.toFloat()
@@ -146,6 +149,17 @@ private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
             )
         }
     }
+}
+
+/** The day whose square lies there. Between two squares lies none. */
+private fun Density.dayAt(place: Offset, weeks: List<HeatWeek>, side: Dp): HeatDay? {
+    val each = (side + GAP).toPx()
+    val across = place.x - (MONTH + GAP).toPx()
+    val down = place.y - OVER.toPx()
+    val on = floor(across / each).toInt()
+    val at = floor(down / each).toInt()
+    if (across - on * each >= side.toPx() || down - at * each >= side.toPx()) return null
+    return weeks.getOrNull(at)?.days?.getOrNull(on)
 }
 
 private fun DrawScope.drawSquare(color: Color, left: Float, top: Float, side: Dp) {

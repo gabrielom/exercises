@@ -100,6 +100,18 @@ object BrowserPage {
      * time: the setting can change while the page is open.
      */
     fun reducedMotion(): Boolean = jsReducedMotion()
+
+    /**
+     * The words that the browser brings up beside a mouse that rests, and that
+     * it draws by itself, as it does for a `title` of the classic app. Null for
+     * none.
+     *
+     * All of the app is one canvas to a browser. It looks for such words after
+     * the page has heard of a move of the mouse, on what lies under the mouse
+     * and on everything around that. So whoever hears of the mouse says them
+     * at once, and they are kept where nothing lies outside of.
+     */
+    fun says(words: String?): Unit = jsSays(words ?: "")
 }
 
 /**
@@ -227,6 +239,15 @@ private fun jsPixelRatio(): Double = js(
     """(() => {
         const ratio = Number(globalThis.devicePixelRatio);
         return ratio > 0 ? ratio : 1;
+    })()"""
+)
+
+private fun jsSays(words: String): Unit = js(
+    """void (() => {
+        const page = globalThis.document.body;
+        if (page.title === words) return;
+        if (words) page.title = words;
+        else page.removeAttribute('title');
     })()"""
 )
 

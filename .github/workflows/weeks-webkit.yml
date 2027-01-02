@@ -1,0 +1,31 @@
+# For a few hours only: the weeks of training in WebKit by themselves, with the
+# probe that the "v2 build" of 56f04a3 has kept. It goes with the commit that
+# ends this work.
+name: weeks in WebKit
+on:
+  push:
+    branches: [claude/project-thread-wofc1g]
+    paths: ['.github/workflows/weeks-webkit.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  weeks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: platform-probe
+          path: platform/probe/build/dist/wasmJs/productionExecutable
+          run-id: 53281954296
+          github-token: ${{ github.token }}
+      - working-directory: tests
+        run: |
+          npm ci
+          npx playwright install --with-deps webkit
+      - working-directory: tests
+        env:
+          EXV2_WEEKS: '1 2 3 4'
+        run: npx playwright test --project webkit v2/weeks --workers=4 --fully-parallel

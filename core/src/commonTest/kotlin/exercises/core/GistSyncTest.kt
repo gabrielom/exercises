@@ -9,6 +9,7 @@ import exercises.core.fakes.MemoryStorage
 import exercises.core.json.Js
 import exercises.core.json.Json
 import exercises.core.json.JsonObject
+import exercises.core.json.JsonValue
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -470,6 +471,145 @@ class GistSyncTest {
         mac.wait(6000)
         gitHub.answerAll()
         assertEquals("true", Js.str(Js.prop(Js.iterate(shared()["wlog"]!!).single(), "deleted")))
+    }
+
+    // ————— an Undo, and a sync that was quicker —————
+
+    private fun Device.times(exercise: String): List<Double> = app.store.log().filter(AppRig.of(exercise)).map(Store::time)
+
+    @Test fun whatAnUndoBringsBackStaysThereAlsoWhenTheDeletionHasGoneOut() {
+        val mac = Device().connected()
+        val phone = Device("iPhone", "dev-2").connected()
+        fun settle() {
+            mac.wait(6000)
+            gitHub.answerAll()
+            phone.app.sync.syncNow {}
+            gitHub.answerAll()
+        }
+        mac.app.store.logSets(set("push-up"), 3.0)
+        settle()
+        val was = mac.app.store.log()
+        mac.app.history.delete(HistoryTarget.OneExercise(mac.app.store.today(), "push-up"))
+        settle()
+        assertEquals(emptyList(), phone.logged, "it is gone on the phone as well")
+
+        // By the rules of the shared file that holds for good. So the same sets come back as new ones, a few milliseconds later.
+        mac.app.toast.undo()
+        fun withoutTime(log: List<JsonValue>) = log.map { Json.stringify(JsonObject.build { Js.spread(this, it); put("t", 0) }) }
+        assertEquals(withoutTime(was), withoutTime(mac.app.store.log()), "the day, the weight and all the rest are what they were")
+        assertEquals(was.map { Store.time(it) + 3 }, mac.times("push-up"))
+        settle()
+        assertEquals(mac.app.store.text("log"), phone.app.store.text("log"))
+        assertEquals(3, phone.logged.size)
+        // And then there is nothing more to say.
+        gitHub.take()
+        settle()
+        mac.app.sync.syncNow {}
+        gitHub.answerAll()
+        assertEquals(listOf("GET /gists/made-1", "GET /gists/made-1"), gitHub.take())
+        assertEquals(3, mac.logged.size)
+    }
+
+    @Test fun anUndoThatComesInTimeTakesBackTheDeletionItself() {
+        val mac = Device().connected()
+        mac.app.store.logSets(set("push-up"), 2.0)
+        mac.wait(6000)
+        gitHub.answerAll()
+        val was = listOf("log", "deleted").map(mac.app.store::text)
+        fun deletes() = mac.app.history.delete(HistoryTarget.OneExercise(mac.app.store.today(), "push-up"))
+        deletes()
+        mac.app.toast.undo()
+        assertEquals(was[0], mac.app.store.text("log"))
+        assertEquals("[]", mac.app.store.text("deleted"))
+        // A sync is under way, and has not looked at the data yet.
+        mac.app.sync.syncNow {}
+        deletes()
+        mac.app.toast.undo()
+        gitHub.answerAll()
+        assertEquals(was[0], mac.app.store.text("log"))
+        // The same when it has: what it sends then is what it has just read.
+        mac.app.sync.syncNow {}
+        deletes()
+        gitHub.answer()
+        assertEquals("PATCH /gists/made-1", gitHub.take().last())
+        mac.app.toast.undo()
+        assertEquals(List(2) { "push-up" }, mac.logged)
+        assertEquals(2, Js.iterate(mac.app.store.get("deleted")!!).size, "the old ones stay deleted")
+    }
+
+    @Test fun aGistThatIsMadeTakesTheDeletionsAlongAsWell() {
+        // After the cutover, where nothing that was deleted comes back at the first sync.
+        val rig = AppRig("Mac", "dev-1").also { it.network = gitHub }
+        val app = rig.live()
+        app.store.logSets(set("push-up"), 2.0)
+        app.history.delete(HistoryTarget.Day(app.store.today()))
+        app.sync.connect(token) {}
+        gitHub.answer()
+        assertEquals("POST /gists", gitHub.take().last())
+        app.toast.undo()
+        gitHub.answerAll()
+        assertEquals(List(2) { "push-up" }, exercises(app.store))
+        assertEquals(List(2) { "push-up" }, inTheFile())
+        assertEquals(2, Js.iterate(shared()["deleted"]!!).size)
+    }
+
+    @Test fun whatDidNotArriveIsNotThereTwiceAfterAnUndo() {
+        val mac = Device().connected()
+        mac.app.store.logSets(set("push-up"), 2.0)
+        mac.wait(6000)
+        gitHub.answerAll()
+        mac.app.history.delete(HistoryTarget.Day(mac.app.store.today()))
+        mac.app.sync.syncNow {}
+        gitHub.answer()
+        gitHub.lose()
+        mac.app.toast.undo()
+        mac.wait(6000)
+        gitHub.answerAll()
+        assertEquals(List(2) { "push-up" }, mac.logged)
+        assertEquals(List(2) { "push-up" }, inTheFile())
+    }
+
+    @Test fun whatComesBackMeetsNoOtherSet() {
+        val mac = Device().connected()
+        val t = mac.rig.clock.nowMs()
+        mac.app.store.logSets(set("push-up"), 3.0)
+        mac.wait(6000)
+        gitHub.answerAll()
+        mac.app.history.delete(HistoryTarget.OneExercise(mac.app.store.today(), "push-up"))
+        mac.wait(6000)
+        gitHub.answerAll()
+        // Another device has one four milliseconds after the first of them, as chance has it.
+        mac.app.store.set("log", Json.parse("""[{"t":${t + 4},"d":"x","ex":"push-up","mode":"reps","v":9},{"t":${t + 5},"d":"x","ex":"plank","mode":"time","v":9}]"""))
+        mac.app.toast.undo()
+        assertEquals(listOf(4L, 5L, 6L, 7L), mac.times("push-up").map { it.toLong() - t })
+    }
+
+    @Test fun aDayThatComesBackIsThatDayAndAsLongAsItWas() {
+        val mac = Device().connected()
+        val t = mac.rig.clock.nowMs() - Calendar.DAY_MS
+        mac.app.store.set("log", Json.parse("""[{"t":${t - 3_600_000},"d":"2027-01-14","ex":"push-up","mode":"reps","v":9,"side":"L"},{"t":$t,"d":"2027-01-14","ex":"plank","mode":"time","v":30}]"""))
+        mac.app.history.delete(HistoryTarget.Day("2027-01-14"))
+        mac.wait(6000)
+        gitHub.answerAll()
+        mac.app.toast.undo()
+        assertEquals(
+            """[{"t":${t - 3_600_000 + 1},"d":"2027-01-14","ex":"push-up","mode":"reps","v":9,"side":"L"},{"t":${t + 1},"d":"2027-01-14","ex":"plank","mode":"time","v":30}]""",
+            mac.app.store.text("log"),
+        )
+    }
+
+    @Test fun aSetWithoutATimeComesBackAsItWas() {
+        val mac = Device().connected()
+        // What is stored can hold anything, and a time that no millisecond makes another one can be put nowhere else.
+        for (entry in listOf("""{"d":"x","ex":"push-up"}""", """{"t":"soon","d":"x","ex":"push-up"}""", """{"t":1e300,"d":"x","ex":"push-up"}""", """{"t":-1e300,"d":"x","ex":"push-up"}""")) {
+            mac.app.store.set("log", Json.parse("[$entry]"))
+            mac.app.store.set("deleted", Json.parse("[]"))
+            val removed = mac.app.store.deleteEntries(AppRig.of("push-up"))
+            mac.app.store.deletionsGoOut()
+            mac.app.store.restoreEntries(removed)
+            assertEquals("[$entry]".replace("1e300", "1e+300"), mac.app.store.text("log"))
+            assertEquals("[]", mac.app.store.text("deleted"), entry)
+        }
     }
 
     // ————— beside the classic app on the same device —————

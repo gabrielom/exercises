@@ -970,6 +970,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             var signedInFor = false
             while (true) {
                 sentLately(address) += clock.nowMs()
+                store.deletionsGoOut()
                 say(JsonString("EVENT"), signed)
                 var said: List<JsonValue>
                 do said = next() while (word(said, 0) != "OK" || word(said, 1) != event.id)

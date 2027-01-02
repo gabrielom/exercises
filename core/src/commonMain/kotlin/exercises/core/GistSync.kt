@@ -181,6 +181,7 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
             put("description", DESCRIPTION)
             put("public", JsonBool.FALSE)
             put("files", fileWith(Json.stringify(sync.payload())))
+            store.deletionsGoOut()
         })
         keep(connectionTo(JsonString(token), readable { Js.prop(gist, "id") }))
         return round(back)
@@ -297,7 +298,10 @@ class GistSync(private val store: Store, private val clock: Clock, private val n
             // Then the file must not be written from what is stored here: the other devices' sets would be missing in it. The classic app does so.
             if (store.failedWrites.value.any { it in WRITTEN }) throw SyncException(NOT_STORED)
             if (CONTENT.map(store::text) != before) brought()
-            if (out.push != null) write(c, out.push)
+            if (out.push != null) {
+                store.deletionsGoOut()
+                write(c, out.push)
+            }
             // Nothing is noted of a connection that has gone. The classic app would leave half of one behind.
             if (still(c)) sync.finished()
             result = SyncResult.Done(pulled)

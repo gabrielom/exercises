@@ -11,6 +11,7 @@ import exercises.core.json.JsonString
 import exercises.core.json.JsonValue
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlin.math.abs
 
 /** A key holds something of the wrong shape, for example text where the log should be a list. Nothing was written. */
 class StoreFormatException(val key: String, message: String) : Exception(message)
@@ -247,21 +248,71 @@ class Store(
         return removed
     }
 
-    /** Puts deleted sets back and forgets that they were deleted. */
+    /**
+     * Puts deleted sets back and forgets that they were deleted. Those whose
+     * deletion has gone out to other devices come back under a new time
+     * ([again]).
+     */
     fun restoreEntries(entries: List<JsonValue>?) {
         if (entries.isNullOrEmpty()) return
         val log = list("log").toMutableList()
         // A JavaScript Set: each value once, in the order it first appeared.
         val deleted = LinkedHashMap<Any?, JsonValue>()
         for (key in list("deleted")) Js.identity(key).let { if (it !in deleted) deleted[it] = key }
-        for (e in entries) {
+        val out = (gone as? JsonArray)?.items.orEmpty().mapTo(HashSet(), Js::identity)
+        val (late, here) = entries.partition { logKey(it) in out && hasTime(it) }
+        for (e in here) {
             log.add(e)
             deleted.remove(logKey(e))
         }
+        if (late.isNotEmpty()) log.addAll(again(late, log.mapTo(HashSet<Any?>(), ::logKey) + deleted.keys))
         set("log", JsonArray(Js.sortedByNumber(log, ::time)))
         set("deleted", JsonArray(deleted.values.toList()))
         changed()
     }
+
+    /**
+     * The "Undo" of a deletion: [removed] is what it took away. What has come
+     * back by itself since then is there, and is not put there a second time.
+     * In the classic app nothing does. The preview takes back, at its first
+     * sync, what was deleted in it alone ([Preview.comeBack]).
+     */
+    internal fun undelete(removed: List<JsonValue>) {
+        val keys = removed.mapTo(HashSet(), ::logKey)
+        val here = list("log").filter { logKey(it) in keys }.mapTo(HashSet(), Json::stringify)
+        restoreEntries(removed.filter { Json.stringify(it) !in here })
+    }
+
+    /**
+     * What stood under "deleted" when a sync last took it along. By the rules
+     * of the shared file a deletion that has gone out counts everywhere and
+     * for good. A set that only came back here would be taken away again at
+     * the next sync, and the classic app lets that happen.
+     */
+    private var gone: JsonValue? = null
+
+    /** A sync takes the deletions along as they stand now. */
+    internal fun deletionsGoOut() {
+        gone = get("deleted")
+    }
+
+    /**
+     * The same sets as new ones, a few milliseconds later, and all by as many.
+     * The time is part of what a set is known by, so under the first at which
+     * none of them is known or deleted they are sets that every device takes
+     * in. Their day stays, and so does the deletion of the old ones.
+     */
+    private fun again(sets: List<JsonValue>, taken: Set<Any?>): List<JsonValue> {
+        var later = 1
+        while (true) {
+            val moved = sets.map { e -> JsonObject.build { Js.spread(this, e); put("t", time(e) + later) } }
+            if (moved.none { logKey(it) in taken }) return moved
+            later++
+        }
+    }
+
+    /** A time that can be moved by a millisecond. What is stored can hold anything. */
+    private fun hasTime(e: JsonValue): Boolean = abs(time(e)) <= 8.64e15
 
     fun log(): List<JsonValue> = list("log")
 

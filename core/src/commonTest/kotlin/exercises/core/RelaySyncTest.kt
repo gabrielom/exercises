@@ -186,6 +186,27 @@ class RelaySyncTest : RelayRig() {
         assertEquals(listOf("dip"), phone.logged)
     }
 
+    @Test fun whatAnUndoBringsBackStaysThereAlsoWhenTheDeletionHasGoneOut() {
+        val mac = Device().log("push-up").log("dip").begun()
+        val phone = Device("iPhone", "dev-2").joined(mac)
+        mac.app.history.delete(HistoryTarget.OneExercise(mac.app.store.today(), "push-up"))
+        passAll(6000)
+        phone.synced()
+        assertEquals(listOf("dip"), phone.logged)
+        mac.app.toast.undo()
+        passAll(6000)
+        phone.synced()
+        mac.synced()
+        for (one in listOf(mac, phone)) assertEquals(setOf("push-up", "dip"), one.logged.toSet(), one.name)
+        assertEquals(mac.app.store.text("log"), phone.app.store.text("log"))
+        for (relay in all) assertEquals(setOf("push-up", "dip"), setsAt(relay, mac), relay)
+        // In time it is the deletion itself that is taken back.
+        val was = mac.app.store.text("log")
+        mac.app.history.delete(HistoryTarget.OneExercise(mac.app.store.today(), "dip"))
+        mac.app.toast.undo()
+        assertEquals(was, mac.app.store.text("log"))
+    }
+
     @Test fun ofAPreferenceAndOfAWeightTheNewerCounts() {
         val mac = Device().begun()
         val phone = Device("iPhone", "dev-2").joined(mac)

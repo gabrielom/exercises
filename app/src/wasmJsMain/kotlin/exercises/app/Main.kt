@@ -3,13 +3,21 @@ package exercises.app
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.window.ComposeViewport
 import exercises.core.App
+import exercises.core.GistSync
+import exercises.core.NoNetwork
 import exercises.core.json.Js
+import exercises.core.orEnglish
+import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserHost
+import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.BrowserUserFiles
 import exercises.platform.Shell
 import exercises.platform.every
 import kotlinx.coroutines.MainScope
@@ -24,7 +32,16 @@ fun main() {
     // the preview's own data before anything reads it.
     val effects = BrowserEffects()
     val clock = BrowserClock()
-    val app = App(BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory)
+    val app = App(
+        BrowserStorage(), clock, BrowserDevice(), effects.forOneEngine(), effects.forOneEngine(), history = BrowserHistory,
+        // Days and numbers in the device's own words, where the app's font has the letters for them.
+        // It is asked at the first of them, which is on the History screen, long after the font is in.
+        language = BrowserLanguage.orEnglish(Letters::has),
+        // Settings: a backup goes out as a file and comes in as one, and the shell knows of builds and leads out of the app.
+        files = BrowserUserFiles, clipboard = BrowserClipboard, host = BrowserHost,
+        // Which addresses the app may ask is for the page's policy to say (shell/index.html). Where it does not name GitHub, the app has no way to sync and says so.
+        network = if (BrowserNetwork.mayAsk(GistSync.API)) BrowserNetwork else NoNetwork,
+    )
     Shell.report("app.dataMs", (Shell.sinceStartMs() - began).roundToInt().toString())
     val session = Session(app, effects, clock)
     session.reportData()
@@ -66,12 +83,12 @@ fun main() {
         "Replace v2's data with the classic app's",
         ask = "Everything that was logged or changed in v2 alone is removed. v2 then starts again with the classic app's data as it is now.",
         restart = true,
-    ) { app.preview.replace() }
+    ) { app.preview?.replace() }
 
     // The shell owns the page. Compose gets the one element the shell keeps
     // for the app, by its name, and asks the browser for nothing itself.
     ComposeViewport(
-        "app",
+        PAGE,
         configure = {
             // Compose would otherwise fetch a font from fonts.gstatic.com for any
             // letter it cannot draw. The app carries its own font and asks nobody.

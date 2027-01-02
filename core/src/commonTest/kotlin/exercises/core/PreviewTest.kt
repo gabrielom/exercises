@@ -60,7 +60,7 @@ class PreviewTest {
         assertEquals("1", rig.mine("v"))
         for (key in listOf("sync", "device", "devices")) assertNull(rig.mine(key), "\"$key\" was taken over")
         assertEquals(before, rig.theirs(), "the classic app's data changed")
-        assertEquals(rig.clock.now, app.preview.followedAt())
+        assertEquals(rig.clock.now, app.preview!!.followedAt())
         assertNull(app.trouble())
         // It is the app's data from its first moment on.
         assertEquals("dark", Js.str(app.theme.current()))
@@ -75,7 +75,7 @@ class PreviewTest {
         rig.under.map.clear()
         val app = rig.start()
         assertEquals(mapOf(Preview.DATA_PREFIX + "v" to "1"), rig.under.map.toMap())
-        assertNull(app.preview.followedAt())
+        assertNull(app.preview!!.followedAt())
         assertNull(app.trouble())
         assertTrue(app.store.log().isEmpty())
         // What it logs is its own, and stays through every later start.
@@ -92,7 +92,7 @@ class PreviewTest {
         rig.clock.advance(60_000)
         var app = rig.start()
         assertEquals(listOf("pull-up"), exercises(app.store))
-        val first = app.preview.followedAt()
+        val first = app.preview!!.followedAt()
 
         app.store.logSet(set("dip"))
         rig.clock.advance(60_000)
@@ -104,8 +104,8 @@ class PreviewTest {
         assertEquals(listOf("pull-up", "dip", "squat"), exercises(app.store), "in the order of their times")
         assertEquals(theirs, rig.theirs(), "the classic app's data changed")
         assertEquals(listOf("pull-up", "squat"), exercises(rig.classic), "the preview's set reached the classic app")
-        assertEquals(rig.clock.now, app.preview.followedAt())
-        assertNotEquals(first, app.preview.followedAt())
+        assertEquals(rig.clock.now, app.preview!!.followedAt())
+        assertNotEquals(first, app.preview!!.followedAt())
         assertNull(app.trouble())
     }
 
@@ -118,14 +118,14 @@ class PreviewTest {
         rig.theirTheme("light")
         rig.theirRoutine(2, "{\"psoas\":1799999000000}")
         rig.clock.advance(60_000)
-        val took = rig.start().let { it.store.logSet(set("dip")); it.preview.followedAt() }
+        val took = rig.start().let { it.store.logSet(set("dip")); it.preview!!.followedAt() }
         rig.clock.advance(60_000)
 
         val before = rig.storage.changes.size
         val app = rig.start()
         // The store's own start removes one key of an older build, as the classic app's does. Nothing else.
         assertEquals(listOf("-" + Preview.DATA_PREFIX + "wdeleted"), rig.storage.changes.drop(before))
-        assertEquals(took, app.preview.followedAt(), "the time of the last taking in moved without one")
+        assertEquals(took, app.preview!!.followedAt(), "the time of the last taking in moved without one")
         assertEquals(listOf("pull-up", "pull-up", "dip"), exercises(app.store))
     }
 
@@ -174,7 +174,7 @@ class PreviewTest {
         assertNull(rig.mine("settings"), "the theme is still what the classic app no longer holds")
         assertNull(app.trouble())
 
-        assertTrue(app.preview.replace())
+        assertTrue(app.preview!!.replace())
         app = rig.start()
         assertEquals(emptyList(), exercises(app.store))
     }
@@ -373,10 +373,10 @@ class PreviewTest {
         val theirs = rig.theirs()
         rig.clock.advance(1_000)
 
-        assertTrue(app.preview.replace())
+        assertTrue(app.preview!!.replace())
 
         assertEquals(theirs, rig.theirs(), "the classic app's data changed")
-        assertEquals(rig.clock.now, app.preview.followedAt())
+        assertEquals(rig.clock.now, app.preview!!.followedAt())
         app = rig.start()
         assertEquals(listOf("pull-up"), exercises(app.store))
         assertEquals(8.0, reps(app.store, "pull-up"))
@@ -395,7 +395,7 @@ class PreviewTest {
         app.store.logSet(set("dip"))
         // With the data gone and the note still saying that all was taken in, the preview would stay empty.
         rig.storage.stuck = { it == AppRig.NOTE_KEY }
-        assertFalse(app.preview.replace())
+        assertFalse(app.preview!!.replace())
         assertTrue(app.trouble().orEmpty().contains("could not be removed"), app.trouble())
         assertEquals(listOf("pull-up", "dip"), exercises(rig.start().store))
     }
@@ -501,13 +501,13 @@ class PreviewTest {
         assertEquals(listOf("pull-up"), exercises(app.store))
         assertTrue(app.trouble().orEmpty().contains("could not be noted"), app.trouble())
         assertEquals(listOf(Preview.NOTE), app.store.failedWrites.value)
-        assertNull(app.preview.followedAt())
+        assertNull(app.preview!!.followedAt())
 
         rig.storage.full = { false }
         rig.clock.advance(1_000)
         app = rig.start()
         assertEquals(listOf("pull-up"), exercises(app.store))
-        assertEquals(rig.clock.now, app.preview.followedAt())
+        assertEquals(rig.clock.now, app.preview!!.followedAt())
         assertNull(app.trouble())
         assertEquals(emptyList(), app.store.failedWrites.value)
     }
@@ -553,8 +553,8 @@ class PreviewTest {
         assertEquals(true, app.grid.tick(Catalog.exercises.first().id))
         assertEquals(listOf("v", "log"), app.store.failedWrites.value)
         assertFalse(app.back())
-        assertFalse(app.preview.replace())
-        assertNull(app.preview.followedAt())
+        assertFalse(app.preview!!.replace())
+        assertNull(app.preview!!.followedAt())
     }
 
     // ————— never the other way —————
@@ -601,7 +601,7 @@ class PreviewTest {
         Sync(app.store, rig.clock).also { it.merge(null) }.finished()
         app.store.importData(backup)
         app.store.clearWeightChanges()
-        assertTrue(app.preview.replace())
+        assertTrue(app.preview!!.replace())
         app.store.resetAll()
         app = rig.start()
         app.grid.tick(gym.id)

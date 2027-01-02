@@ -1,16 +1,29 @@
 package exercises.core.fakes
 
+import exercises.core.Answer
 import exercises.core.Calendar
+import exercises.core.CalendarDay
+import exercises.core.Clipboard
 import exercises.core.Clock
 import exercises.core.DeviceIdentity
 import exercises.core.Effects
+import exercises.core.GistSync
 import exercises.core.Haptics
+import exercises.core.Host
+import exercises.core.Look
+import exercises.core.Network
 import exercises.core.Note
 import exercises.core.PageHistory
+import exercises.core.Request
 import exercises.core.Sound
 import exercises.core.Storage
 import exercises.core.StorageException
+import exercises.core.UserFiles
 import exercises.core.WakeLock
+import exercises.core.json.Js
+import exercises.core.json.Json
+import exercises.core.json.JsonArray
+import exercises.core.json.JsonObject
 
 /**
  * Stand-ins for the ports, for tests of the core and of anything built on it.
@@ -18,14 +31,61 @@ import exercises.core.WakeLock
  * A release build drops them, because nothing in the app refers to them.
  */
 
-/** A clock that stands still until it is told the time. Its days are those of a fixed offset from UTC. */
-class FakeClock(var now: Long = 0, var offsetMinutes: Int = 0) : Clock {
+/**
+ * A clock that stands still until it is told the time. Its days are those of
+ * a fixed offset from UTC, or of a [zone] whose clocks are put forward and
+ * back.
+ */
+class FakeClock(var now: Long = 0, var offsetMinutes: Int = 0, var zone: FakeZone? = null) : Clock {
     override fun nowMs(): Long = now
 
-    override fun localDay(ms: Long): String = Calendar.dayString((ms + offsetMinutes * 60_000L).floorDiv(Calendar.DAY_MS))
+    override fun localDay(ms: Long): String = Calendar.dayString((ms + eastAt(ms)).floorDiv(Calendar.DAY_MS))
+
+    override fun localTime(ms: Long): String {
+        val minutes = (ms + eastAt(ms)).mod(Calendar.DAY_MS) / 60_000
+        return "${minutes / 60}:${(minutes % 60).toString().padStart(2, '0')}"
+    }
+
+    override fun midnight(day: CalendarDay): Long {
+        val local = Calendar.dayOfDate(day.year.toLong(), day.month, day.day.toLong()) * Calendar.DAY_MS
+        return zone?.momentOf(local) ?: (local - offsetMinutes * 60_000L)
+    }
+
+    private fun eastAt(ms: Long): Long = zone?.eastAt(ms) ?: (offsetMinutes * 60_000L)
 
     fun advance(ms: Long) {
         now += ms
+    }
+}
+
+/**
+ * A time zone: how many milliseconds its clocks are ahead of UTC, at first
+ * and from each moment on at which that changed.
+ */
+class FakeZone(private val first: Long, private val turns: List<Pair<Long, Long>>) {
+    fun eastAt(ms: Long): Long = turns.lastOrNull { it.first <= ms }?.second ?: first
+
+    /**
+     * The moment at which the clocks read this, in milliseconds as if they
+     * were UTC's. JavaScript's rule, where they read it twice or never: it
+     * is what the clocks as they were before the turn make of it.
+     */
+    fun momentOf(local: Long): Long {
+        var east = first
+        for ((at, next) in turns) {
+            // Read before this turn, or passed over by it.
+            if (local - east < at || local - next < at) return local - east
+            east = next
+        }
+        return local - east
+    }
+
+    companion object {
+        /** From a line of the table that tools/diff-gen.mjs writes for its cases: a name, the first offset, and "moment:offset" for each turn. */
+        fun read(line: String): Pair<String, FakeZone> {
+            val fields = line.split('\t')
+            return fields[0] to FakeZone(fields[1].toLong(), fields.drop(2).map { it.substringBefore(':').toLong() to it.substringAfter(':').toLong() })
+        }
     }
 }
 
@@ -92,6 +152,163 @@ class RecordingEffects : Sound, Haptics, WakeLock {
 
     /** What was recorded since the last call. */
     fun take(): List<String> = log.toList().also { log.clear() }
+}
+
+/** The user's files: what went out is kept, and the list to choose from stays open until a test chooses. */
+class FakeFiles : UserFiles {
+    /** Every file that went out, each as its name and its text. */
+    val out = ArrayList<Pair<String, String>>()
+
+    /** The folder in which the device says it puts a file. Null for a browser, which does not say. */
+    var folder: String? = null
+
+    /** Why nothing goes out, or null: it does. */
+    var refuses: String? = null
+
+    private class Asked(val chosen: (String) -> Unit, val none: () -> Unit, val failed: (String) -> Unit)
+
+    private var asked: Asked? = null
+
+    /** The list of files is open. */
+    val open: Boolean get() = asked != null
+
+    override fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit) {
+        refuses?.let { return failed(it) }
+        out += name to text
+        saved(folder?.let { "$it/$name" })
+    }
+
+    override fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit) {
+        asked = Asked(chosen, none, failed)
+    }
+
+    private fun answered(): Asked = (asked ?: error("no list of files is open")).also { asked = null }
+
+    /** The user chooses a file that holds this. */
+    fun choose(text: String) = answered().chosen(text)
+
+    /** The user closes the list, and has chosen none. */
+    fun chooseNone() = answered().none()
+
+    /** The user chooses a file that cannot be read. */
+    fun chooseUnreadable(why: String) = answered().failed(why)
+}
+
+class FakeClipboard : Clipboard {
+    /** What lies on it. */
+    var holds: String? = null
+
+    /** Whether it takes what it is given. */
+    var takes = true
+
+    override fun copy(text: String, done: (copied: Boolean) -> Unit) {
+        if (takes) holds = text
+        done(takes)
+    }
+}
+
+/**
+ * GitHub, as far as sync knows it: the gists of one account. A request waits
+ * until a test has it answered, as GitHub would ([answer]) or otherwise
+ * ([say], [lose]). Several devices can ask the same one.
+ */
+class FakeGitHub(private val token: String = "ghp_notARealToken") : Network {
+    private class Asked(val request: Request, val answered: (Answer?) -> Unit)
+
+    private val asked = ArrayList<Asked>()
+    private var made = 0
+
+    /** The text of the shared file in each gist, by the gist's name. Null for a gist that holds another file. */
+    val gists = LinkedHashMap<String, String?>()
+
+    /** Of a longer file GitHub's answer holds only how it begins. */
+    var longest = 1_000_000
+
+    /** Every request that came, in order: "GET /gists/g1". */
+    val log = ArrayList<String>()
+
+    /** What came last, whole. */
+    var last: Request? = null
+        private set
+
+    /** How many requests wait for an answer. */
+    val waiting: Int get() = asked.size
+
+    override fun send(request: Request, answered: (Answer?) -> Unit) {
+        log += request.method + " " + request.address.removePrefix(GistSync.API)
+        last = request
+        asked += Asked(request, answered)
+    }
+
+    /** The requests since the last call. */
+    fun take(): List<String> = log.toList().also { log.clear() }
+
+    private fun next(): Asked = if (asked.isEmpty()) error("nobody has asked GitHub for anything") else asked.removeAt(0)
+
+    /** GitHub answers the request that has waited longest. */
+    fun answer() = next().let { it.answered(answerTo(it.request)) }
+
+    /** It answers every request, and those that are sent on its answers. */
+    fun answerAll() {
+        while (asked.isNotEmpty()) answer()
+    }
+
+    /** The request that has waited longest is answered with this. */
+    fun say(status: Int, text: String = "{}") = next().answered(Answer(status, text))
+
+    /** The request that has waited longest is never answered. */
+    fun lose() = next().answered(null)
+
+    /** Whoever has asked is gone, as a page is that was closed: nobody hears of what still waits. */
+    fun forget() = asked.clear()
+
+    private fun answerTo(request: Request): Answer {
+        if (request.address.startsWith(RAW)) return gists[request.address.removePrefix(RAW)]?.let { Answer(200, it) } ?: Answer(404, "404: Not Found")
+        if (request.headers.none { it.first == "Authorization" && it.second == "Bearer $token" }) return Answer(401, """{"message":"Bad credentials"}""")
+        val path = request.address.removePrefix(GistSync.API)
+        val name = path.removePrefix("/gists/")
+        return when {
+            request.method == "GET" && path == "/gists?per_page=100" -> Answer(200, Json.stringify(JsonArray(gists.keys.map { about(it, whole = false) })))
+            request.method == "POST" && path == "/gists" -> "made-${++made}".let {
+                gists[it] = textIn(request)
+                Answer(201, Json.stringify(about(it)))
+            }
+            name !in gists -> Answer(404, """{"message":"Not Found"}""")
+            request.method == "GET" -> Answer(200, Json.stringify(about(name)))
+            request.method == "PATCH" -> {
+                gists[name] = textIn(request)
+                Answer(200, Json.stringify(about(name)))
+            }
+            else -> Answer(405, "{}")
+        }
+    }
+
+    private fun textIn(request: Request): String =
+        Js.str(Js.prop(Js.prop(Js.prop(Json.parse(request.body!!), "files"), GistSync.FILE), "content"))
+
+    /** What GitHub says of a gist. In a list of gists it says of a file only that it is there. */
+    private fun about(name: String, whole: Boolean = true): JsonObject = JsonObject.build {
+        val text = gists[name]
+        put("id", name)
+        put("public", false)
+        put("files", JsonObject.build {
+            if (text == null) put("notes.md", JsonObject.build { put("filename", "notes.md") })
+            else put(GistSync.FILE, JsonObject.build {
+                put("filename", GistSync.FILE)
+                put("raw_url", RAW + name)
+                put("size", text.length)
+                if (whole) {
+                    put("truncated", text.length > longest)
+                    put("content", text.take(longest))
+                }
+            })
+        })
+    }
+
+    companion object {
+        /** Where a whole file is to be had, without a token. */
+        const val RAW = "https://gist.githubusercontent.com/somebody/raw/"
+    }
 }
 
 /**
@@ -253,4 +470,60 @@ class FakeHistory : PageHistory {
         at = to
         went()
     }
+}
+
+/**
+ * What the app runs in, for tests. A look for a newer build ends when the
+ * test says so ([end]), and what the app has it do is written down ([done]).
+ */
+class FakeHost(override val version: String = "2.0.0", override val build: String = "c2abc9bddfe7") : Host {
+    private var last: Pair<Look, Long>? = null
+    private var fetched: String? = null
+    private var there: String? = null
+    private var heard: () -> Unit = {}
+    private val looking = ArrayList<(Look) -> Unit>()
+
+    /** What the app has had it do, in order: "look", "start", "classic", "diagnostics". */
+    val done = ArrayList<String>()
+
+    override fun looked(): Look? = last?.first
+    override fun lookedAt(): Long? = last?.second
+    override fun coming(): String? = fetched
+    override fun ready(): String? = there
+
+    override fun look(done: (Look) -> Unit) {
+        this.done += "look"
+        looking += done
+    }
+
+    /** There is a newer build, and it is on its way. */
+    fun fetch(build: String) {
+        fetched = build
+        heard()
+    }
+
+    /** A look has ended at this moment, one that the app asked for or one of its own. */
+    fun end(came: Look, at: Long, build: String? = null) {
+        last = came to at
+        fetched = null
+        if (build != null) there = build
+        heard()
+        val waited = looking.toList()
+        looking.clear()
+        for (done in waited) done(came)
+    }
+
+    /** Nobody could be asked, and no look was made. */
+    fun refuse() {
+        val waited = looking.toList()
+        looking.clear()
+        for (done in waited) done(Look.NO_ANSWER)
+    }
+
+    override fun startReady() { done += "start" }
+    override fun openClassic() { done += "classic" }
+    override fun openDiagnostics() { done += "diagnostics" }
+    override var opensFirst = false
+
+    override fun listen(heard: () -> Unit) { this.heard = heard }
 }

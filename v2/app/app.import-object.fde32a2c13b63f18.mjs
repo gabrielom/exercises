@@ -167,6 +167,27 @@ const js_code = {
                 setTimeout(function () { throw error }, 0);
             }
          },
+    'exercises.platform.jsCopy' : (text, done) => void (async () => {
+            let copied = false;
+            try {
+                await globalThis.navigator.clipboard.writeText(text);
+                copied = true;
+            } catch (refused) {
+                const document = globalThis.document;
+                let had = document.activeElement;
+                while (had && had.shadowRoot && had.shadowRoot.activeElement) had = had.shadowRoot.activeElement;
+                const field = document.createElement('textarea');
+                field.value = text;
+                field.setAttribute('readonly', '');
+                field.style.cssText = 'position:fixed;top:0;left:-9999px;opacity:0';
+                document.body.append(field);
+                field.select();
+                try { copied = document.execCommand('copy') === true; } catch (e) { copied = false; }
+                field.remove();
+                if (had && had !== document.body && typeof had.focus === 'function') had.focus({ preventScroll: true });
+            }
+            done(copied);
+        })(),
     'exercises.platform.jsEvery' : (ms, block) => setInterval(() => { block(); }, ms),
     'exercises.platform.jsStop' : (id) => clearInterval(id),
     'exercises.platform.jsNow' : () => Date.now(),
@@ -174,6 +195,18 @@ const js_code = {
             const d = new Date(ms), two = n => String(n).padStart(2, '0');
             return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
         })(),
+    'exercises.platform.jsLocalTime' : (ms) => (() => {
+            const d = new Date(ms);
+            return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+        })(),
+    'exercises.platform.jsMidnight' : (year, month, day) => (() => {
+            const d = new Date(2000, 0, 1);
+            d.setFullYear(year, month - 1, day);
+            return d.getTime();
+        })(),
+    'exercises.platform.jsNewId' : () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
+    'exercises.platform.jsUserAgent' : () => String(globalThis.navigator.userAgent || ''),
+    'exercises.platform.jsMaxTouchPoints' : () => (globalThis.navigator.maxTouchPoints | 0),
     'exercises.platform.jsNewContext' : () => (() => {
             try {
                 const AC = globalThis.AudioContext || globalThis.webkitAudioContext;
@@ -245,6 +278,63 @@ const js_code = {
                 if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
             } catch (e) { /* not allowed here */ }
         })(),
+    'exercises.platform.jsLay' : (within, kind, style) => (() => {
+            const document = globalThis.document, element = document.createElement(kind), fingers = new Map();
+            element.style.cssText = 'position:absolute;left:0;top:0;box-sizing:border-box;margin:0;border:0;padding:0;background:none;color:inherit;touch-action:none;visibility:hidden;' + style;
+            const below = (x, y) => {
+                let at = null;
+                for (let root = document; root; root = at && at.shadowRoot) {
+                    const inside = root.elementsFromPoint(x, y).find(other => other !== element && other.getRootNode() === root);
+                    if (!inside) break;
+                    at = inside;
+                }
+                return at;
+            };
+            const say = (type, id, { to, x, y }, { pointerType, isPrimary, pressure }) => to.dispatchEvent(new PointerEvent(type, {
+                pointerId: -2 - id, pointerType, isPrimary, pressure, clientX: x, clientY: y, bubbles: true, cancelable: true,
+            }));
+            for (const type of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel']) element.addEventListener(type, e => {
+                if (e.pointerType === 'mouse') return;
+                const to = type === 'pointerdown' ? below(e.clientX, e.clientY) : (fingers.get(e.pointerId) || {}).to;
+                if (!to) return;
+                const finger = { to, x: e.clientX, y: e.clientY, last: e };
+                if (type === 'pointerup' || type === 'pointercancel') fingers.delete(e.pointerId); else fingers.set(e.pointerId, finger);
+                say(type, e.pointerId, finger, e);
+            });
+            element.addEventListener('wheel', e => {
+                const to = below(e.clientX, e.clientY);
+                if (to && !to.dispatchEvent(new WheelEvent('wheel', e))) e.preventDefault();
+            }, { passive: false });
+            element.leave = () => {
+                element.remove();
+                for (const [id, finger] of fingers) say('pointercancel', id, finger, finger.last);
+                fingers.clear();
+            };
+            document.getElementById(within).append(element);
+            return element;
+        })(),
+    'exercises.platform.jsMakeField' : (field, name, type, onText, onKeyboard) => {
+            Object.assign(field, { type, autocomplete: 'off', spellcheck: false });
+            field.setAttribute('aria-label', name);
+            field.addEventListener('input', () => { onText(); });
+            field.addEventListener('focus', () => { onKeyboard(true); });
+            field.addEventListener('blur', () => { onKeyboard(false); });
+        },
+    'exercises.platform.jsText' : (field) => field.value,
+    'exercises.platform.jsWrite' : (element, text) => void (element.textContent = text),
+    'exercises.platform.jsHeightAt' : (element, width) => (() => {
+            const had = element.style.cssText;
+            Object.assign(element.style, { width: width + 'px', height: 'auto' });
+            const height = element.getBoundingClientRect().height;
+            element.style.cssText = had;
+            return height;
+        })(),
+    'exercises.platform.jsPlace' : (element, left, top, width, height, holes) => void Object.assign(element.style, {
+            left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px', visibility: 'visible',
+            clipPath: holes ? 'path(evenodd, "M0 0H' + width + 'V' + height + 'H0Z' + holes + '")' : 'none',
+        }),
+    'exercises.platform.jsHide' : (element) => { element.style.visibility = 'hidden'; element.blur(); },
+    'exercises.platform.jsRemove' : (element) => void element.leave(),
     'exercises.platform.jsDepth' : (deepest) => (() => {
             try {
                 const says = globalThis.history.state;
@@ -290,6 +380,71 @@ const js_code = {
             }
         })(),
     'exercises.platform.jsOnPop' : (block) => void globalThis.addEventListener('popstate', () => { block(); }),
+    'exercises.platform.jsBuild' : (which, what) => (() => {
+            const build = globalThis.__exv2 && globalThis.__exv2[which];
+            const text = build && build[what];
+            return typeof text === 'string' ? text : '';
+        })(),
+    'exercises.platform.jsLooked' : () => (globalThis.__exv2 && globalThis.__exv2.update ? String(globalThis.__exv2.update.result) : ''),
+    'exercises.platform.jsLookedAt' : () => (globalThis.__exv2 && globalThis.__exv2.update && Number(globalThis.__exv2.update.at) || 0),
+    'exercises.platform.jsLook' : (done) => void new Promise(resolve => { resolve(globalThis.__exv2 && typeof globalThis.__exv2.newer === 'function' ? globalThis.__exv2.newer() : ''); })
+            .then(word => { done(String(word)); }, () => { done(''); }),
+    'exercises.platform.jsDo' : (what) => void (globalThis.__exv2 && typeof globalThis.__exv2[what] === 'function' && globalThis.__exv2[what]()),
+    'exercises.platform.jsOpensFirst' : () => (!!globalThis.__exv2 && globalThis.__exv2.opensFirst === true),
+    'exercises.platform.jsOpenFirst' : (on) => void (globalThis.__exv2 && (globalThis.__exv2.opensFirst = on === true)),
+    'exercises.platform.jsListen' : (heard) => void (globalThis.__exv2 && globalThis.__exv2.listeners && globalThis.__exv2.listeners.add(() => { heard(); })),
+    'exercises.platform.jsWriters' : () => (() => {
+            const day = how => new Intl.DateTimeFormat(undefined, { ...how, timeZone: 'UTC' });
+            try {
+                return {
+                    weekdayAndDay: day({ weekday: 'short', month: 'short', day: 'numeric' }),
+                    month: day({ month: 'short' }),
+                    monthAndYear: day({ month: 'short', year: 'numeric' }),
+                    wholeMonthAndYear: day({ month: 'long', year: 'numeric' }),
+                    date: day({ year: 'numeric', month: 'numeric', day: 'numeric' }),
+                    number: new Intl.NumberFormat(),
+                    refusal: null,
+                };
+            } catch (e) {
+                return { refusal: String(e) };
+            }
+        })(),
+    'exercises.platform.jsNumber' : (writers, n) => writers.refusal === null ? writers.number.format(n) : null,
+    'exercises.platform.jsWriteDay' : (writers, how, year, month, day) => (() => {
+            if (writers.refusal !== null) return null;
+            const d = new Date(0);
+            d.setUTCFullYear(year, month - 1, day);
+            return writers[how].format(d);
+        })(),
+    'exercises.platform.jsMayAsk' : (address) => (() => {
+            const policy = globalThis.document.querySelector('meta[http-equiv="Content-Security-Policy"]');
+            const asked = /(?:^|;)\s*connect-src\s([^;]*)/.exec(policy ? policy.content : '');
+            return !!asked && asked[1].split(/\s+/).includes(address);
+        })(),
+    'exercises.platform.jsSend' : (method, address, headers, body, silence, answered) => void (async () => {
+            const stop = new AbortController(), pairs = [], letters = new TextDecoder();
+            let status = -1, text = '', limit;
+            const wait = ms => { clearTimeout(limit); limit = setTimeout(() => { stop.abort(); }, ms); };
+            try {
+                for (let i = 0; i < headers.length; i += 2) pairs.push([headers[i], headers[i + 1]]);
+                wait(silence + (body === null ? 0 : body.length / 4));
+                const answer = await fetch(address, { method, headers: pairs, body, cache: 'no-cache', signal: stop.signal });
+                const pieces = answer.body ? answer.body.getReader() : null;
+                for (;;) {
+                    wait(silence);
+                    const { done, value } = pieces ? await pieces.read() : { done: true };
+                    if (done) break;
+                    text += letters.decode(value, { stream: true });
+                }
+                text += letters.decode();
+                status = answer.status;
+            } catch (none) {
+                text = '';
+            }
+            clearTimeout(limit);
+            answered(status, text);
+        })(),
+    'exercises.platform.__convertKotlinClosureToJsClosure_2' : (f, trampoline) => getCachedJsObject(f, (p0, p1) => trampoline(f, p0, p1)),
     'exercises.platform.jsInView' : () => globalThis.document.visibilityState === 'visible',
     'exercises.platform.jsOnAway' : (block) => (() => {
             globalThis.document.addEventListener('visibilitychange', () => {
@@ -326,7 +481,6 @@ const js_code = {
                 && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
             block(e.key, !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs));
         }),
-    'exercises.platform.__convertKotlinClosureToJsClosure_2' : (f, trampoline) => getCachedJsObject(f, (p0, p1) => trampoline(f, p0, p1)),
     'exercises.platform.jsPixelRatio' : () => (() => {
             const ratio = Number(globalThis.devicePixelRatio);
             return ratio > 0 ? ratio : 1;
@@ -344,17 +498,78 @@ const js_code = {
                 return value === null ? '' : '=' + value;
             } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
         })(),
-    'exercises.platform.jsWrite' : (key, value) => (() => {
+    'exercises.platform.jsWrite_1' : (key, value) => (() => {
             try {
                 globalThis.localStorage.setItem(key, value);
                 return '';
             } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
         })(),
-    'exercises.platform.jsRemove' : (key) => (() => {
+    'exercises.platform.jsRemove_1' : (key) => (() => {
             try {
                 globalThis.localStorage.removeItem(key);
                 return '';
             } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsCount' : () => (() => {
+            try { return globalThis.localStorage.length | 0; } catch (e) { return -1; }
+        })(),
+    'exercises.platform.jsWhyNot' : () => (() => {
+            try {
+                void globalThis.localStorage.length;
+                return 'no reason given';
+            } catch (e) { return ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsKeyAt' : (index) => (() => {
+            try {
+                const key = globalThis.localStorage.key(index);
+                return key === null ? '' : '=' + key;
+            } catch (e) { return '!' + ((e && e.name) || 'Error') + ': ' + ((e && e.message) || e); }
+        })(),
+    'exercises.platform.jsSave' : (name, text, saved, failed) => void (async () => {
+            const why = e => String((e && e.message) || e);
+            if (globalThis.__TAURI_INTERNALS__ || globalThis.location.protocol === 'tauri:') {
+                const invoke = globalThis.__TAURI__?.core?.invoke || globalThis.__TAURI_INTERNALS__?.invoke;
+                let path;
+                try {
+                    if (!invoke) throw new Error('desktop bridge unavailable');
+                    path = await invoke('save_backup', { name: name, contents: text });
+                } catch (e) {
+                    failed(why(e));
+                    return;
+                }
+                saved(String(path));
+                return;
+            }
+            try {
+                const link = globalThis.document.createElement('a');
+                const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+                link.href = url;
+                link.download = name;
+                link.click();
+                setTimeout(() => { URL.revokeObjectURL(url); }, 60000);
+            } catch (e) {
+                failed(why(e));
+                return;
+            }
+            saved(null);
+        })(),
+    'exercises.platform.jsChoose' : (chosen, none, failed) => (() => {
+            const document = globalThis.document, id = 'exv2-file';
+            document.getElementById(id)?.remove();
+            const field = document.createElement('input');
+            field.id = id;
+            field.type = 'file';
+            field.accept = 'application/json';
+            field.hidden = true;
+            field.addEventListener('cancel', () => { field.remove(); none(); });
+            field.addEventListener('change', () => {
+                const file = field.files[0];
+                field.remove();
+                if (!file) { none(); return; }
+                file.text().then(text => { chosen(text); }, e => { failed(String((e && e.message) || e)); });
+            });
+            document.body.append(field);
+            field.click();
         })(),
     'exercises.platform.jsFetch' : (url) => (async () => {
             try {
@@ -366,7 +581,7 @@ const js_code = {
             }
         })(),
     'exercises.platform.jsIsText' : (value) => typeof value === 'string',
-    'exercises.platform.jsText' : (value) => String(value),
+    'exercises.platform.jsText_1' : (value) => String(value),
     'exercises.platform.jsLength' : (bytes) => bytes.length,
     'exercises.platform.jsByteAt' : (bytes, i) => bytes[i],
     'exercises.platform.jsReady' : () => void (globalThis.__exv2 && typeof globalThis.__exv2.ready === 'function' && globalThis.__exv2.ready()),
@@ -375,7 +590,7 @@ const js_code = {
             const names = globalThis.__exv2 && globalThis.__exv2[list];
             return Array.isArray(names) ? names.map(String).join('|') : '';
         })(),
-    'exercises.platform.jsText_1' : (name, otherwise) => (() => {
+    'exercises.platform.jsText_2' : (name, otherwise) => (() => {
             const text = globalThis.__exv2 && globalThis.__exv2[name];
             return typeof text === 'string' && text ? text : otherwise;
         })(),
@@ -388,7 +603,7 @@ const js_code = {
     'exercises.platform.jsPersist' : () => void (globalThis.__exv2 && typeof globalThis.__exv2.persist === 'function' && globalThis.__exv2.persist()),
     'exercises.platform.jsOffer' : (name, ask, restart, run) => void (globalThis.__exv2 && ((globalThis.__exv2.offers = globalThis.__exv2.offers || {})[name] = Object.assign(() => { run(); }, { ask: ask, restart: restart === true }),
             typeof globalThis.__exv2.changed === 'function' && globalThis.__exv2.changed())),
-    'exercises.platform.jsLook' : (theme) => void (globalThis.__exv2 && typeof globalThis.__exv2.look === 'function' && globalThis.__exv2.look(theme)),
+    'exercises.platform.jsLook_1' : (theme) => void (globalThis.__exv2 && typeof globalThis.__exv2.look === 'function' && globalThis.__exv2.look(theme)),
     'exercises.platform.jsSinceStart' : () => performance.now(),
     'org.khronos.webgl.getMethodImplForInt8Array' : (obj, index) => obj[index],
     'org.khronos.webgl.Int8Array_$external_fun' : (p0, p1, p2, isDefault0, isDefault1) => new Int8Array(p0, isDefault0 ? undefined : p1, isDefault1 ? undefined : p2, ),

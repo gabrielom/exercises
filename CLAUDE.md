@@ -49,10 +49,12 @@ Three more, learned in milestone 0:
   and one Cache Storage. Prefix every key and cache name (`exercises.`,
   `exercises-v<n>` for the classic; `exv2.`, `exv2-` for v2), and never delete
   what is not yours.
-- Until the cutover milestone v2 reads the classic's stored data for three
+- Until the cutover milestone v2 reads the classic's stored data for four
   things only: its size, the copy that `shell/snapshot.js` keeps on the
-  device, and what the app takes into its own data at a start (`Preview` in
-  `core/`, from milestone 3). It writes nothing under `exercises.*`.
+  device, what the app takes into its own data at a start (`Preview` in
+  `core/`, from milestone 3), and what the classic app syncs with, for the
+  offer to join its gist (`Preview.setupCode`, milestone 5). It writes nothing
+  under `exercises.*`.
 
 Four more, learned in milestone 1:
 
@@ -153,10 +155,11 @@ Sixteen more, learned in milestone 2:
   a tap is handled at once: whatever a tap makes the app read from a field is
   read through `afterPendingInput` (`platform/`). What a screen reader is
   told lives in a shadow root and follows the frame by a moment: a test finds
-  it with Playwright's locators and waits for it. The app has no field yet.
-  A new one is tested in the built app (`tests/v2/real.spec.cjs`), as the
-  measuring app's field was (`git show 5b540ea:tests/v2/real.spec.cjs`):
-  typed in one breath, and typed and tapped with nothing in between.
+  it with Playwright's locators and waits for it. The one field that the app
+  has is not Compose's but the browser's own (`BrowserField`, milestone 5
+  below). One that Compose draws is tested in the built app, as the measuring
+  app's was (`git show 5b540ea:tests/v2/real.spec.cjs`): typed in one breath,
+  and typed and tapped with nothing in between.
 
 Sixty more, learned in milestone 3:
 
@@ -174,12 +177,12 @@ Sixty more, learned in milestone 3:
 - Nothing in `platform/` throws at the core but `StorageException`. A device
   without sound, vibration or a wake lock keeps silent, and what the browser
   refused is there to be asked for (`refusal()`, `state()`, the counts).
-- The app talks to the shell through `Shell` in `platform/` and through
-  nothing else, and that is tested against the shell itself: the probe is
-  assembled as the app of a real release (`probeApp` in
-  `tests/v2/platform.spec.cjs`) and runs under `shell/boot.js`. A change to
-  what the shell puts on the page for the app (`__exv2` in `shell/boot.js`) is
-  a change to `Shell` in the same pull request.
+- The app talks to the shell through `Shell` and `BrowserHost` in `platform/`
+  and through nothing else, and that is tested against the shell itself: the
+  probe is assembled as the app of a real release (`probeApp` in
+  `tests/v2/probe.cjs`) and runs under `shell/boot.js`. A change to what the
+  shell puts on the page for the app (`__exv2` in `shell/boot.js`) is a change
+  to one of the two in the same pull request.
 - Each engine of the core is handed its own `BrowserEffects.forOneEngine()`.
   The sound and the vibration in it are the page's. The say over the screen
   staying on is the engine's own, because the routine keeps running while the
@@ -372,7 +375,7 @@ Sixty more, learned in milestone 3:
 - The same commit is the same build on every machine, when it is built from
   nothing: a release's id is made from its files. Kotlin writes the place of
   a source file into the code, as a whole path unless it is told where to
-  count from, which `app/build.gradle.kts` does
+  count from, which the root `build.gradle.kts` does for every module
   (`-Xklib-relative-path-base`). `tools/assemble-v2.mjs` stops at a built
   file that holds the path of the checkout, and says so. A build that
   follows an edit can come out a few hundred bytes different from the same
@@ -475,8 +478,9 @@ Sixty more, learned in milestone 3:
   The keypad is a dialog that is named by its question, and while it, the
   player or the figure's screen is open, nothing under it is told
   (`Root.kt`).
-- A cell of the grid is told to a screen reader only while the grid shows
-  it (`toldOnScreen` in `ExercisesScreen.kt`). Compose 1.13 tells of the
+- A cell of the grid, or a line of the History screen's list, is told to a
+  screen reader only while it is on the screen (`toldOnScreen` in
+  `Told.kt`). Compose 1.13 tells of the
   cells that a grid keeps ready beside the screen as well, each where
   another last stood. 1.14 does not: take `toldOnScreen` out with it.
 - From the player on, a test of the real app has the classic app's own page
@@ -587,8 +591,8 @@ Nineteen more, learned in milestone 4:
   buttons does, and the cases that call it with no button hold them to that.
 - The classic app can draw another screen under the Routine tab (the Undo of
   a delete draws History wherever the app is). A step then says only that
-  another screen stands there, and the core keeps the routine's page. What
-  v2 shows after such an Undo is decided with History's rules.
+  another screen stands there, and the core keeps the routine's page. So
+  does v2: an Undo leaves the screen that shows alone.
 - The moment a countdown ends is the core's to say: `RoutineState.endsAt`
   and `PlayerTimer.endsAt`, as `ViewerState.settlesAt` is for the viewer's
   wait. It is the first reading of the clock at which a tick ends the
@@ -630,7 +634,8 @@ Nineteen more, learned in milestone 4:
   tested at three and on a page that is shown a tenth larger as well.
 - The Routine screen's tests (`tests/v2/routine.spec.cjs`) have the classic
   app's page write in the app's own font (`inTheAppsFont`), and then compare
-  every line whole. Chromium is started for that with letters as the font has
+  every line whole. So does what the app has the browser write over its canvas:
+  a machine can have that typeface among its own, and GitHub's has not. Chromium is started for that with letters as the font has
   them (`tests/playwright.config.cjs`): by itself it makes each as wide as a
   whole number of pixels, and on GitHub's machine draws it with coloured
   edges. The two pages are read just before half a second and just
@@ -648,13 +653,278 @@ Nineteen more, learned in milestone 4:
   A comparison that fails goes on to the next and writes down what differs as
   two pictures in base64 (`pictures.txt` in the test's folder), which the
   workflow puts into its log. Look at them before a limit is touched.
-- What the tests of the real app share is in `tests/v2/app.cjs`.
+- What the tests of the real app share is in `tests/v2/app.cjs`, and what
+  those share that hold a screen to the classic app's page on one clock and in
+  one font is in `tests/v2/beside.cjs`.
 - Mistakes in `app/` are planted all in one build, each as
   `m(<number>, <right>, <mistake>)` with the number handed over by the test
   (`docs/rewrite/M4.md`, "Would the screen's tests notice a mistake"). A
   build for each takes several times as long. One that nothing notices is
   looked into before a step is written for it: it can be what the app does
-  already.
+  already. Both values are worked out whichever is taken, so a call that is
+  to be left out stands behind `if (m(<number>, true, false))`.
+
+Forty-five more, learned in milestone 5:
+
+- The History screen is one of three pages (`HistoryPage` in `core/`):
+  the log, nothing logged, Settings. `HistoryEngine.page` is the one that
+  stands there, or nothing while another screen shows. Like the Routine
+  screen's it is drawn at the moments at which the classic app draws and is
+  out of date in between: a day says "Today" until the next drawing. Every
+  drawing is a new object, also when nothing on it has changed, and a screen
+  puts its heat map back to this week then, as the classic app does.
+- Yesterday, a streak and the squares of the heat map are steps of 24 hours
+  from this moment, as in the classic app, and not days of the calendar.
+  Where the clocks were turned a day can stand there twice or be passed over.
+  Do not put that right in one of the two apps alone. Only the first day of
+  the heat map, and how long ago a weight changed, go by the calendar
+  (`Clock.midnight`).
+- Days and numbers are written by the browser in the device's own language
+  (`Language`, `BrowserLanguage` in `platform/`), or in English where the
+  app's font cannot write that language (`orEnglish`). A new thing that a
+  browser writes, such as a time of day, is one more function there. It comes
+  into the words that `orEnglish` looks at, into `English`, and beside the
+  classic app's own call in `tests/v2/platform.spec.cjs`. A sign that
+  browsers write and the font lacks is cut in (`tools/fonts.mjs`).
+- The generated cases are written in American English, whatever the machine's
+  language is: the stand-in page makes it so (`tools/diff/classic.mjs`), and
+  `tests/classic-harness.test.cjs` opens its browser in it.
+- The History screen is read from the classic app twice, like the player:
+  from the HTML (`readHistory`, from the first tag to the last) and from the
+  elements of the real page (`historyOnThePage`). The core makes the same
+  list (`historyPage` in `DiffReplay.kt`). A change to one of the three is a
+  change to all three, and the readers stay strict.
+- A case taps what stands in the HTML at that moment (`historyButtons`). A
+  tap that is sent whatever stands there passes in Node, where the classic
+  app hears any tap. It was the real page that did not have the button.
+- What a screen works out of the log is grouped once and not looked up for
+  each row. A log can hold 20,000 sets and a day 29 exercises, and what is
+  fast on ten days is not fast on two years (`SpeedTest`,
+  `tools/diff-speed.mjs`).
+- Like the engines, `App` takes what a screen needs of the device as a
+  parameter with a default (`language`, `history`), so that a build that does
+  not draw with it yet compiles and runs as it did.
+- The sheet of an exercise (`HistoryEngine.sheet`) lies over whatever screen
+  shows and is worked out once, as it opens. It is one more layer over the
+  screens (`HistoryEngine.over`), which `WayBack` asks before the player's.
+  It is read from the classic app twice as well, after every step of every
+  family (`readSheet`, `sheetOnThePage`), and made by the core in
+  `sheetPage`. A change to one of the three is a change to all three.
+- When a finger has a row, how far the row follows it and what puts it back
+  is the core's to say (`Swipe`), and a screen decides nothing of it. It says
+  where a finger goes that came down on a row, takes that finger for itself
+  once `move` says so, and tells of every scroll and of every tap that the
+  core does not hear of by itself (`tap`).
+- A row is known by what its button deletes and by which of the rows with
+  that button it is (`RowId`). Two weight changes that are read off one day's
+  sets have the same button, so what is kept or drawn for a row goes by its
+  `RowId`.
+- A pull in a case is the whole of what a browser sends, and the row's place
+  is compared after every event of it. A mouse that lets go of a row sends a
+  click and a finger none (`node tests/chromium-touch.cjs`). The classic app
+  swallows the next click in either case, which after a finger is the next
+  tap on the screen. Such a tap is a step of its own (`lost`), of which the
+  replay tells the core nothing: v2 swallows none.
+- The rows of the stand-in page (`tools/diff/classic.mjs`) know what
+  `js/app.js` asks of a row and stop at anything else, like the viewer's
+  elements.
+- On the History screen the replay taps what a case calls absent as well
+  (all but a delete button), and the core has to refuse it. It leaves such a
+  tap out while the classic app shows the grid under the History tab and the
+  core still its page (`covered` in `DiffReplay.kt`). A new kind of tap needs
+  that condition too.
+- The History screen in `app/` is a list of lines (`linesOf`), of which only
+  those on the screen are made: two years of weight changes are several
+  hundred. No card of it is ever drawn whole. Each row draws its part of the
+  card (`partOfCard`), and a line is known from one drawing to the next by its
+  `key`, which for a row is made of its `RowId`.
+- Compose makes every line of text a whole number of pixels high, which adds
+  up down a list. Two texts under each other go through `TwoTexts`
+  (`Parts.kt`), which makes them together as high as a browser does, and a
+  text of several lines through `eachLineOf`.
+- The chips of a day are counted in whole points, as `offsetWidth` counts
+  them, and none is handed over wider than the room of them all: that is how
+  the first one always shows. `Chips.shown` is right about what it is told.
+- Down a list the app may stand up to three points higher than the classic
+  app, and nowhere else. So a test reads the picture of a row, and of all that
+  lies in it, where the app says that the row stands (`within` of a thing,
+  `inItsRow` in `tests/v2/beside.cjs`). A new thing in a row is handed over
+  with the row it is in (`its` in `tests/v2/history.spec.cjs`), or it is
+  looked for in the wrong place.
+- The classic app measures its calendar when it draws the page and at no other
+  moment. After a change of the window a test has its page drawn anew before
+  it compares, by a tap on its own History tab (`drawnAnew`), and does not
+  tap the app, which sees to that by itself.
+- After a finger's pull the classic app takes nothing of the next tap, so a
+  test with real fingers (`fingersOn`) taps the classic app once more than the
+  app. Chromium keeps the first 15 points of a finger's scroll to itself and
+  Compose the first 8: how far a page went is compared with that much room.
+- What the classic app has the browser ask (`confirm`) is a question of the
+  app's own (`Questions` in `core/`). It lies over everything, is a layer that
+  Back and Escape close as a no, and no key is a yes. A new question goes
+  there, with a button that is named for what it does. Whoever draws it sees
+  to it that this button does not come on under the finger that has just
+  tapped.
+- The user's files and the clipboard are ports (`UserFiles`, `Clipboard`), and
+  a browser answers them only within a touch. So the core asks them in the
+  same call that the tap makes, and a screen makes that call in the tap's own
+  event and not after a frame. A test asks for them at a real tap
+  (`atATap` in `tests/v2/platform.spec.cjs`).
+- Settings are read from the classic app twice, like the other pages
+  (`readSettings`, `settingsOnThePage`), and made by the core in
+  `settingsPage`. What stands under "About" is read and not compared, because
+  each app speaks of itself there. What a tap in them needs is part of its
+  step: the answer to a question, the file, whether the clipboard takes a
+  text. It is handed on in three places (`tapSettings` in
+  `tools/diff/cases.mjs` and in `DiffReplay.kt`, `settingsTap` in
+  `tests/classic-harness.test.cjs`), and what left the app is compared to the
+  character.
+- What a browser says in words of its own, such as what is wrong with a file
+  that is no JSON, is no part of a case: the generator puts a fixed text in
+  its place (`NO_JSON`), and v2 has its own words.
+- In the page test one DevTools session answers for the list of files, from
+  the start of a case to its end (`Page.setInterceptFileChooserDialog`, which
+  needs `Page.enable`). Playwright's own way is turned on when a test first
+  listens, which can be too late for a tap. A file is put on the disk under a
+  name that no step before had: a browser that is handed the same one again
+  reports no change.
+- A replay that agrees says something only while it is able to disagree.
+  `DiffReplayTest` alters whatever a step of a case says of itself, one thing
+  at a time, and the replay has to stop at that step. A new thing that a step
+  says gets its alteration there (`alterations`).
+- Sync is `GistSync` in `core/`, around the merge of milestone 1. It asks
+  GitHub through a port (`Network`), and what it asks is the classic app's to
+  the character. Nothing in it waits by itself: a round goes on when its
+  answer comes, and `dueAt` names the moment at which the next one begins. An
+  answer can come when the connection it was asked with has gone. So a round
+  asks whether that is still there (`still`) before it stores, writes or notes
+  anything.
+- Whether the app can sync is for the policy of its page to say. `Main.kt`
+  hands it a network only where `connect-src` names GitHub's address
+  (`BrowserNetwork.mayAsk`), as `shell/index.html` does. Under a page that
+  does not name it, Settings say that this preview does not sync, and a test
+  runs the built app that way (`shellThatMayAsk` in `tests/v2/github.cjs`).
+- v2 joins the gist of the app in daily use at one tap in its Settings, once
+  on each device, and never by itself: the owner chose so. A build asks GitHub
+  nothing before that tap. No test talks to GitHub: those of the core have
+  `FakeGitHub`, and those in a browser a server of their own, or GitHub's
+  addresses answered by the test.
+- What v2 does otherwise in a sync on purpose is in no case. The generator
+  leaves out the steps that lead there and says why (`someReply`, `syncTime`
+  and `syncStep` in `tools/diff/cases.mjs`), and a plain test holds v2's side
+  (`GistSyncTest`). A new such thing goes into both, and into
+  `docs/rewrite/M5.md`.
+- In the cases on sync `js/sync.js` is left to itself (`network` in
+  `tools/diff/classic.mjs`), and an answer from GitHub is a step of its own.
+  After every step the replay compares what went out, how many requests wait,
+  when the next sync begins and which button is at work (`networkAgrees`). On
+  the real page the test browser holds the requests, and an answer has been
+  taken once the page has read its text (`github.taken` in
+  `tests/classic-harness.test.cjs`).
+- `BrowserNetwork` tells the browser one thing that the classic app does not,
+  `cache: 'no-cache'`. GitHub lets a browser keep an answer for a minute, and
+  whoever syncs within it would be given the shared file without what another
+  device has just sent.
+- The token of the user's gists is in the stored connection, and so in the
+  copies of the data that stay on the device, in the setup code and in the
+  headers of a request. It gets into no address, no message and no report.
+  What the classic app syncs with is read when Settings are drawn and at the
+  tap, and v2 keeps nothing of it before that tap.
+- Until its first sync what is done in the preview is the preview's alone, and
+  it says so. What was deleted there comes back before anything goes out
+  (`Preview.comeBack`, which the sync calls through `GistSync.first`), and what
+  was logged or changed there is asked about before GitHub is
+  (`Settings.first`). Every way into a sync goes through both. What a sync
+  comes to carry beside sets, preferences and weight changes is looked at in
+  `Preview.own` as well.
+- The preview is a device of its own in the list that the gist keeps, named
+  beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
+  the cutover that name goes.
+- What the tests of the platform module share about its probe is in
+  `tests/v2/probe.cjs`. What needs an address other than the page's has a
+  server of its own (`hub` in `tests/v2/network.spec.cjs`), and the page's
+  policy names it for as long as the test runs (`/__connect` in
+  `tests/server.mjs`). The test runner's `bypassCSP` does not put a policy
+  aside in WebKit, where the network's process asks it again. That the policy
+  decides has its own test.
+- What stands under "About" is asked of what the app runs in (`Host`, which
+  `BrowserHost` asks of the shell), and is the one part of Settings that is
+  never out of date (`Settings.about`). `BrowserHost` knows the shell's words
+  for the end of a look for a newer build by name: a new word goes there and
+  into `tests/v2/host.spec.cjs`. Which app opens first is written in one place
+  (`opensFirst` in `shell/boot.js`), which tells everyone who shows it.
+- Of sync and of itself v2 says other things than the classic app, and what
+  the classic app has the browser ask, v2 asks by itself. That is no reason to
+  leave it out of the comparison: the test writes v2's words into the classic
+  app's page, in that page's own elements and styles (`dress` in
+  `tests/v2/settings.cjs`), and compares the two whole.
+- A soft shadow is said in the three numbers that CSS has for it
+  (`throwsShadow` in `Kept.kt`) and never handed to Compose as it is: the two
+  mean other things by them. Its radius is a whole number of pixels. Any other
+  is one more kind of drawing, which shows only on a page that is made larger.
+- Compose keeps what was tapped last in sight when the window becomes lower. A
+  test that changes the window pushes both pages to their top before it
+  compares them.
+- What a test finds too small to be missed is measured, and a limit is set
+  between what the two renderers come to by themselves and what the smallest
+  planted mistake does (`LIMIT` in `tests/v2/pictures.cjs`). A new limit is
+  run on all the screens before it is believed: small figures and thin ones
+  vary by more than large ones.
+- What the browser has to know for what it is, a field that a token is pasted
+  into or a code that is selected and taken along, is an element of the page
+  that lies over the canvas (`OverTheCanvas` in `platform/`, laid by `Laid` in
+  `SyncPart.kt`). It shows its letters and nothing else, and the app draws what
+  they stand on. The element knows nothing of what the app draws over it and
+  would lie on top. So the bar at the foot and the message say where they are
+  (`barAt`, `messageAt` in `Session.kt`) and are cut out of it, and while a
+  question is open it is not there. Whatever else comes to lie over such a page
+  is one more thing to tell it.
+- What such an element hears of a finger or of the wheel it says again to the
+  canvas under it, or the page could not be scrolled from there. The finger has
+  another number then, and is heard within the canvas's own tree (its shadow
+  root) and not around it, where the shell counts fingers. Its tests need no
+  app and run in both browsers (`tests/v2/fields.spec.cjs`).
+- How wide the line around a field is, is measured (`widthsAround` in
+  `tests/v2/pictures.cjs`): whoever reads a thing off the classic app's page
+  says of each side how many points it has (`linesOf` in
+  `tests/v2/beside.cjs`), or `true` where the test browser draws another width
+  than a phone. A field whose edge falls between two pixels fails as well,
+  unless its reader says why it may (`shadow`, `uneven`, `pressed`).
+- A test takes its picture of the whole window and cuts out of it what it
+  needs. Asked for a part (`clip`), Chromium draws that part anew, some
+  hundredths of a pixel aside. And it changes the window with `resize`
+  (`tests/v2/beside.cjs`), which waits until the canvas has the new size and
+  the classic app's page has been told of its own (`windowSized`): both come
+  with a frame of the browser's, which no clock of a test moves.
+
+Five more, learned in milestone 6:
+
+- `App` is started for one of two stages. The preview (`Stage.PREVIEW`) works
+  on a copy of the data under `exv2.data.`. After the cutover (`Stage.LIVE`)
+  the app works on the classic app's own keys, and `App.preview` is null.
+  Nothing outside `App` asks which of the two it is. No build is started with
+  `LIVE` before the owner has said so.
+- The generated cases that work the whole app run `App(stage = Stage.LIVE)`
+  itself. A part of the app that needs another is given it in `App` and
+  nowhere else, and the replay (`DiffReplay.kt`) puts nothing together by its
+  own hand.
+- What the preview still holds is taken in piece by piece (`Takeover`). A
+  piece is deleted from the preview's keys once storage has taken it in its
+  new place, and not before, so that a start which is cut short goes on at
+  the next one. The connection to the gist goes last, because it says whether
+  what was deleted in the preview was deleted everywhere. A key that the
+  preview comes to keep gets its piece there, and until then `Preview.COPIED`
+  or `Preview.MERGED` names it, or it is deleted with the rest.
+- After the cutover the classic app is another page that writes the same
+  data. `Store` knows the text under every key it has read or written
+  (`known`) and tells by that what somebody else wrote
+  (`Store.changedOutside`). A new way of writing in `Store` notes its text
+  there, and gets its line in the test that goes through all of them
+  (`whatAnotherPageHasWrittenIsNewsOnceAndWhatIsWrittenHereIsNone`).
+- What a part of the app reads at the start and keeps in mind is read again
+  when another page has written (`RoutineEngine.reread`). Better is to keep
+  nothing: the store hands out a parsed value for as long as its text is the
+  same.
 
 ## Building v2
 
@@ -679,9 +949,10 @@ Where Compose can be built, the app is looked at before it is pushed:
 `node tools/assemble-v2.mjs --out <a folder> --quick`, then
 `node tests/server.mjs` and one request to `/__v2?to=<that folder>` serve it
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
-workflow and by nothing else. To run `tests/v2/real.spec.cjs` and
-`tests/v2/routine.spec.cjs` on a change before it is pushed, assemble into
-`v2/`, run the tests, and put the folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
+workflow and by nothing else. To run the tests of the screens
+(`real`, `routine`, `history`, `settings` and `sync.spec.cjs` in `tests/v2/`) on a
+change before it is pushed, assemble into `v2/`, run the tests, and put the
+folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A new Gradle module is a new entry in the npm lock file
 (`kotlin-js-store/wasm/package-lock.json`), which names every module and its
@@ -701,10 +972,10 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 
 ```
 ./gradlew :core:check                                     # JVM and WebAssembly, purity, catalog
-./gradlew :core:jvmTest                                   # all 14,042 generated cases
+./gradlew :core:jvmTest                                   # all 17,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
-node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen)
+node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen, D00042: one in Settings, N00042: one on sync)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
 
@@ -734,12 +1005,12 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform
+playwright test -c tests --project chromium platform network host fields
 ```
 
-`tests/v2/real.spec.cjs`, `tests/v2/routine.spec.cjs` and
-`tests/v2/numbers.spec.cjs` run the built app committed in `v2/`, in Chromium
-only. `tests/fixtures/m0/` is the shell as
+The tests of the screens (`real`, `routine`, `history`, `settings` and
+`sync.spec.cjs` in `tests/v2/`) and `tests/v2/numbers.spec.cjs` run the built
+app committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
 milestone 0 shipped it: the tests install it and then update to today's. Do
 not change it.
 

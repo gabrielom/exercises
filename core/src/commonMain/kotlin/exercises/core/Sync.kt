@@ -10,6 +10,7 @@ import exercises.core.json.JsonNumber
 import exercises.core.json.JsonObject
 import exercises.core.json.JsonParseException
 import exercises.core.json.JsonValue
+import kotlin.io.encoding.Base64
 
 /**
  * How two copies of the data become one. These are the merge rules of the
@@ -93,7 +94,27 @@ class Sync(private val store: Store, private val clock: Clock) {
         /** How stale this device's own "seen" may get before a sync refreshes it. Without this every sync would rewrite the file. */
         const val TOUCH_AFTER_MS = 30 * 60_000L
 
+        /** What every setup code starts with, by which it is told apart from a token. */
+        const val PAIR = "exsync1:"
+
         private val ZERO = JsonNumber(0)
+
+        /**
+         * What another device needs to sync through the same gist, in one
+         * text, or null where [connection] is none: what is stored under
+         * "sync". It holds the token, so it is as much of a secret as the
+         * token is. It is made when it is wanted and kept nowhere.
+         */
+        fun setupCode(connection: JsonValue?): String? {
+            if (connection == null || connection === JsonNull) return null
+            val token = Js.prop(connection, "token")
+            val gist = Js.prop(connection, "gistId")
+            if (!Js.truthy(token) || !Js.truthy(gist)) return null
+            val text = Json.stringify(JsonObject.build { put("t", token!!); put("g", gist!!) })
+            // JavaScript's btoa takes a text of bytes and stops at any other character. No token and no gist's name has one.
+            if (text.any { it.code > 0xff }) return null
+            return PAIR + Base64.encode(ByteArray(text.length) { text[it].code.toByte() })
+        }
     }
 
     /**
@@ -148,6 +169,9 @@ class Sync(private val store: Store, private val clock: Clock) {
     fun finished() {
         store.set("sync", JsonObject.build { Js.spread(this, store.get("sync")); put("lastSync", clock.nowMs()) })
     }
+
+    /** What another device needs to join this one, or null where this one does not sync. */
+    fun setupCode(): String? = setupCode(store.get("sync"))
 
     /** The shared file: this device's data as stored, with the list of devices. */
     fun payload(devices: JsonValue? = null): JsonObject = JsonObject.build {

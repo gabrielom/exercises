@@ -13,6 +13,8 @@
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
 //   /__refuse?path=<end>   answer requests for such files with 503 and nothing else ("" to stop)
+//   /__connect?to=<list>   name these addresses, beside its own, in what a page's policy lets it ask
+//                          ("connect-src"). Not in v2/, whose page has to be the one its release lists ("" to stop)
 //   /__log                 the requests since the last call, as JSON
 //   /__recent              the last 400 requests and steerings with their times, and the time now
 //
@@ -28,7 +30,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '', drop = '', refuse = '';
+let dead = false, slow = 0, tamper = '', drop = '', refuse = '', connect = '';
 const log = [];
 // For a test that failed: what arrived last and when, whoever has read the log since.
 const recent = [];
@@ -86,6 +88,7 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
+  if (u.pathname === '/__connect') { connect = q('to'); res.end(connect); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
   if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
   if (refuse && u.pathname.endsWith(refuse)) {
@@ -112,6 +115,10 @@ const server = http.createServer((req, res) => {
     const ext = path.extname(file);
     res.setHeader('content-type', TYPES[ext] || 'application/octet-stream');
     res.setHeader('cache-control', 'max-age=600');
+    if (connect && ext === '.html' && base === root) {
+      buf = Buffer.from(buf.toString('utf8').replace("connect-src 'self'", "connect-src 'self' " + connect));
+      res.setHeader('cache-control', 'no-store');
+    }
     res.setHeader('etag', '"' + buf.length + '-' + fs.statSync(file).mtimeMs + (tamper ? '-t' : '') + '"');
     let body = buf;
     if (GZIP.has(ext) && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) {

@@ -7,7 +7,7 @@
 // v2 draws its text with the two files in shell/fonts/ and asks the device
 // for no font (tools/glyphs.mjs says why, and holds the app's texts to these
 // files). They are Inter 4.0, cut down to the characters listed here: the
-// whole typeface is 2,926 drawings and 600 kB a weight, the cut 308 and
+// whole typeface is 2,926 drawings and 600 kB a weight, the cut 310 and
 // 50 kB. A character that the app's texts gain and the files lack is either
 // drawn by the app (`drawn` in app/src/wasmJsMain/kotlin/exercises/app/Words.kt)
 // or, where the typeface has it, added to the list and cut in.
@@ -41,9 +41,11 @@ const CHARACTERS = [
   0x2013, 0x2014,                   // – —
   0x2018, 0x2019, 0x201c, 0x201d,   // ‘ ’ “ ”
   0x2022, 0x2026,                   // • …
+  0x202f,                           // the narrow space: French sets the thousands of a number apart with it, and English the hour from AM and PM
   0x20ac,                           // €
   [0x2190, 0x2193],                 // ← ↑ → ↓
   0x2212,                           // − the minus sign: what is left of a série, "−25:30"
+  0x221e,                           // ∞ a sum with no end, as every language writes it
   0x2713,                           // ✓
 ];
 

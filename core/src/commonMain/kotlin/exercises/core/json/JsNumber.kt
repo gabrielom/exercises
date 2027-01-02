@@ -317,4 +317,28 @@ internal object JsNumber {
         val below = floor(value)
         return if (value - below >= 0.5) below + 1.0 else below
     }
+
+    /**
+     * `+value.toFixed(1)`: the number with one place behind the point that
+     * is nearest to `value`, and of two that are as near the one further
+     * from zero. "As near" is meant of the double itself and not of its
+     * short text: 0.15 is a little less than its text says, and gives 0.1.
+     */
+    fun tenths(value: Double): Double {
+        if (value.isNaN() || value.isInfinite()) return value
+        // The text of zero has no sign, whichever zero it is.
+        if (value == 0.0) return 0.0
+        if (value < 0) return -tenths(-value)
+        // From 2^49 on the doubles lie further apart than twice the way to a tenth, so the text reads back as the same double.
+        if (value >= 562949953421312.0) return value
+        // Ten times the value, without a loss: 8 and 2 times it are exact, and `rest` is what rounding took from their sum.
+        val eight = value * 8
+        val two = value * 2
+        val ten = eight + two
+        val rest = two - (ten - eight)
+        val below = floor(ten)
+        val behind = ten - below
+        val up = behind > 0.5 || behind == 0.5 && rest >= 0 || behind == 0.0 && rest >= 0.5
+        return (if (up) below + 1 else below) / 10
+    }
 }

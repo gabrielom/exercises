@@ -30,3 +30,13 @@ subprojects {
             .withPathSensitivity(PathSensitivity.RELATIVE)
     }
 }
+
+// The compiler writes the place of a source file into the code wherever a
+// property of a private class is handed to a delegate, and what a module
+// holds goes into the app. Without this the place is the whole path of the
+// checkout, and the same commit is another build on every machine.
+subprojects {
+    tasks.withType<org.jetbrains.kotlin.gradle.tasks.Kotlin2JsCompile>().configureEach {
+        compilerOptions.freeCompilerArgs.add("-Xklib-relative-path-base=${rootDir.absolutePath}")
+    }
+}

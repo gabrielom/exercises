@@ -14,45 +14,19 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, until, openPanel, closePanel, panelText } = require('./support.cjs');
 const {
-  realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, classicBeside, agree, lengthOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver,
-  apart, drawnFine, canvasSized, inTheAppsFont, everythingTold, stopTheClock, tileOf,
+  quiet, tap, tab, button, said, ticks, agree, lengthOf, countPictures, picturesHandedOver, apart, drawnFine, everythingTold, tileOf,
 } = require('./app.cjs');
-const { drawnOtherwise, measuredOtherwise, cutOut, nearALimit } = require('./pictures.cjs');
+const { measuredOtherwise } = require('./pictures.cjs');
+const { bothApps, nothingWentWrong } = require('./beside.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
 test.skip(() => !fs.existsSync(path.join(REPO, 'v2', 'release.json')), 'there is no built app in v2/: build it, or pull the commit the "v2 build" workflow made');
 
 // ————— the classic app's page, read —————
-// Its Routine screen and the bar at the foot, in the order of the page.
-//   told     what the app has to tell a screen reader: as what, in which
-//            words, and where. That is where the words stand, or a button's
-//            own box, compared from the edge that holds the thing: its left
-//            one, its right one or its middle
-//   things   what a picture of the page is taken apart into (pictures.cjs)
-const classicPage = beside => beside.evaluate(() => {
-  const told = [], things = [];
-  const view = document.getElementById('view'), bar = document.querySelector('.tabbar');
-  const words = text => (text || '').trim().replace(/\s+/g, ' ');
-  const place = ({ left, top, width, height }) => [left, top, width, height];
-  const boxOf = element => place(element.getBoundingClientRect());
-  const wordsOf = element => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    return place(range.getBoundingClientRect());
-  };
-  const tell = (element, role, held, more = {}) => {
-    const whole = role === 'button' || role === 'tab';
-    const thing = { role, says: words(element.textContent), held, whole, box: whole ? boxOf(element) : wordsOf(element), ...more };
-    // A sign that the font does not have is drawn by the app, and here it comes from another font, which has it as wide as it likes.
-    if (/[⏱⇄💪]/u.test(thing.says)) thing.roomy = true;
-    told.push(thing);
-    things.push({ name: `"${thing.says}"`, box: thing.box });
-    return thing;
-  };
-  const field = (name, element, more = {}) => things.push({ name, box: boxOf(element), corners: true, round: parseFloat(getComputedStyle(element).borderTopLeftRadius) || 0, ...more });
-  const figure = (name, element, picture) => things.push({ name, box: boxOf(element), corners: true, picture });
-  const one = selector => view.querySelector(selector), all = selector => [...view.querySelectorAll(selector)];
+// Its Routine screen and the bar at the foot (beside.cjs says how, and what for).
+const routinePage = () => {
+  const { told, things, words, boxOf, wordsOf, tell, field, figure, one, all, withTheBar } = globalThis.__reader();
 
   if (one('.sc-grid')) {
     tell(one('.r-head h2'), 'heading', 'left');
@@ -109,127 +83,22 @@ const classicPage = beside => beside.evaluate(() => {
     for (const act of all('button')) tell(act, 'button', null);
   }
 
-  // The bar at the foot, which floats over the page. A sign belongs to its button, and to the sign before it.
-  const page = things.length, signs = [];
-  told.push({ role: 'group', says: bar.getAttribute('aria-label'), held: 'middle', alone: true, whole: true, box: boxOf(bar) });
-  field('the bar at the foot', bar, { soft: true });
-  for (const act of bar.querySelectorAll('button')) {
-    const says = act.getAttribute('aria-label') || words(act.textContent), isTab = !!act.dataset.tab;
-    tell(act, isTab ? 'tab' : 'button', 'middle', { says, ...(isTab ? { chosen: String(act.classList.contains('on')) } : {}) });
-    const own = things.at(-1), sign = act.querySelector('svg'), written = act.querySelector('span') || (sign ? null : act);
-    own.corners = true;
-    if (sign) {
-      things.push({ name: 'the sign of ' + says, box: boxOf(sign), sign: true, beside: [own.name, ...signs.slice(-1)] });
-      signs.push(things.at(-1).name);
-    }
-    if (written) things.push({ name: 'the word on ' + says, box: wordsOf(written), beside: [own.name] });
-  }
-  for (const line of bar.querySelectorAll('.rt-div')) things.push({ name: 'the line before End', box: boxOf(line), sign: true });
-  for (const thing of things.slice(page)) thing.over = true;
-  return { told, things };
-});
+  return withTheBar({ darkens: 26 });
+};
 // What the classic app's page of a série shows of the time: "0:41 Hold".
 const clockOf = ({ told }) => ['clock', 'phase'].map(is => told.find(thing => thing.is === is)?.says).join(' ');
 const secondsOf = shown => { const [, minutes, rest] = /^(\d+):(\d\d) /.exec(shown); return 60 * minutes + +rest; };
 
-// What the app tells otherwise than the classic app's page has it, in words.
-// The two round the heights of lines in their own ways, and over a page that
-// comes to less than two points (`off`). From one thing to the next it is less
-// than one, and so are the edges that hold a thing: what stands two points
-// from where it should is noticed.
-const FROM_THE_ONE_BEFORE = 1, ACROSS = 1, WIDE = 1.25;
-function toldOtherwise(model, app, off = 2) {
-  const line = thing => `${thing.role} "${thing.says}"${thing.chosen ? (thing.chosen === 'true' ? ', chosen' : ', not chosen') : ''}`;
-  const [there, here] = [model.map(line), app.map(line)], r = v => Math.round(v * 10) / 10, out = [];
-  if (JSON.stringify(there) !== JSON.stringify(here)) {
-    const missing = there.filter(told => !here.includes(told)), besides = here.filter(told => !there.includes(told));
-    return [missing.length || besides.length ? `not told: ${missing.join(', ') || 'nothing'}; told besides: ${besides.join(', ') || 'nothing'}` : 'told in another order: ' + here.join(', ')];
-  }
-  let before = null;
-  model.forEach((thing, at) => {
-    if (!thing.held) return;
-    const [left, top, width, height] = thing.box, [x, y, wide, high] = app[at].box, wrong = [];
-    const [is, should, where] = { left: [x, left, 'left edge'], right: [x + wide, left + width, 'right edge'], middle: [x + wide / 2, left + width / 2, 'middle'] }[thing.held];
-    const lower = y + high / 2 - top - height / 2;
-    if (thing.written !== undefined && thing.written !== app[at].written) wrong.push(`is written "${app[at].written}", in the classic app "${thing.written}"`);
-    if (Math.abs(is - should) > ACROSS) wrong.push(`its ${where} is ${r(is)} across, in the classic app ${r(should)}`);
-    if (Math.abs(lower) > off) wrong.push(`it stands ${r(y + high / 2)} down, in the classic app ${r(top + height / 2)}`);
-    // What floats, or stands at the foot of the screen, stands there by itself. What stands inside a thing is not what the next one follows.
-    if (before !== null && !thing.alone && Math.abs(lower - before) > FROM_THE_ONE_BEFORE) wrong.push(`it stands ${r(Math.abs(lower - before))} too ${lower > before ? 'far from' : 'near to'} what is before it`);
-    if (!thing.inside) before = lower;
-    // Some texts have room of their own around them: one that wraps, and the words under a tile.
-    if (!thing.roomy && Math.abs(wide - width) > WIDE) wrong.push(`it is ${r(wide)} wide, in the classic app ${r(width)}`);
-    if (thing.whole && Math.abs(high - height) > ACROSS) wrong.push(`it is ${r(high)} high, in the classic app ${r(height)}`);
-    if (wrong.length) out.push(`"${thing.says}": ${wrong.join(', ')}`);
-  });
-  return out;
-}
-
-// Both apps, with what the test wants the classic app to hold, on one clock
-// that stands still. It goes on only as far as the test says (`go`). So both
-// hear a tap at one moment, and what they show at a given moment does not
-// depend on how busy this machine is.
-async function bothApps({ context, page, server, tmp }, holds, look = {}) {
-  const build = realBuild(tmp);
-  await server.serve(build);
-  await countKindsOfDrawing(page);
-  // A button that the app does not show is said at once, not at the end of the test's time.
-  page.setDefaultTimeout(20000);
-  if (look.dark) await page.emulateMedia({ colorScheme: 'dark' });
-  await context.clock.install();
-  // What the classic app holds is written once, before any page has run: `routine` is how far each série is, `done` how many days ago one was finished.
-  await context.addInitScript(({ routine, done }) => {
-    if (location.protocol === 'about:' || localStorage.getItem('exercises.routine')) return;
-    localStorage.setItem('exercises.routine', JSON.stringify(routine));
-    localStorage.setItem('exercises.routineDone', JSON.stringify(Object.fromEntries(Object.entries(done).map(([id, days]) => [id, Date.now() - days * 86400000]))));
-  }, holds);
-  await page.goto(server.v2);
-  await started(page);
-  await tab(page, 'Routine').waitFor();
-  const { beside, appTop } = await classicBeside(context, page, server);
-  if (look.dark) await beside.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await inTheAppsFont(beside, build);
-  await stopTheClock(context, page);
-  const go = ms => context.clock.runFor(ms);
-
-  // The message at the foot is told as well while it is there. It has steps of its own.
-  const told = async () => (await everythingTold(page, appTop)).filter(thing => !thing.live);
-  // What a screen reader is told follows what is drawn by a tenth of a second
-  // of the clock, so a step that asks has let some time pass before.
-  //
-  // Each of the two looks at the clock four times a second and not at the
-  // same moments, what is left of a hold is shown rounded up and what is left
-  // of the série to the nearest. Just before half a second and just before a
-  // full one, counted from where a hold began, all of that comes to the same.
-  const same = (message, off) => agree(async () => {
-    const found = toldOtherwise((await classicPage(beside)).told, await told(), off);
-    return [found.length === 0, found.join(' · ')];
-  }, message);
-  // How the two are drawn, thing by thing. A picture arrives when it likes,
-  // and is drawn at the frame after, so time goes on a little between the
-  // looks: the whole page is asked for where nothing counts down, and only a
-  // part of it (`only`) where something does.
-  //   off      how many points further down the end of a long page may stand
-  //   measure  which things are measured: the same ones, where it does not say
-  const scale = await page.evaluate(() => devicePixelRatio), toMeasure = new Set(), measured = new Set();
-  const drawnAlike = async (message, { only = () => true, off, measure = only } = {}) => {
-    let last;
-    await agree(async () => {
-      await go(50);
-      const { width, height } = beside.viewportSize(), clip = { x: 0, y: 0, width, height }, counted = [];
-      const [there, here] = [await drawnFine(beside, clip), await drawnFine(page, { ...clip, y: appTop })], { things } = await classicPage(beside);
-      const found = drawnOtherwise(there, here, things, { scale, only, reach: off, counted });
-      for (const thing of things) if (!thing.soft) toMeasure.add(thing.name);
-      found.push(...measuredOtherwise(there, here, things, { scale, only: measure, down: off, measured }));
-      last = { there, here, counted };
-      return [found.length === 0, found.join(' · ')];
-    }, message, { soft: true });
-    const near = nearALimit(last.counted), pictures = cutOut(last.there, last.here, last.counted, scale);
-    if (near.length) console.log(`near a limit, ${message}: ${near.join(' · ')}`);
-    // What the workflow shows of a failed test (.github/workflows/v2-build.yml).
-    if (pictures) fs.appendFileSync(test.info().outputPath('pictures.txt'), `${message}\n${pictures}\n`);
-  };
-  const neverMeasured = () => [...toMeasure].filter(name => !measured.has(name));
+// Both apps (beside.cjs), with what the classic app holds of the routine:
+// `routine` is how far each série is, `done` how many days ago one was finished.
+const holdsRoutine = ({ routine, done }) => {
+  if (location.protocol === 'about:' || localStorage.getItem('exercises.routine')) return;
+  localStorage.setItem('exercises.routine', JSON.stringify(routine));
+  localStorage.setItem('exercises.routineDone', JSON.stringify(Object.fromEntries(Object.entries(done).map(([id, days]) => [id, Date.now() - days * 86400000]))));
+};
+async function bothRoutines(fixtures, holds, look = {}) {
+  const both = await bothApps(fixtures, { store: [holdsRoutine, holds], read: routinePage, ...look });
+  const { page } = fixtures, { beside, appTop, scale, go, classicPage, onBoth, show } = both;
   // Parts of another screen, by the classic app's elements for them: figures, and what is written. What floats over the page hides what is under it.
   const measuredAlike = (message, { small = null, large = null, written = null, atLeast = 1 }) => agree(async () => {
     await go(50);
@@ -248,40 +117,10 @@ async function bothApps({ context, page, server, tmp }, holds, look = {}) {
     if (seen.size < atLeast) found.push(`only ${seen.size} measured`);
     return [found.length === 0, found.join(' · ')];
   }, message);
-  // One tap on both, at one moment of the clock that stands still. From there
-  // `to` goes on to so many milliseconds after it.
-  let tapped = 0;
-  const now = () => page.evaluate(() => Date.now());
-  const onBoth = async (selector, locator) => {
-    tapped = await now();
-    await beside.click(selector);
-    await tap(page, locator);
-  };
-  const to = async ms => go(tapped + ms - await now());
-  // The classic app looks at the clock every quarter of a second from its
-  // first série on, and what ends between two looks ends late there. Where
-  // every tap that holds or lets go falls on a look, every end does as well,
-  // and the two stay together. This goes on to the next one.
-  const toALook = async () => to(Math.ceil((await now() - tapped) / 250) * 250);
-  const routine = () => onBoth('.tabbar [data-tab="routine"]', tab(page, 'Routine'));
+  const routine = () => show('Routine');
   const control = (name, says) => onBoth(`.tabbar [data-r="${name}"]`, button(page, says));
   const card = (id, says) => onBoth(`.sc-act[data-s="${id}"]`, button(page, says));
-  const time = async () => clockOf(await classicPage(beside));
-  // The two windows made another size: the app's page has the shell's bar above it.
-  const devtools = await Promise.all([page, beside].map(of => context.newCDPSession(of)));
-  let kept = 0;
-  const resize = async (width, height, strip = 0) => {
-    // The strip that a device keeps for itself at its foot. A device that has another one has another window as well, and that is when the app asks.
-    if (strip !== kept) {
-      for (const of of devtools) await of.send('Emulation.setSafeAreaInsetsOverride', { insets: { bottom: strip, bottomMax: strip } });
-      kept = strip;
-      await resize(width, height - 40, strip);
-    }
-    await beside.setViewportSize({ width, height: height - appTop });
-    await page.setViewportSize({ width, height });
-    await canvasSized(page, width, height - appTop);
-    await go(450);
-  };
+  const time = async () => clockOf(await classicPage());
   // What each of the two has stored: what is written under the routine's keys, and every set it has logged since the start, without the moment.
   const stored = async () => page.evaluate(() => {
     const read = (prefix, key) => JSON.parse(localStorage.getItem(prefix + key) ?? 'null');
@@ -291,18 +130,12 @@ async function bothApps({ context, page, server, tmp }, holds, look = {}) {
     });
     return { classic: of('exercises.'), app: of('exv2.data.') };
   });
-  return { beside, appTop, go, to, toALook, told, same, drawnAlike, neverMeasured, measuredAlike, onBoth, routine, control, card, time, resize, stored };
+  return { ...both, measuredAlike, routine, control, card, time, stored };
 }
-const nothingWentWrong = async (page, seen, shellSays = []) => {
-  expect.soft((await kindsOfDrawing(page)).length, 'the app asked the browser for five kinds of drawing in all, as many as without this screen').toBeLessThanOrEqual(5);
-  expect.soft((await shellOf(page)).errors, shellSays.length ? 'the shell notes what it could not have, and nothing else' : 'no errors in the shell').toEqual(shellSays);
-  expect.soft(seen.errors, 'no page errors').toEqual([]);
-  expect.soft(seen.foreign, 'no request left the origin').toEqual([]);
-};
 
 test('the Routine screen says and draws what the classic app\'s does, and its buttons do what they do there: a série is carried on, held, moved through and ended', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { go, to, toALook, same, drawnAlike, routine, control, card, time, stored } = await bothApps({ context, page, server, tmp }, {
+  const { go, to, toALook, same, drawnAlike, routine, control, card, time, stored } = await bothRoutines({ context, page, server, tmp }, {
     routine: { psoas: { i: 7, phase: 'hold', remaining: 41 }, split: { i: 3, phase: 'rest', remaining: 12 } }, done: { feet: 2 },
   });
 
@@ -408,7 +241,7 @@ test('the Routine screen says and draws what the classic app\'s does, and its bu
 
 test('the last hold of a série that runs out leads to the page after it, and from there to the next série or back to the overview, until all four are done and a new cycle begins', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { beside, appTop, go, told, same, drawnAlike, onBoth, routine, control, card, time, stored } = await bothApps({ context, page, server, tmp }, {
+  const { beside, appTop, go, told, same, drawnAlike, onBoth, routine, control, card, time, stored } = await bothRoutines({ context, page, server, tmp }, {
     routine: { psoas: { i: 18, phase: 'hold', remaining: 3 }, pancake: { i: 18, phase: 'hold', remaining: 2 } }, done: { feet: 2, split: 1 },
   });
   await routine();
@@ -494,7 +327,7 @@ test('the last hold of a série that runs out leads to the page after it, and fr
 test('a hold ends at its very moment, and how late each one ended is on the Diagnostics screen; until then the ring goes on by steps and nothing else on the screen moves', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
   await countPictures(page);
-  const { beside, appTop, go, same, routine, card, time } = await bothApps({ context, page, server, tmp }, {
+  const { beside, appTop, go, same, routine, card, time } = await bothRoutines({ context, page, server, tmp }, {
     routine: { psoas: { i: 7, phase: 'hold', remaining: 20 } }, done: {},
   });
   const moment = () => page.evaluate(() => Date.now());
@@ -614,23 +447,10 @@ test('a hold ends at its very moment, and how late each one ended is on the Diag
 
 test('the three pages of the Routine screen have one place between them: a page that is scrolled gives its place on to the next, and is found where it was after another screen', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { beside, appTop, go, same, routine, control, card, resize } = await bothApps({ context, page, server, tmp }, {
+  const { beside, go, same, routine, control, card, resize, push, place } = await bothRoutines({ context, page, server, tmp }, {
     routine: { psoas: { i: 7, phase: 'hold', remaining: 20 } }, done: { feet: 3 },
   });
   await resize(390, 640);
-  // One turn of the wheel on both. Where the test browser only plays a screen
-  // with two pixels to a point, it scrolls a page by what the test says and
-  // tells the page of half as much (`deltaY`: 120 on one pixel to a point, 60
-  // on two, 40 on three). The app goes by what it is told, so it is told twice as much.
-  const push = async by => {
-    const [x, y] = [195, 240];
-    await beside.mouse.move(x, y);
-    await beside.mouse.wheel(0, by);
-    await page.mouse.move(x, y + appTop);
-    await page.mouse.wheel(0, by * 2);
-    await go(1450);
-  };
-  const place = () => beside.evaluate(() => scrollY);
   await routine();
   await go(450);
   await same('in a low window the overview begins at its top');
@@ -675,7 +495,7 @@ test.describe('in other windows', () => {
 
   test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on a small one the Routine screen stands as the classic app\'s does, in light and in dark, also when the window changes under a série that is live', async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
-    const { beside, go, same, drawnAlike, neverMeasured, routine, control, card, time, resize } = await bothApps({ context, page, server, tmp }, {
+    const { beside, go, same, drawnAlike, neverMeasured, routine, control, card, time, resize } = await bothRoutines({ context, page, server, tmp }, {
       routine: { split: { i: 8, phase: 'hold', remaining: 23 }, pancake: { i: 9, phase: 'rest', remaining: 21 } }, done: { feet: 9, psoas: 1 },
     }, { dark: true });
     const wear = async dark => {
@@ -731,7 +551,7 @@ test('where the figure of a hold cannot be had, the small picture of the grid st
   test.setTimeout(300_000);
   // The two pictures of an exercise are two files, and the larger one is refused from the start.
   await server.ctl('/__refuse?path=gen/standing-hip-ext.webp');
-  const { beside, go, drawnAlike, routine, control, card } = await bothApps({ context, page, server, tmp }, { routine: { psoas: { i: 7, phase: 'hold', remaining: 41 } }, done: {} });
+  const { beside, go, drawnAlike, routine, control, card } = await bothRoutines({ context, page, server, tmp }, { routine: { psoas: { i: 7, phase: 'hold', remaining: 41 } }, done: {} });
   await routine();
   await go(450);
   await card('psoas', 'Resume Série 2');
@@ -759,7 +579,7 @@ for (const { pixels, where, width, height, fine, wide } of [
   test(`${where} the Routine screen is drawn as the classic app\'s is there, and with the same five kinds of drawing`, async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
     // The place in the third série was stored with more time left than a hold has. Then the lit part of the ring does not begin at its top but ends there.
-    const { beside, go, to, same, drawnAlike, measuredAlike, onBoth, routine, control, card, time } = await bothApps({ context, page, server, tmp }, {
+    const { beside, go, to, same, drawnAlike, measuredAlike, onBoth, routine, control, card, time } = await bothRoutines({ context, page, server, tmp }, {
       routine: { psoas: { i: 7, phase: 'hold', remaining: 41 }, split: { i: 9, phase: 'hold', remaining: 85 }, pancake: { i: 9, phase: 'rest', remaining: 21 } }, done: { feet: 2 },
     });
     const how = fine ? {} : { off: 3, only: thing => thing.name === 'the figure' || thing.ring, measure: thing => thing.picture };

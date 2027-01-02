@@ -17,13 +17,16 @@
 // the files are the same, byte for byte, with one helper and with eight.
 //
 // What it writes:
-//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, and what its Routine screen writes
+//   <folder>/values.tsv        numbers as text, JSON, JavaScript's own rules, times as the classic app writes them, what its Routine and History screens write, and what a pasted setup code goes through
 //   <folder>/store.jsonl.gz    cases on the data functions: 60% of --cases
 //   <folder>/app.jsonl.gz      cases on the whole app: the other 40%
 //   <folder>/grid.jsonl.gz     cases on the Exercises screen: a tenth of --cases more
 //   <folder>/player.jsonl.gz   cases on the player: another tenth of --cases
 //   <folder>/viewer.jsonl.gz   cases on the image viewer: another tenth of --cases
 //   <folder>/routine.jsonl.gz  cases on the Routine screen: another tenth of --cases
+//   <folder>/history.jsonl.gz  cases on the History screen: another tenth of --cases
+//   <folder>/settings.jsonl.gz  cases on Settings: another tenth of --cases
+//   <folder>/sync.jsonl.gz     cases on sync, with every request to GitHub in them: another tenth of --cases
 //   <folder>/corpo.jsonl.gz    the whole Corpo routine, straight through and with a reload in every slot
 //   <folder>/backup.jsonl.gz   cases that start from a backup file made here, by the classic app's own export
 //   <folder>/export.jsonl.gz   only with --export: the same, starting from that backup file
@@ -31,9 +34,12 @@
 //   <folder>/export-player.jsonl.gz  only with --export: the player, starting from that backup file
 //   <folder>/export-viewer.jsonl.gz  only with --export: the image viewer, starting from that backup file
 //   <folder>/export-routine.jsonl.gz  only with --export: the Routine screen, starting from that backup file
+//   <folder>/export-history.jsonl.gz  only with --export: the History screen, starting from that backup file
+//   <folder>/export-settings.jsonl.gz  only with --export: Settings, starting from that backup file
 //   <folder>/summary.json      how many of each
 //   <file.kt>                  a small share of the above as Kotlin source, for the
-//                              targets that cannot read files (WebAssembly)
+//                              targets that cannot read files (WebAssembly), and the
+//                              time zones of the cases: when their clocks were set, and to what
 //
 // --explain prints one case with every text in full instead of fingerprints:
 // what to read when a Kotlin test names a case that disagrees.
@@ -49,7 +55,7 @@ import { fileURLToPath } from 'node:url';
 import { rng } from './diff/rng.mjs';
 import { valueVectors } from './diff/values.mjs';
 import { loadClassic } from './diff/classic.mjs';
-import { makeCase } from './diff/cases.mjs';
+import { makeCase, zoneTable } from './diff/cases.mjs';
 
 const args = process.argv.slice(2);
 const opt = (name, fallback) => {
@@ -125,12 +131,13 @@ const helpers = (() => {
   };
 })();
 
-// The classic app's own ways of writing a time, from a page that is opened for nothing else. The routine's are
-// not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
+// The classic app's own ways of writing a time and a day, from a page that is opened for nothing else. The routine's
+// are not exported, and one of them reads the clock: it is asked with the page's clock set to the moment in question.
 const own = await (async () => {
   const world = new classic.World({ now: 0 });
   const files = await world.load();
   const { fmtLong, fmtLeft, agoShort } = files.routine.inside;
+  const { dateOf, monthIdx, monthName, dayLabel } = files.app.inside;
   return {
     fmtTime: files.app.exports.fmtTime,
     fmtLong,
@@ -139,6 +146,17 @@ const own = await (async () => {
       world.enter();
       world.now = now;
       return agoShort(typeof stored === 'string' ? world.value(stored) : stored);
+    },
+    monthName,
+    /** What the History screen makes of a stored day, on the first day of 1970. */
+    dayTexts(text) {
+      world.enter();
+      world.now = 0;
+      const d = dateOf(text);
+      return {
+        day: Number.isNaN(d.getTime()) ? null : [d.getFullYear(), d.getMonth() + 1, d.getDate()],
+        month: monthIdx(text), name: monthName(monthIdx(text)), row: dayLabel(text),
+      };
     },
   };
 })();
@@ -202,6 +220,9 @@ await family('G', gridCases, 'grid.jsonl.gz', { keep: keepSmall('G', Math.min(40
 await family('P', gridCases, 'player.jsonl.gz', { keep: keepSmall('P', Math.min(30, Math.ceil(gridCases / 10)), 14000) });
 await family('V', gridCases, 'viewer.jsonl.gz', { keep: keepSmall('V', Math.min(8, Math.ceil(gridCases / 10)), 30000) });
 await family('R', gridCases, 'routine.jsonl.gz', { keep: keepSmall('R', Math.min(20, Math.ceil(gridCases / 10)), 30000) });
+await family('L', gridCases, 'history.jsonl.gz', { keep: keepSmall('L', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
+await family('D', gridCases, 'settings.jsonl.gz', { keep: keepSmall('D', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
+await family('N', gridCases, 'sync.jsonl.gz', { keep: keepSmall('N', Math.min(12, Math.ceil(gridCases / 10)), 24000) });
 await family('C', 2, 'corpo.jsonl.gz', { keep: (c, line) => { if (c.id === 'C00000') built.corpo.push(line); } });
 await family('B', Math.min(40, Math.max(4, Math.round(cases / 250))), 'backup.jsonl.gz');
 if (exportFile) {
@@ -211,13 +232,15 @@ if (exportFile) {
   await family('Q', 40, 'export-player.jsonl.gz', { fromBackup });
   await family('W', 40, 'export-viewer.jsonl.gz', { fromBackup });
   await family('T', 40, 'export-routine.jsonl.gz', { fromBackup });
+  await family('K', 40, 'export-history.jsonl.gz', { fromBackup });
+  await family('F', 40, 'export-settings.jsonl.gz', { fromBackup });
 }
 helpers.end();
 
 if (fixture) {
   const small = valueVectors(rng(seed + 1), 10, own);
   mkdirSync(dirname(fixture), { recursive: true });
-  writeFileSync(fixture, kotlinFixture({ values: small, cases: built.cases, corpo: built.corpo }));
+  writeFileSync(fixture, kotlinFixture({ values: small, zones: zoneTable(), cases: built.cases, corpo: built.corpo }));
   summary.fixture = {
     values: small.length, cases: built.cases.length, corpo: built.corpo.length,
     families: Object.fromEntries(Object.entries(kept).map(([letter, its]) => [letter, its.holds])),

@@ -1,7 +1,10 @@
 package exercises.core
 
+import exercises.core.fakes.FakeClipboard
 import exercises.core.fakes.FakeClock
+import exercises.core.fakes.FakeFiles
 import exercises.core.fakes.FakeHistory
+import exercises.core.fakes.FakeZone
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
@@ -62,7 +65,8 @@ internal object DiffText {
  * app's page shows: every word, every button, and what a screen reader is
  * told for each. The same goes for the Routine screen while its tab is the
  * chosen one, with every number that the classic app gives a bar or the
- * ring, and at every step for the bar at the foot of the screen.
+ * ring, for the History screen under its tab, with every square of its heat
+ * map, and at every step for the bar at the foot of the screen.
  *
  * In a case on the image viewer the core's viewer also has to keep what the
  * classic app's keeps between two events, number for number, and while it
@@ -74,6 +78,40 @@ internal object DiffText {
  * tools/diff/cases.mjs makes the cases and says what each step means.
  */
 internal class DiffReplay(line: String) {
+    /** The way to GitHub in the cases on sync. What the core asks waits until the case has the answer. */
+    private class HeldNetwork : Network {
+        /** Every request of the step. */
+        val sent = ArrayList<Request>()
+
+        /** What waits for an answer and who waits for it, the first one first. */
+        val held = ArrayList<Pair<Request, (Answer?) -> Unit>>()
+
+        /** What was answered last. */
+        var last: Request? = null
+            private set
+
+        override fun send(request: Request, answered: (Answer?) -> Unit) {
+            sent += request
+            held += request to answered
+        }
+
+        fun answer(n: Int, answer: Answer?) {
+            val (request, answered) = held.removeAt(n)
+            last = request
+            answered(answer)
+        }
+
+        /** A page that is opened again hears no answer to what the page before had asked. Returns whether there was one to come. */
+        fun leave(): Boolean = held.isNotEmpty().also { held.clear() }
+    }
+
+    /** What is found to be otherwise while a step is made, and not after it: a disagreement like any other. */
+    private class Disagreement(message: String) : Exception(message)
+
+    private inline fun agree(holds: Boolean, what: () -> String) {
+        if (!holds) throw Disagreement(what())
+    }
+
     private val case = Json.parse(line) as JsonObject
     val id: String = text(case, "id")
 
@@ -99,17 +137,36 @@ internal class DiffReplay(line: String) {
     private lateinit var rules: Rules
     private lateinit var player: PlayerEngine
     private lateinit var routine: RoutineEngine
+    private lateinit var history: HistoryEngine
+    private lateinit var settings: Settings
     private lateinit var screens: Screens
+
+    /** What a backup is written to and read from, and what the setup code is copied to. */
+    private val files = FakeFiles()
+    private val clipboard = FakeClipboard()
 
     /** The classic app's position on a page is a number of pixels. */
     private lateinit var scroll: ScrollMemory<Double>
     private lateinit var grid: Grid
     private lateinit var theme: Theme
 
-    private class Removed(val weights: Boolean, val list: List<JsonValue>)
+    /** What a delete of the data functions gave back, by step number, for a later restore. */
+    private val removed = HashMap<Int, List<JsonValue>>()
 
-    /** What a delete gave back, by step number, for a later undo. */
-    private val removed = HashMap<Int, Removed>()
+    /** The Undo of the message that a delete ended with, by step number. */
+    private val undos = HashMap<Int, () -> Unit>()
+
+    /** What the Undo beside the last message of this step does. */
+    private var undo: (() -> Unit)? = null
+
+    /** The classic app has drawn the grid over its History screen, and the core has not. */
+    private var covered = false
+
+    /** The History screen's page that was last compared, and its text: it stays the same one from drawing to drawing, and most steps draw nothing. */
+    private var written: Pair<HistoryPage, String>? = null
+
+    /** The same for the sheet of an exercise. */
+    private var drawn: Pair<ExerciseSheet, String>? = null
 
     var steps = 0
         private set
@@ -131,8 +188,15 @@ internal class DiffReplay(line: String) {
     var routinePages = 0
         private set
 
+    /** At how many steps the History screen showed and was compared. */
+    var historyPages = 0
+        private set
+
     /** What the last long press on the weight asked, for the step to answer with. */
     private var asked: KeypadState? = null
+
+    /** What was last typed to connect with is another device's setup code, and no token. */
+    private var withACode = false
 
     /**
      * The browser's trail under the page. The classic app has none of its
@@ -142,6 +206,20 @@ internal class DiffReplay(line: String) {
      */
     private val trail = FakeHistory()
     private lateinit var wayBack: WayBack
+
+    /**
+     * In the cases on sync itself, which begin with N, the core syncs when it
+     * means to: it hears of changes and of the page that comes and goes, and
+     * what it asks of GitHub has to be what the classic app asked, request
+     * for request and to the character. In all others a sync is a step of its
+     * own that hands over the shared file.
+     */
+    private val syncCase = id.startsWith("N")
+    private val network = HeldNetwork()
+    private lateinit var gist: GistSync
+
+    /** What has brought on the sync that is due. */
+    private var dueAfter = ""
 
     /** The cases on the image viewer begin with V, and with W where they start from a real backup file. */
     private val viewerCase = id.startsWith("V") || id.startsWith("W")
@@ -174,13 +252,17 @@ internal class DiffReplay(line: String) {
      * série done weeks ago and one done at no time at all, the overview
      * over a série that is live, a série that runs under another screen,
      * and another screen drawn over the routine's.
+     *
+     * And what the History screen's cases are bent towards
+     * ([noteWhatHistoryShows], [historyAgrees]), and those on sync
+     * ([noteWhatWentToGitHub]).
      */
     val reached = HashSet<String>()
 
     /** Null if every step agreed with the classic app, else what differed first. */
     fun run(): String? {
         for ((key, value) in (case["initial"] as JsonObject).entries) storage.map[key] = (value as JsonString).value
-        clock.offsetMinutes = number(case, "offset").toInt()
+        clock.zone = zone(text(case, "zone"))
         device.name = text(case, "deviceName")
         (case["window"] as? JsonArray)?.let {
             windowW = (it.items[0] as JsonNumber).value
@@ -191,13 +273,15 @@ internal class DiffReplay(line: String) {
         for ((i, op) in (case["ops"] as JsonArray).items.withIndex()) {
             val problem = try {
                 step(i, op as JsonObject)
+            } catch (e: Disagreement) {
+                e.message
             } catch (e: Throwable) {
                 "the core threw $e"
             }
             if (problem != null) return "case $id, step $i: $problem\n  the step: ${Json.stringify(op).take(700)}"
             steps++
             op as JsonObject
-            val kind = text(op, "op") + (op["act"]?.let { " " + (it as JsonString).value } ?: "") + (if (op["absent"] != null) " absent" else "")
+            val kind = text(op, "op") + (op["act"]?.let { " " + (it as JsonString).value } ?: "") + (if (op["absent"] != null) " absent" else if (op["off"] != null) " at work" else "")
             kinds[kind] = (kinds[kind] ?: 0) + 1
             // Where the classic app's listener ended with an error, and the core has to have stopped at the same place.
             if (op["broke"] != null) reached += "broke off"
@@ -217,6 +301,7 @@ internal class DiffReplay(line: String) {
 
         device.nextId = (op["newId"] as? JsonString)?.value
         said.clear()
+        undo = null
         asked = null
         val wasOpen = viewerCase && ::player.isInitialized && name != "load" && player.viewer.state.value != null
         val tapBefore = if (viewerCase && ::player.isInitialized && name != "load") player.viewer.kept().lastTap else 0L
@@ -240,7 +325,7 @@ internal class DiffReplay(line: String) {
         if (error != wantError) return "the classic app ${wantError?.let { "threw $it" } ?: "did not throw"}, the core ${error?.let { "threw $it" } ?: "did not"}"
 
         val want = op["k"] as? JsonObject ?: JsonObject.EMPTY
-        for (key in before.keys + storage.map.keys) {
+        for (key in before.keys + storage.map.keys + want.entries.map { it.key }) {
             val now = storage.map[key]
             if (now == before[key]) {
                 if (key in want) return "\"$key\" did not change, and in the classic app it did"
@@ -262,12 +347,18 @@ internal class DiffReplay(line: String) {
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
 
-        var wantSaid = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
-        // History's swipe to delete is made here by hand (see "del" below), and so is what History says of it.
-        if (name == "del") wantSaid = wantSaid.filterNot { it.startsWith("Deleted · ") }
+        // What is wrong with a file that is no JSON, a browser says in its own words. v2 says of it what it says of any file that is no backup.
+        // The same of GitHub: that no answer came, or one that says something else than the app reads it for.
+        val wantSaid = (op["say"] as? JsonArray)?.items?.map { said ->
+            val words = (said as JsonString).value
+            if (words == NO_JSON) "Import failed: Not an Exercises backup file"
+            else words.replace(NO_ANSWER, "no connection to GitHub").replace(NOT_READ, "GitHub's answer could not be read")
+        } ?: emptyList()
+        if (NO_JSON in (op["say"] as? JsonArray)?.items.orEmpty().map { (it as JsonString).value }) reached += "a file that is no JSON"
         val nowSaid = said.map(DiffText::short)
         if (nowSaid != wantSaid) return "the core said $nowSaid, and the classic app said $wantSaid"
 
+        if (syncCase) networkAgrees(op)?.let { return it }
         if (wholeApp) {
             val p = playerSummary()
             if (p != text(op, "ps")) return "the player stands at $p, the classic app's at ${text(op, "ps")}"
@@ -289,10 +380,95 @@ internal class DiffReplay(line: String) {
             val held = if (screens.bar() is TransportBar) "the bar compared with the routine's buttons in it" else "the bar compared with the tabs in it"
             kinds[held] = (kinds[held] ?: 0) + 1
             routineAgrees(op)?.let { return it }
+            historyAgrees(op)?.let { return it }
+            sheetAgrees(op)?.let { return it }
+            rowAgrees(op)?.let { return it }
             if (viewerCase) viewerAgrees(name, op, wasOpen, tapBefore)?.let { return it }
             trailAgrees()?.let { return it }
         }
         return null
+    }
+
+    /**
+     * What went to GitHub in a step, in what order and with what in it, how
+     * many requests wait for an answer after it, when the next sync begins by
+     * itself, and which button of Settings is at work.
+     */
+    private fun networkAgrees(op: JsonObject): String? {
+        val sent = network.sent.takeIf { it.isNotEmpty() }?.let { all ->
+            Json.stringify(JsonArray(all.map { r ->
+                JsonArray(listOf(
+                    JsonString(r.method), JsonString(r.address),
+                    JsonArray(r.headers.map { (name, value) -> JsonArray(listOf(JsonString(name), JsonString(value))) }),
+                    r.body?.let(::JsonString) ?: JsonNull,
+                ))
+            }))
+        }
+        val wantSent = (op["net"] as? JsonString)?.value
+        if (sent?.let(DiffText::short) != wantSent) return "GitHub is asked ${sent ?: "nothing"}\n  and by the classic app (the same text, or its fingerprint) ${wantSent ?: "nothing"}"
+        val requests = network.sent.toList()
+        network.sent.clear()
+        val held = (op["held"] as? JsonNumber)?.value?.toInt() ?: 0
+        if (network.held.size != held) return "${network.held.size} requests wait for an answer, and the classic app's are $held"
+        val due = gist.dueAt.value?.let { it - clock.now }
+        val wantDue = (op["due"] as? JsonNumber)?.value?.toLong()
+        if (due != wantDue) return "the next sync begins by itself ${due?.let { "in $it ms" } ?: "never"}, and in the classic app ${wantDue?.let { "in $it ms" } ?: "never"}"
+        val work = when (settings.work.value) {
+            null -> null
+            SyncWork.CONNECTING -> "sync-connect" to SettingsWords.CONNECTING
+            SyncWork.JOINING -> "join" to SettingsWords.JOINING
+            SyncWork.SYNCING -> "sync-now" to SettingsWords.SYNCING
+            // Its row says nothing of it. The message does.
+            SyncWork.CLEARING -> "reset-weights" to ""
+        }
+        val wantWork = (op["work"] as? JsonArray)?.items?.let { (it[0] as JsonString).value to (it[1] as JsonString).value }
+        if (work != wantWork) return "at work is ${work ?: "no button of Settings"}, and in the classic app $wantWork"
+        if (requests.isNotEmpty()) kinds["a request compared"] = (kinds["a request compared"] ?: 0) + requests.size
+        noteWhatWentToGitHub(op, requests)
+        return null
+    }
+
+    /** What came about between the app and GitHub, of the things the cases on sync are bent towards ([reached]). */
+    private fun noteWhatWentToGitHub(op: JsonObject, sent: List<Request>) {
+        fun note(what: String, holds: Boolean) { if (holds) reached += what }
+        val name = text(op, "op")
+        val said = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value }.orEmpty()
+        val written = (op["k"] as? JsonObject)?.entries.orEmpty().filter { it.value !== JsonNull }.map { it.key }
+        val changed = ((op["ev"] as? JsonNumber)?.value ?: 0.0) > 0
+        note("a sync as the page went", name == "vis" && text(op, "state") == "hidden" && sent.isNotEmpty())
+        note("a gist looked for", sent.any { it.address.endsWith("/gists?per_page=100") })
+        note("a gist made", sent.any { it.method == "POST" })
+        note("a shared file written", sent.any { it.method == "PATCH" })
+        note("a file cut short", sent.any { it.address.startsWith("https://gist.githubusercontent.com/") })
+        // Only a device that has disconnected writes the file while it is not connected.
+        note("a device taken off the list in the gist", sent.any { it.method == "PATCH" } && !gist.connected)
+        if (name == "answer") {
+            note("no answer", op["status"] == null)
+            note("an answer out of turn", op["n"] != null)
+            // The round ends with the shared file read, and notes that it went through.
+            note("a sync with nothing to write back", network.last?.method == "GET" && sent.isEmpty() && "exercises.sync" in written && gist.connected)
+            note("a log that another device has added to", "exercises.log" in written)
+            note("weight changes cleared in the gist too", said.any { it.startsWith("Cleared ") && "here" !in it })
+        }
+        note("an answer that the app cannot read", said.any { it.endsWith(NOT_READ) })
+        note("a token that was refused", said.any { "token rejected" in it })
+        note("a gist that is not there", said.any { "gist not found" in it })
+        note("GitHub with an error of its own", said.any { "GitHub error" in it })
+        note("a setup code that is damaged", said.any { "that setup code is damaged" in it })
+        note("nothing typed", said.any { "paste a token or setup code first" in it })
+        note("a device that was connected", said.any { it.startsWith("Sync connected") })
+        note("a device that was connected with a setup code", withACode && said.any { it.startsWith("Sync connected") })
+        note("sets that came in with it", said.any { it.startsWith("Sync connected ·") })
+        note("a sync that was asked for", said.any { it == "Synced ✓" })
+        note("sets that came in", said.any { it.startsWith("Synced ·") })
+        note("a single set that came in", said.any { it.endsWith("1 new set pulled") || it.endsWith("1 set pulled") })
+        note("a device that was disconnected", said.any { it == "Sync disconnected" })
+        note("weight changes cleared here alone", said.any { it.startsWith("Cleared here, but the gist did not update") })
+        note("a button that is at work tapped", op["off"] != null)
+        note("two requests that wait", network.held.size > 1)
+        note("something logged while GitHub is asked", network.held.isNotEmpty() && changed)
+        note("another screen while GitHub is asked", network.held.isNotEmpty() && settings.work.value != null && history.page.value !is SettingsPage)
+        note("a change on a device that does not sync by itself", gist.connected && gist.dueAt.value == null && changed)
     }
 
     /**
@@ -351,6 +527,339 @@ internal class DiffReplay(line: String) {
         if (page != null) routinePages++
         return null
     }
+
+    /**
+     * The History screen after a step: what the core's page of it shows
+     * against what stands on the classic app's, while the History tab is
+     * the chosen one.
+     */
+    private fun historyAgrees(op: JsonObject): String? {
+        val page = history.page.value
+        covered = op["ho"] != null
+        if (covered) {
+            // A tick, called as a function under the History tab, draws the grid there (tools/diff/cases.mjs, historyPage).
+            if (page == null) return "the classic app's History tab is the chosen one, with the grid drawn over it, and the core has no page of the screen"
+            reached += "the grid drawn over the History screen"
+            return null
+        }
+        val before = written?.first
+        if (page !== before) {
+            written = page?.let { it to Json.stringify(historyPage(it)) }
+            if (page != null) noteWhatHistoryShows(page)
+            // What the screen is drawn at, apart from a tap on it.
+            if (page != null && text(op, "op") == "p" && player.state.value == null) reached += "the player closed over the History screen"
+            if (page != null && text(op, "op") == "undo") {
+                reached += "an Undo that brought something back on the History screen"
+                if (openDayOf(before) == null && openDayOf(page) != null) reached += "an Undo that brought the open day back"
+            }
+            val was = openDayOf(before)
+            if (was != null && openDayOf(page).let { it != null && it.day != was.day }) reached += "a day opened while another was open"
+            if (before is LogPage && page is EmptyHistory) reached += "the screen emptied by a delete"
+        }
+        if (page == null && text(op, "op") == "undo") reached += "an Undo under another tab"
+        val shown = written?.second
+        val wanted = (op["hp"] as? JsonString)?.value
+        if (shown?.let(DiffText::short) != wanted) {
+            return "the History screen shows ${shown ?: "nothing, another screen is on"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, another screen is on"}"
+        }
+        if (page != null) historyPages++
+        return null
+    }
+
+    /** The sheet of an exercise after a step, against the classic app's. It lies over whatever screen shows. */
+    private fun sheetAgrees(op: JsonObject): String? {
+        val sheet = history.sheet.value
+        if (sheet !== drawn?.first) {
+            drawn = sheet?.let { it to Json.stringify(sheetPage(it)) }
+            if (sheet != null) noteWhatTheSheetShows(sheet)
+        }
+        val shown = drawn?.second
+        val wanted = (op["hs"] as? JsonString)?.value
+        if (shown?.let(DiffText::short) != wanted) {
+            return "the sheet of an exercise shows ${shown ?: "nothing, there is none"}\n  and the classic app's (the same text, or its fingerprint) ${wanted ?: "nothing, there is none"}"
+        }
+        if (sheet != null) kinds["a sheet compared"] = (kinds["a sheet compared"] ?: 0) + 1
+        return null
+    }
+
+    /** The row of the History screen that lies aside after a step, against the classic app's. */
+    private fun rowAgrees(op: JsonObject): String? {
+        // Drawn over by the grid, the classic app's rows are gone.
+        if (covered) return null
+        val shown = history.swipe.state.value?.let { Json.stringify(rowAside(it)) }
+        val wanted = (op["hr"] as? JsonString)?.value
+        if (shown != wanted) return "aside lies the row ${shown ?: "of nothing"}, and in the classic app ${wanted ?: "none does"}"
+        if (shown != null) kinds["a row that lies aside compared"] = (kinds["a row that lies aside compared"] ?: 0) + 1
+        return null
+    }
+
+    /** As the stand-in page of the classic app has it (historyRows in tools/diff/classic.mjs). */
+    private fun rowAside(row: RowAside, by: Double = row.by): JsonArray = JsonArray(listOf(
+        JsonString(address(row.id.target)), JsonNumber(row.id.nth.toDouble()), JsonNumber(by), JsonBool.of(row.held),
+    ))
+
+    private fun address(target: HistoryTarget): String = when (target) {
+        is HistoryTarget.Day -> "day:${target.day}"
+        is HistoryTarget.OneExercise -> "ex:${target.day}:${target.exercise}"
+        is HistoryTarget.WeightChange -> "wc:${target.day}:${target.exercise}"
+    }
+
+    /**
+     * A finger or a mouse pulls at a row (pullRow in tools/diff/cases.mjs).
+     * The answer says which row lay aside, and how far, after the press,
+     * after every move and after the lift.
+     *
+     * While a row is pulled that lay aside before, the two do not agree and
+     * are not meant to: here it goes on from where it rested, and the
+     * classic app's jumps back under the finger. So the place it should have
+     * here is worked out, and the answer holds the classic app's.
+     */
+    private fun pull(op: JsonObject): String {
+        fun place(at: JsonValue): Pair<Double, Double> = (at as JsonArray).items.map { (it as JsonNumber).value }.let { (x, y) -> x to y }
+        val swipe = history.swipe
+        val id = RowId(target(text(op, "target")), number(op, "nth").toInt())
+        val (fromX, fromY) = place(op["from"]!!)
+        val before = swipe.state.value
+        val layAside = before?.id == id
+        val stood = ArrayList<JsonValue>()
+        var way = 0.0
+        fun note() {
+            val now = swipe.state.value
+            if (now != null && now.held && layAside) {
+                agree(now.by == (Swipe.OPEN + way).coerceIn(0.0, Swipe.MOST)) { "a row that lay aside and was pulled by $way stands at ${now.by}" }
+                stood += rowAside(now, by = way.coerceIn(0.0, Swipe.MOST))
+            } else stood += now?.let(::rowAside) ?: JsonNull
+        }
+        swipe.down(id, fromX, fromY)
+        note()
+        var had = false
+        for (point in (op["path"] as JsonArray).items) {
+            if (point is JsonString) {
+                history.redraw()
+                if (had) reached += "the screen drawn again under a pull"
+            } else {
+                val (x, y) = place(point)
+                way = x - fromX
+                had = swipe.move(x, y)
+                // A finger that has the row has it until it lifts, also when the screen is drawn again.
+                agree(had || swipe.state.value?.held != true) { "a row is pulled by a finger that does not have it" }
+            }
+            note()
+        }
+        swipe.up()
+        note()
+        val now = swipe.state.value
+        val whose = if (layAside) " that lay aside" else ""
+        reached += when {
+            !had -> "a pull that never got the row$whose"
+            now?.id == id -> "a row$whose pulled and left aside"
+            else -> "a row$whose pulled and gone back"
+        }
+        if (had && before != null && !layAside) reached += "a pull that put another row back"
+        return Json.stringify(JsonArray(stood))
+    }
+
+    /** What the sheets show, of the things that are rare or that a rule of theirs turns on ([reached]). Asked of each sheet once, as it opens. */
+    private fun noteWhatTheSheetShows(sheet: ExerciseSheet) {
+        fun note(what: String, isSo: Boolean = true) { if (isSo) reached += "a sheet with $what" }
+        note("reps", sheet.reps)
+        note("times", !sheet.reps)
+        note("a volume", sheet.totals.any { it.label == "kg total" })
+        note("a weight and no volume", sheet.totals.any { it.label == "kg" })
+        note("neither", sheet.totals.size == 2)
+        note("sets that weighed differently", sheet.weight?.contains('–') == true)
+        note("several times", sheet.times.contains(", "))
+        note("no bars", sheet.bars.isEmpty())
+        note("bars of one height", sheet.bars.count { !it.none } > 1 && sheet.bars.all { it.none || it.height == 100.0 })
+        note("a climb", sheet.bars.any { it.height != null && it.height!! < 100 })
+        note("a pair of months with no weight after one with", sheet.bars.isNotEmpty() && !sheet.bars.last().now)
+        note("a name in Portuguese", Catalog.byId(sheet.exercise)?.pt != null)
+        note("an exercise that is not in the catalog", !sheet.known)
+        note("a time that is none", sheet.times.contains("NaN"))
+        note("a bar whose height the page did not take", sheet.bars.any { !it.none && it.height == null })
+    }
+
+    /** Everything on the sheet, as readSheet of tools/diff/cases.mjs reads it from the classic app's. */
+    private fun sheetPage(sheet: ExerciseSheet): JsonArray {
+        val w = HistoryWords
+        return JsonArray(
+            listOf(thing("card", sheet.name, sheet.chip, "img/gen/${sheet.exercise}.webp", sheet.about, w.SAY_CLOSE_SHEET)) +
+                sheet.totals.map { thing("total", it.value, it.label) } +
+                thing("sets", w.LOGGED, sheet.sets, if (sheet.reps) w.REPS else "", sheet.weight.orEmpty(), sheet.times) +
+                sheet.bars.map { thing("bar", it.month, it.value, if (it.none) "none" else it.height, it.now, it.title) } +
+                thing("acts", w.OPEN_EXERCISE, w.SAY_DELETE_SETS),
+        )
+    }
+
+    /** What lies over the screens, as the app counts it (App.kt). */
+    private fun over(): List<Layer> = history.over() + player.over() + settings.questions.over()
+
+    private fun openDayOf(page: HistoryPage?): DayRow? = ((page as? LogPage)?.list as? RecentDays)?.days?.firstOrNull { it.open != null }
+
+    /**
+     * A tap on a button of Settings, and what the case says came of it: the
+     * question's answer, the file that was chosen, what the clipboard did.
+     * Gives back what left the app, as tapSettings of tools/diff/cases.mjs
+     * does.
+     */
+    private fun tapSettings(act: String, op: JsonObject): String? {
+        files.out.clear()
+        clipboard.holds = null
+        clipboard.takes = (op["board"] as? JsonString)?.value != "refuses"
+        val work = settings.work.value
+        when (act) {
+            "export" -> settings.export()
+            "import" -> settings.import()
+            "reset-weights" -> settings.resetWeights()
+            "reset" -> settings.reset()
+            "theme-set" -> settings.choose(text(op, "to"))
+            "sync-code" -> settings.toggleCode()
+            "sync-code-copy" -> settings.copyCode()
+            "sync-connect" -> {
+                if (op["absent"] == null && op["off"] == null) withACode = "exsync1:" in text(op, "typed")
+                settings.connect(text(op, "typed"))
+            }
+            "sync-now" -> settings.syncNow()
+            else -> settings.disconnect()
+        }
+        val question = settings.questions.state.value
+        // A button that is not on the page, or that is at work already. The tap is made here all the same, and nothing may come of it.
+        if (op["absent"] != null || op["off"] != null) {
+            agree(files.out.isEmpty() && !files.open && question == null && clipboard.holds == null && network.sent.isEmpty() && settings.work.value == work) {
+                "a tap on \"$act\", which ${if (op["off"] != null) "is at work" else "is not on the page"}, did something"
+            }
+            return null
+        }
+        agree(files.open == (act == "import")) { "a tap on \"$act\" " + if (files.open) "opened the list of files" else "opened no list of files" }
+        agree((question != null) == ("yes" in op)) { "a tap on \"$act\" " + if (question != null) "asked \"${question.text}\"" else "asked nothing" }
+        agree(question == null || settings.busy && over().last().name == "question") { "the question does not lie on top" }
+        if (act == "import") {
+            agree(settings.busy) { "a new build could start while a file is chosen" }
+            val file = op["file"]
+            if (file is JsonString) files.choose(file.value) else files.chooseNone()
+        }
+        if (question != null) if (op["yes"] == JsonBool.TRUE) settings.questions.yes() else settings.questions.no()
+        // For as long as GitHub is asked for something that a tap has begun, and no longer. A new build waits for that.
+        agree(settings.busy == (op["work"] != null)) { "Settings ${if (settings.busy) "stay busy" else "are not busy"} after \"$act\"" }
+        noteWhatCameOfIt(act, op)
+        return when (act) {
+            "export" -> files.out.single().let { (name, text) -> DiffText.short(Json.stringify(JsonArray(listOf(JsonString(name), JsonString(text))))) }
+            "sync-code", "sync-code-copy" -> clipboard.holds ?: "nothing"
+            else -> question?.text
+        }
+    }
+
+    /** What the classic app said came of a tap in Settings, for the count of what the cases reach ([reached]). */
+    private fun noteWhatCameOfIt(act: String, op: JsonObject) {
+        val said = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value }.orEmpty()
+        fun note(what: String, holds: Boolean) { if (holds) reached += what }
+        note("a backup that came in", "Backup imported" in said)
+        note("a file that is no backup", "Import failed: Not an Exercises backup file" in said)
+        note("a list of files that was closed", act == "import" && op["file"] !is JsonString)
+        note("weight changes that were cleared", said.any { it.startsWith("Cleared ") })
+        note("no weight change to clear", "Nothing to clear" in said)
+        note("all data reset", "Data reset" in said)
+        note("a question answered no", op["yes"] == JsonBool.FALSE)
+        note("a setup code that was copied", said.any { it.startsWith("Setup code copied") })
+        note("a setup code that could not be copied", said.any { it.startsWith("Clipboard unavailable") })
+    }
+
+    /** The same as [noteWhatHistoryShows], for Settings. */
+    private fun noteWhatSettingsShow(page: SettingsPage, note: (String, Boolean) -> Unit) {
+        note("Settings", true)
+        note("Settings with a single set logged", page.sets == "1 set")
+        note("Settings with no set logged", page.sets == "0 sets")
+        note("Settings with a mark in the number of sets", "," in page.sets)
+        note("a theme that is none of the three", page.theme == null)
+        when (val card = page.sync) {
+            is NoSync -> error("Settings say that this build cannot sync, and it was handed a network")
+            is SyncSetup -> note("Settings of a device that does not sync", true)
+            is SyncStatus -> {
+                note("Settings of a device that syncs", true)
+                note("the setup code", card.code != null)
+                note("a device that syncs with no other", card.devices.size == 1)
+                note("no list of devices", card.devices.isEmpty())
+                note("three devices and more", card.devices.size > 2)
+                note("two devices of one name", card.devices.any { it.name.endsWith(" 2") })
+                note("a list of devices without this one", card.devices.isNotEmpty() && card.devices.none { it.self })
+                val agos = listOf(card.synced) + card.devices.map { it.seen }
+                for (ago in listOf("never", "just now", " min ago", " h ago")) note("synced or seen: ${ago.trim()}", agos.any { it.endsWith(ago) })
+                note("synced or seen on a day in figures", agos.any { '/' in it })
+            }
+        }
+    }
+
+    /** What came about on the History screen, of the things its cases are bent towards ([reached]). Asked of each page once, when it is drawn. */
+    private fun noteWhatHistoryShows(page: HistoryPage) {
+        fun note(what: String, there: Boolean = true) { if (there) reached += what }
+        val log = when (page) {
+            is EmptyHistory -> return note("nothing logged at all")
+            is SettingsPage -> return noteWhatSettingsShow(page, ::note)
+            is LogPage -> page
+        }
+        note("a weight total that is no number", log.added == "NaN")
+        note("a weight total below zero", log.added.startsWith("-"))
+        note("no streak", log.streak == 0)
+        note("a streak of three days and more", log.streak >= 3)
+        val today = clock.localDay(clock.now)
+        val squares = log.weeks.flatMap { it.days }
+        val counts = squares.filter { it.count > 0 }.map { it.day }
+        note("a streak up to yesterday", !log.showsWeights && log.streak > 0 && today !in counts)
+        note("no week at all", log.weeks.isEmpty())
+        note("more than five weeks", log.weeks.size > 5)
+        note("more than a year of weeks", log.weeks.size > 53)
+        val counted = if (log.showsWeights) "weight changes" else "sets"
+        note("the second colour for $counted", squares.any { it.level == 2 })
+        note("the strongest colour for $counted", squares.any { it.level == 3 })
+        note("something on a day to come", squares.any { it.future && it.count > 0 })
+        note("a day that the heat map has twice or passes over", squares.zipWithNext().any { (a, b) -> Calendar.day(b.day) != next(a.day) })
+        when (val list = log.list) {
+            is RecentDays -> {
+                note("a weight changed and no set logged", list.days.isEmpty())
+                note("thirty days", list.days.size == HistoryEngine.MOST_DAYS)
+                note("the first day beyond the list", list.days.isNotEmpty() && log.since != null && squares.any { it.count > 0 && it.day < list.days.last().day })
+                note("Today", list.days.any { it.label == "Today" })
+                note("Yesterday", list.days.any { it.label == "Yesterday" })
+                note("a day that is no day", list.days.any { it.label == "Invalid Date" })
+                note("a day with a volume", list.days.any { it.meta.endsWith(" kg") })
+                note("a day with neither reps nor a volume", list.days.any { " · " !in it.meta })
+                note("several séries on a day", list.days.any { it.chips.firstOrNull()?.startsWith("Séries ") == true })
+                note("two chips and more on a closed day", list.days.any { it.open == null && it.chips.size > 1 })
+                note("a day with no chip", list.days.any { it.chips.isEmpty() })
+                note("reps that do not add up", list.days.any { day -> " reps" in day.meta && day.meta.substringAfter("· ").substringBefore(" reps").let { it != it.toDoubleOrNull()?.let(Js::str) } })
+                val open = openDayOf(page) ?: return
+                val sections = open.open!!
+                val rows = sections.flatMap { it.exercises }
+                note("an open day")
+                note("an open day with a name above each group", sections.size > 1)
+                note("an open day of one group with several exercises", sections.size == 1 && rows.size > 1)
+                note("a range of reps", rows.any { "–" in it.detail.substringBefore(" reps") && " reps" in it.detail })
+                note("a range of times", rows.any { "–" in it.detail && ":" in it.detail })
+                note("reps and times of one exercise", rows.any { " reps" in it.detail && ":" in it.detail })
+                note("an exercise that is not in the catalog", rows.any { Catalog.byId(it.exercise) == null })
+                note("three bars and more of one exercise", rows.any { row -> row.bars.count { it.weight != null } >= 3 })
+                note("a bar that is lower than another", rows.any { row -> row.bars.mapNotNull { it.height }.toSet().size > 1 })
+                note("a bar at the least height", rows.any { row -> row.bars.any { it.height == 12.0 } })
+                note("a bar whose height the page did not take", rows.any { row -> row.bars.any { it.weight != null && it.height == null } })
+                note("an open day that is no day", open.label == "Invalid Date")
+            }
+            is WeightChanges -> {
+                val rows = list.months.flatMap { it.changes }
+                note("no weight change", rows.isEmpty())
+                note("weight changes")
+                note("weight changes of several months", list.months.size > 1)
+                note("a weight that went down", rows.any { it.way == Way.DOWN })
+                note("a weight that went nowhere", rows.any { it.way == Way.FLAT })
+                note("a change that was edited", rows.any { it.id.target is HistoryTarget.WeightChange })
+                note("a change that is read off the sets", rows.any { it.id.target is HistoryTarget.OneExercise })
+                note("two changes with one address", rows.any { it.id.nth > 0 })
+                for (ago in listOf("Today", "yesterday", "d ago", "w ago", "mo ago")) note("a change: $ago", rows.any { it.line.substringBefore(" · ").endsWith(ago) })
+                note("a change on a day that is no day", rows.any { it.line.startsWith("NaN") } || list.months.any { it.title == "Invalid Date" })
+            }
+        }
+    }
+
+    private fun next(day: String): CalendarDay? = Calendar.day(day)?.let { Calendar.day(it.year.toDouble(), it.month - 1.0, it.day + 1.0) }
 
     /**
      * The viewer after a step: what it keeps between two events against the
@@ -440,28 +949,44 @@ internal class DiffReplay(line: String) {
         else -> a === JsonNull && b === JsonNull
     }
 
+    /**
+     * A page is opened. For a case on the whole app that is the app itself,
+     * as it is after the cutover: on the classic app's own keys, and with
+     * everything put together as it is there.
+     */
     private fun load() {
-        store = Store(storage, clock, device)
-        store.init()
+        if (!wholeApp) {
+            store = Store(storage, clock, device)
+            store.init()
+            sync = Sync(store, clock)
+            return
+        }
+        // A page that is opened again says nothing of what the page before had to say, and hears no answer to what that page has asked.
+        if (network.leave()) reached += "a page opened again while GitHub is asked"
+        val app = App(storage, clock, device, fx.effects, fx.effects, trail, files = files, clipboard = clipboard, network = network, stage = Stage.LIVE)
+        app.toast.heard = { said += it.text; undo = it.undo }
+        store = app.store
         sync = Sync(store, clock)
-        if (wholeApp) {
-            // A page that is opened again says nothing of what the page before had to say.
-            val toast = Toast()
-            toast.heard = { said += it.text }
-            rules = Rules(store, fx, toast)
-            player = PlayerEngine(store, rules, clock, fx.effects, toast)
-            player.viewer.window(windowW, windowH)
-            routine = RoutineEngine(store, clock, fx.effects, toast)
-            // A page that is opened again remembers nothing of where it was. As the app does it (App.kt): the routine hears when its screen comes on.
-            screens = Screens(routine)
-            scroll = ScrollMemory(screens, 0.0)
-            grid = Grid(screens, store, rules, player)
-            theme = Theme(store, toast)
-            // As the app does it (App.kt): the trail hears of what comes on and goes, and of a browser that has walked.
-            wayBack = WayBack(trail, clock) { player.over() }
-            player.comeOrGone = wayBack::settle
-            trail.went = { wayBack.went() }
-            wayBack.settle()
+        rules = app.rules
+        player = app.player
+        player.viewer.window(windowW, windowH)
+        routine = app.routine
+        theme = app.theme
+        gist = app.sync
+        settings = app.settings
+        history = app.history
+        screens = app.screens
+        scroll = ScrollMemory(screens, 0.0)
+        grid = app.grid
+        wayBack = app.wayBack
+        trail.went = { wayBack.went() }
+        if (syncCase) {
+            val changed = store.onChange
+            store.onChange = {
+                changed()
+                dueAfter = "a change"
+            }
+            dueAfter = "a start"
         }
     }
 
@@ -475,9 +1000,9 @@ internal class DiffReplay(line: String) {
      * when something else happens is held by WayBackTest.
      */
     private fun trailAgrees(): String? {
-        val open = player.over().map { it.name }
+        val open = over().map { it.name }
         trail.land()
-        val after = player.over().map { it.name }
+        val after = over().map { it.name }
         if (after != open) return "the browser's walk back closed something: on top were $open, and now $after"
         if (trail.left) return "the browser was walked back past the entry the page began on"
         if (trail.depth() != open.size) return "the browser stands on an entry that says ${trail.depth()}, and on top are $open"
@@ -501,6 +1026,13 @@ internal class DiffReplay(line: String) {
             when (tick[0]) {
                 'r' -> routine.tick()
                 'p' -> player.tick()
+                // A sync that nobody asked for begins. It was due by now, or it would not begin.
+                's' -> {
+                    agree(gist.dueAt.value != null) { "a sync begins by itself in the classic app, and in the core none is due" }
+                    gist.tick()
+                    agree(gist.dueAt.value == null) { "a sync that is due did not begin" }
+                    reached += "a sync after $dueAfter"
+                }
                 // 300 ms after a tap on the viewer: the classic app's timer, which looks whether that tap was a single one.
                 'v' -> {
                     val waited = player.viewer.state.value?.settlesAt != null
@@ -556,7 +1088,7 @@ internal class DiffReplay(line: String) {
                 // Each key as a finger presses it: down, which types, and up, which is the touch that a browser counts.
                 itsOwnTicks(input.length) {
                     input.forEach {
-                        check(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" }
+                        agree(keypad.key(it)) { "the keypad did not take '$it' of \"$input\"" }
                         keypad.touched()
                     }
                 }
@@ -568,7 +1100,7 @@ internal class DiffReplay(line: String) {
                 "as a text that no key makes"
             }
         }
-        check(keypad.state.value == null) { "the keypad is still open after its answer" }
+        agree(keypad.state.value == null) { "the keypad is still open after its answer" }
         kinds["typed $kind"] = (kinds["typed $kind"] ?: 0) + 1
     }
 
@@ -577,7 +1109,7 @@ internal class DiffReplay(line: String) {
         val before = fx.log.size
         type()
         val ticks = fx.log.subList(before, fx.log.size)
-        check(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
+        agree(ticks == List(keys) { "vibrate 8" }) { "$keys keys of the keypad made the device do $ticks" }
         ticks.clear()
     }
 
@@ -590,7 +1122,7 @@ internal class DiffReplay(line: String) {
             "logSets" -> store.logSets(op["entry"] as JsonObject, number(op, "n"))
             "deleteEntries" -> {
                 val gone = store.deleteEntries(matching(op["d"], op["ex"]))
-                removed[i] = Removed(false, gone)
+                removed[i] = gone
                 return DiffText.short(Json.stringify(JsonArray(gone)))
             }
             "restoreEntries" -> store.restoreEntries(listOf(op))
@@ -603,7 +1135,7 @@ internal class DiffReplay(line: String) {
             "logWeightChange" -> store.logWeightChange(text(op, "ex"), op["a"], op["b"])
             "deleteWeightChanges" -> {
                 val gone = store.deleteWeightChanges(matching(op["d"], op["ex"]))
-                removed[i] = Removed(true, gone)
+                removed[i] = gone
                 return DiffText.short(Json.stringify(JsonArray(gone)))
             }
             "clearWeightChanges" -> return store.clearWeightChanges().toString()
@@ -633,7 +1165,7 @@ internal class DiffReplay(line: String) {
                 is JsonString -> storage.map[text(op, "key")] = t.value
                 else -> storage.map.remove(text(op, "key"))
             }
-            "zone" -> clock.offsetMinutes = number(op, "offset").toInt()
+            "zone" -> clock.zone = zone(text(op, "zone"))
             "advance", "sleep" -> Unit   // time passed in the ticks above
             // The long press was among those ticks. The step answers what it asked: the question, and the text to start from.
             "type" -> return Json.stringify(asked?.let { JsonArray(listOf(JsonString(it.title), JsonString(it.text))) } ?: JsonNull)
@@ -698,7 +1230,8 @@ internal class DiffReplay(line: String) {
             }
             "key" -> {
                 check(text(op, "key") == "Escape") { "the only key of the cases is Escape" }
-                player.viewer.escape()
+                // As the app does it (App.kt).
+                player.viewer.escape() || history.closeSheet()
             }
             "resize" -> {
                 windowW = number(op, "w")
@@ -719,33 +1252,71 @@ internal class DiffReplay(line: String) {
                 "overview" -> routine.overview()
                 else -> error("the routine has no button called $act")
             }
-            "vis" -> if (text(op, "state") == "hidden") routine.background() else routine.foreground()
-            "pagehide" -> routine.background()
-            "del" -> {
-                // History's swipe to delete: "day:<day>", "ex:<day>:<exercise>" or "wc:<day>:<exercise>" for a weight change.
-                val parts = text(op, "target").split(':')
-                val day = JsonString(parts[1])
-                val weights = parts[0] == "wc"
-                val gone = when (parts[0]) {
-                    "wc" -> store.deleteWeightChanges(matching(day, JsonString(parts[2])))
-                    "day" -> store.deleteEntries(matching(day, null))
-                    else -> store.deleteEntries(matching(day, JsonString(parts[2])))
+            // As the app does it (App.kt).
+            "vis" -> if (text(op, "state") == "hidden") {
+                if (syncCase) gist.away()
+                routine.background()
+            } else {
+                if (syncCase) {
+                    val before = gist.dueAt.value
+                    gist.back()
+                    if (gist.dueAt.value != before) dueAfter = "a return"
                 }
-                removed[i] = Removed(weights, gone)
-                if (gone.isNotEmpty()) fx.vibrate(listOf(14))   // the screen's own buzz
+                routine.foreground()
             }
-            "undo" -> {
-                val kept = removed.getValue(number(op, "from").toInt())
-                if (kept.weights) store.restoreWeightChanges(kept.list) else store.restoreEntries(kept.list)
+            // An answer from GitHub, or that none comes.
+            "answer" -> network.answer((op["n"] as? JsonNumber)?.value?.toInt() ?: 0, op["status"]?.let { Answer((it as JsonNumber).value.toInt(), text(op, "text")) })
+            "pagehide" -> routine.background()
+
+            // ————— the History screen —————
+            // A step marked "absent" is a tap on what the classic app was not showing. It is made here all the same, and nothing may
+            // come of it, unless the core shows more than the classic app does ([covered]). A delete that is absent is not made: the
+            // function behind the button takes a call whatever the screen shows, as the classic app's does.
+            "h" -> when (val act = text(op, "act")) {
+                "day" -> if (op["absent"] == null || !covered) history.toggleDay(text(op, "d"))
+                "weights" -> if (op["absent"] == null || !covered) history.toggleWeights()
+                // The screen puts the page to its top, where the classic app does.
+                "gear" -> if ((op["absent"] == null || !covered) && history.openSettings()) scroll.scrolled(0.0)
+                "back" -> if ((op["absent"] == null || !covered) && history.closeSettings()) scroll.scrolled(0.0)
+                "row" -> if (op["absent"] == null || !covered) text(op, "r").let { history.openSheet(it.substringBefore('|'), it.substringAfter('|')) }
+                "del" -> if (op["absent"] == null) delete(i, op)
+                // On nothing, or on a row that opens nothing.
+                "beside" -> if (op["absent"] == null) history.swipe.tap(op["target"]?.let { target((it as JsonString).value) })
+                "swipe" -> if (op["absent"] == null) return pull(op)
+                // The tap that the classic app swallows after a finger's pull. Nothing here swallows one, so there is none to make.
+                "lost" -> reached += "a tap that the classic app swallowed"
+                // The buttons of Settings.
+                "export", "import", "reset-weights", "reset", "theme-set", "sync-code", "sync-code-copy", "sync-connect", "sync-now", "sync-off" ->
+                    if (op["absent"] == null || !covered) return tapSettings(act, op)
+                // The sheet of an exercise: its cross and a tap beside its card, which are one to the core, a tap on the card itself, its two buttons.
+                "sclose", "sbeside" -> history.closeSheet()
+                "scard" -> {}
+                "sopen" -> {
+                    history.openExercise()
+                    return player.state.value?.let { DiffText.short(Json.stringify(JsonArray(it.list.map(::JsonString)))) + "@" + it.index }
+                }
+                "sdel" -> {
+                    history.deleteSheet()
+                    undo?.let { undos[i] = it }
+                }
+                else -> error("the History screen has nothing called $act")
             }
+            "del" -> delete(i, op)
+            "undo" -> undos.getValue(number(op, "from").toInt())()
 
             // ————— the screens —————
             // A step marked "absent" is a tap on what the classic app was not showing. It is made here all the same, and nothing may come of it.
             "tab" -> screens.show(text(op, "name"))
-            "scroll" -> scroll.scrolled(number(op, "y"))
+            "scroll" -> {
+                scroll.scrolled(number(op, "y"))
+                history.swipe.scrolled()
+            }
             "theme" -> when (val to = op["to"]) {
                 // The button. The classic app's toast says "undefined" where it found no theme to go on to.
-                null -> return theme.next() ?: "undefined"
+                null -> {
+                    history.swipe.tap(null)
+                    return theme.next() ?: "undefined"
+                }
                 else -> theme.set((to as JsonString).value)
             }
             "g" -> when (val act = text(op, "act")) {
@@ -770,6 +1341,24 @@ internal class DiffReplay(line: String) {
         return null
     }
 
+    /** The delete button of a row. */
+    private fun delete(i: Int, op: JsonObject) {
+        history.delete(target(text(op, "target")))
+        undo?.let { undos[i] = it }
+    }
+
+    /** What a row is about, by the address that the classic app gives it: "day:<day>", "ex:<day>:<exercise>", or "wc:<day>:<exercise>" for a weight change. */
+    private fun target(address: String): HistoryTarget {
+        val (kind, day) = address.split(':')
+        val exercise = address.split(':').getOrNull(2)
+        return when (kind) {
+            "day" -> HistoryTarget.Day(day)
+            "ex" -> HistoryTarget.OneExercise(day, exercise!!)
+            "wc" -> HistoryTarget.WeightChange(day, exercise!!)
+            else -> error("nothing on the History screen has an address like $address")
+        }
+    }
+
     /** `e => e.d === d && e.ex === ex`, or the day alone. */
     private fun matching(d: JsonValue?, ex: JsonValue?): (JsonValue) -> Boolean = { e ->
         Js.strictEquals(Js.prop(e, "d"), d) && (ex == null || Js.strictEquals(Js.prop(e, "ex"), ex))
@@ -777,7 +1366,7 @@ internal class DiffReplay(line: String) {
 
     /** The list a restore is given: what an earlier delete returned, a list written out, or nothing. */
     private fun listOf(op: JsonObject): List<JsonValue>? {
-        (op["from"] as? JsonNumber)?.let { return removed.getValue(it.value.toInt()).list }
+        (op["from"] as? JsonNumber)?.let { return removed.getValue(it.value.toInt()) }
         (op["list"] as? JsonArray)?.let { return it.items }
         return if (text(op, "none") == "null") null else emptyList()
     }
@@ -950,6 +1539,106 @@ internal class DiffReplay(line: String) {
         return JsonArray(things)
     }
 
+    /**
+     * Everything on the History screen in the order it stands there, as
+     * readHistory of tools/diff/cases.mjs reads it from the classic app's
+     * page.
+     */
+    private fun historyPage(page: HistoryPage): JsonArray {
+        val things = ArrayList<JsonValue>()
+        val w = HistoryWords
+        if (page is SettingsPage) return settingsPage(page)
+        things += thing("head", w.TITLE, w.SAY_THEME, w.SAY_SETTINGS)
+        if (page !is LogPage) return JsonArray(things + thing("nothing", w.NOTHING, w.NOTHING_TAP, w.DONE, w.NOTHING_OR))
+
+        things += thing("tile", page.added, w.WEIGHTS_TILE, page.showsWeights)
+        things += thing("tile", page.streak.toString(), w.STREAK_TILE)
+        things += thing("tile", page.sessions.toString(), w.SESSIONS_TILE)
+        things += thing("heat", page.since?.let { w.SINCE + it } ?: w.LAST_WEEKS, w.LESS, w.MORE, *w.WEEKDAYS.toTypedArray())
+        for (week in page.weeks) things += JsonArray(listOf<JsonValue>(JsonString("week"), JsonString(week.label.orEmpty())) + week.days.map { thing(it.level, it.future, it.title) })
+        when (val list = page.list) {
+            is RecentDays -> {
+                things += thing("lab", w.RECENT)
+                for (day in list.days) {
+                    things += JsonArray(listOf(
+                        JsonString("day"), JsonString(day.day), JsonString(day.label), JsonString(day.meta), JsonArray(day.chips.map(::JsonString)), flag(day.open != null),
+                    ))
+                    for (section in day.open.orEmpty()) {
+                        section.label?.let { things += thing("xhead", it) }
+                        for (e in section.exercises) {
+                            things += JsonArray(listOf(
+                                JsonString("ex"), JsonString(e.day), JsonString(e.exercise), JsonString(e.name), JsonString(e.detail),
+                                JsonArray(e.bars.map { thing(if (it.weight == null) "none" else it.height, it.title) }), JsonString(e.weight.orEmpty()),
+                            ))
+                        }
+                    }
+                }
+                if (list.days.isEmpty()) things += thing("none", w.NO_SETS_TAP, w.DONE, w.NO_SETS_TO_START)
+            }
+            is WeightChanges -> {
+                things += thing("lab", w.WEIGHT_CHANGES)
+                for (month in list.months) {
+                    things += thing("month", month.title)
+                    for (c in month.changes) {
+                        val (kind, day, exercise) = when (val t = c.id.target) {
+                            is HistoryTarget.Day -> error("a weight change that would delete a day")
+                            is HistoryTarget.OneExercise -> Triple("ex", t.day, t.exercise)
+                            is HistoryTarget.WeightChange -> Triple("wc", t.day, t.exercise)
+                        }
+                        things += thing("change", kind, day, exercise, c.name, c.line, c.change, c.way.name.lowercase(), c.delta)
+                    }
+                }
+                if (list.months.isEmpty()) things += thing("none", w.NO_CHANGES)
+            }
+        }
+        return JsonArray(things)
+    }
+
+    /**
+     * Everything in Settings, as readSettings of tools/diff/cases.mjs reads
+     * it from the classic app's page. What stands under "About" is not among
+     * it, but for that name: there each app speaks of itself.
+     */
+    private fun settingsPage(page: SettingsPage): JsonArray {
+        val w = SettingsWords
+        val things = ArrayList<JsonValue>()
+        fun button(act: String, text: String) = thing("button", act, text)
+        things += thing("settings", w.SAY_BACK, w.TITLE)
+        things += thing("lab", w.SYNC)
+        when (val card = page.sync) {
+            is NoSync -> things += thing("no sync")
+            is SyncSetup -> {
+                // The classic app has no such thing: it never lies beside another.
+                if (card.classicSyncs) things += button("join", w.JOIN)
+                w.STEPS.forEachIndexed { i, pieces -> things += JsonArray(listOf(JsonString("step"), JsonString("${i + 1}")) + pieces.map(::JsonString)) }
+                things += thing("field", w.ASKS_FOR)
+                things += button("sync-connect", w.CONNECT)
+                things += thing("fine", w.WHERE_IT_GOES)
+            }
+            is SyncStatus -> {
+                things += thing("synced", w.SYNCED + card.synced)
+                if (card.devices.isNotEmpty()) things += thing("devices", card.devices.joinToString(" · ") { it.name }, card.devices.joinToString("\n") { it.title })
+                things += thing("note", w.GIST, card.gist, w.GIST_HOLDS)
+                things += button("sync-now", w.SYNC_NOW)
+                things += thing("button", "sync-code", if (card.code != null) w.HIDE_CODE else w.SHOW_CODE, card.code != null)
+                things += button("sync-off", w.DISCONNECT)
+                card.code?.let {
+                    things += thing("code", w.CODE_HELP, it)
+                    things += button("sync-code-copy", w.COPY)
+                }
+                things += thing("fine", w.CODE_CARE)
+            }
+        }
+        things += thing("lab", w.YOUR_DATA)
+        for ((act, row) in listOf("export" to w.EXPORT, "import" to w.IMPORT, "reset-weights" to w.RESET_WEIGHTS, "reset" to w.RESET)) {
+            things += thing("row", act, row.title, row.help, if (act == "export") page.sets else "", row.danger)
+        }
+        things += thing("lab", w.APPEARANCE)
+        things += JsonArray(listOf<JsonValue>(JsonString("themes"), JsonString(w.SAY_THEMES)) + w.THEMES.map { (theme, name) -> thing(theme, name, theme == page.theme) })
+        things += thing("lab", w.ABOUT)
+        return JsonArray(things)
+    }
+
     /** How long the classic app's ring is: a circle of radius 78. */
     private val RING = 2 * PI * 78
 
@@ -971,6 +1660,19 @@ internal class DiffReplay(line: String) {
         val scrolled = scroll.remembered.entries.filter { it.value != 0.0 }.sortedBy { it.key }.joinToString(",") { it.key + "=" + Js.str(it.value) }
         val groups = screens.remembered.entries.filter { it.value != Screens.ALL }.sortedBy { it.key }.joinToString(",") { it.key + "=" + it.value }
         return listOf(s.tab, s.category, s.group, Js.str(scroll.position), DiffText.short(scrolled), groups).joinToString("|")
+    }
+
+    /** A time zone of the cases, with every turn of its clocks. The generator writes them down, because not every target has a calendar of the world's zones. */
+    private fun zone(name: String): FakeZone = zones[name] ?: error("the fixture holds no time zone called $name")
+
+    private companion object {
+        /** What tools/diff/cases.mjs writes for the message about a file that is no JSON. */
+        const val NO_JSON = "Import failed: (the browser's own words)"
+        // tools/diff/classic.mjs
+        const val NO_ANSWER = "(the browser's own words: no answer)"
+        const val NOT_READ = "(the browser's own words: it cannot read the answer)"
+
+        val zones: Map<String, FakeZone> by lazy { DiffFixture.zones.associate(FakeZone::read) }
     }
 
     private fun text(o: JsonObject, key: String): String = (o[key] as? JsonString)?.value ?: error("the case has no text \"$key\" here")

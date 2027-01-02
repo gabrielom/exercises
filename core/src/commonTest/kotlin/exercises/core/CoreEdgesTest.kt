@@ -211,6 +211,76 @@ class CoreEdgesTest {
         assertEquals(emptyList(), rig.store.failedWrites.value)
     }
 
+    // ————— another page on the same data —————
+
+    /** After the cutover the classic app can be open beside v2, on the same keys. */
+    @Test fun whatAnotherPageHasWrittenIsNewsOnceAndWhatIsWrittenHereIsNone() {
+        val rig = Rig()
+        val store = rig.store
+        fun news(after: String, expected: Boolean) {
+            val writes = store.writes.value
+            assertEquals(expected, store.changedOutside(), after)
+            assertEquals(writes + if (expected) 1 else 0, store.writes.value, "what a screen hears after $after")
+        }
+        store.init()
+        news("a start", false)
+
+        // Whatever is written here, and however.
+        val here = listOf<Pair<String, () -> Unit>>(
+            "a set" to { store.logSets(set, 2.0) },
+            "a delete" to { store.deleteEntries { true } },
+            "a key that is removed" to { store.set("sync", JsonObject.EMPTY); store.remove("sync") },
+            "a text that is put in a key's place" to { store.get("settings"); store.putText("settings", "{\"theme\":\"dark\"}") },
+            "a text that is put in that one's place" to { store.putText("settings", "{ \"theme\": 1.0 }") },
+            "a key that is emptied" to { store.putText("settings", null) },
+            "a value that JSON writes as another" to { store.set("prefs", JsonObject.build { put("a", JsonNumber(-0.0)) }) },
+            "a backup" to { store.importData("{\"app\":\"exercises\",\"log\":[],\"settings\":{\"theme\":\"light\"}}") },
+            "a sync" to { Sync(store, rig.clock).merge(null); Sync(store, rig.clock).finished() },
+        )
+        for ((what, act) in here) {
+            act()
+            news(what, false)
+        }
+        rig.storage.quota = 0
+        store.logSets(set)
+        assertFalse(store.putText("settings", "{\"theme\":\"dark\"}"))
+        news("a write that storage refused", false)
+        rig.storage.quota = null
+
+        // And whatever is written elsewhere.
+        rig.put("exercises.log", "[" + Json.stringify(stored) + "]")
+        news("a set in the other page", true)
+        assertEquals(listOf(stored).map(Json::stringify), store.log().map(Json::stringify))
+        news("the same once more", false)
+        rig.put("exercises.settings", "{\"theme\":\"dark\"}")
+        rig.put("exercises.prefs", "{}")
+        rig.storage.map.remove("exercises.log")
+        news("three keys at once, one of them removed", true)
+        news("the same three once more", false)
+        rig.put("exercises.log", "[]")
+        news("a key where there was none", true)
+        // Nobody has asked for it here, so nothing that shows can be out of date.
+        rig.put("exercises.wlog", "[]")
+        news("a key that was never read", false)
+        // A sync that begins while the page is away reads the log, and tells no screen that it is another one.
+        rig.put("exercises.log", "[" + Json.stringify(stored) + "]")
+        assertEquals(1, store.log().size)
+        assertEquals(1, store.log().size)
+        news("a set in the other page that was read here in between", true)
+        news("that set once more", false)
+        rig.put("exercises.log", "[]")
+        assertEquals(0, store.log().size)
+        store.logSets(set)
+        news("one that was written over here in between", true)
+
+        rig.put("exercises.log", "[]")
+        assertEquals(0, store.log().size)
+        store.resetAll()
+        news("a reset", false)
+        rig.put("exercises.v", "2")
+        news("what comes after a reset", true)
+    }
+
     // ————— the preview's own keys —————
 
     /** Until cutover v2 keeps its data under its own prefix and writes nothing under "exercises.". */

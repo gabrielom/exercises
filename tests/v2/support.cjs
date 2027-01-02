@@ -345,7 +345,7 @@ const test = base.test.extend({
   server: async ({ serverProcess, tmp }, use) => {
     const origin = serverProcess;
     const ctl = p => fetch(origin + p).then(r => r.text());
-    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=', '/__refuse?path=']) await ctl(p); };
+    const calm = async () => { for (const p of ['/__dead?on=0', '/__slow?ms=0', '/__tamper?path=', '/__drop?path=', '/__refuse?path=', '/__connect?to=']) await ctl(p); };
     await ctl('/__root?to=' + encodeURIComponent(REPO));
     await ctl('/__v2?to=');
     await calm();

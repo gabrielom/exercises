@@ -43,7 +43,6 @@ import exercises.core.ViewerState
 import exercises.core.ViewerWords
 import org.jetbrains.skia.FilterBlurMode
 import org.jetbrains.skia.MaskFilter
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 // The figure on a screen of its own, over the player and everything else:
@@ -330,7 +329,7 @@ private fun DrawScope.drawCross(c: Palette) {
     }.asComposePaint()
     drawIntoCanvas { it.drawCircle(center + Offset(0f, 2.dp.toPx()), radius, shadow) }
     drawCircle(c.card, radius)
-    val line = floor(1.dp.toPx()).coerceAtLeast(1f)
+    val line = border(1.dp)
     drawCircle(c.line, radius - line / 2, style = Stroke(line))
     inset((size.minDimension - 19.dp.toPx()) / 2) { strokes(Icons.cross, c.ink) }
 }

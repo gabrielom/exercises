@@ -1,7 +1,10 @@
 package exercises.app
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -15,20 +18,24 @@ import androidx.compose.ui.graphics.asSkiaBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import kotlin.math.floor
+import kotlin.math.min
+import kotlin.math.roundToInt
 import org.jetbrains.skia.FilterMipmap
 import org.jetbrains.skia.FilterMode
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.MipmapMode
 import org.jetbrains.skia.Rect
 import org.jetbrains.skia.impl.use
-import kotlin.math.floor
-import kotlin.math.min
-import kotlin.math.roundToInt
 
 // The kinds of drawing the app allows itself.
 //
@@ -165,6 +172,13 @@ internal fun DrawScope.drawKept(what: Any, drawing: DrawScope.() -> Unit) {
  */
 internal fun Density.whole(points: Dp): Dp = points.roundToPx().toDp()
 
+/**
+ * How many pixels wide a browser draws a line of this width, around a box or
+ * between two: a whole number of them, the next lower one where the width
+ * lies between two, and one at least.
+ */
+internal fun Density.border(width: Dp): Float = floor(width.toPx()).coerceAtLeast(1f)
+
 /** A field with round corners. A radius larger than half the field makes its ends round. */
 internal fun DrawScope.drawField(color: Color, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
     val round = min(radius, min(size.width, size.height) / 2).coerceAtLeast(0f)
@@ -177,12 +191,33 @@ internal fun Modifier.field(color: Color, radius: Dp): Modifier = drawBehind { d
 /**
  * A field with round corners and a line around it, drawn as two fields, one
  * in the other. The line is part of the size, as a border is in CSS, and as
- * wide as a browser draws it: a whole number of the screen's pixels, the
- * next lower one where the width asked for lies between two.
+ * wide as a browser draws it ([border]).
  */
 internal fun Modifier.lined(field: Color, line: Color, width: Dp, radius: Dp): Modifier = drawBehind {
-    val w = floor(width.toPx()).coerceAtLeast(1f)
+    val w = border(width)
     val r = min(radius.toPx(), size.minDimension / 2)
     drawField(line, r)
     drawField(field, r - w, Offset(w, w), Size(size.width - 2 * w, size.height - 2 * w))
+}
+
+/**
+ * The soft shadow of a field with round corners, as CSS says one: a kind of
+ * drawing of its own.
+ *
+ * Compose takes a radius, makes the blur so wide that somewhat more than half
+ * of the radius is one sigma, and draws the shadow as a picture that ends at
+ * the radius, where four parts in a hundred of it are left. In CSS half of
+ * the blur is a sigma, and nothing is cut off. With a sigma that is 8 parts
+ * in a hundred larger than CSS's the two are nowhere further apart than three
+ * parts in a hundred. The radius is a whole number of pixels, because it is
+ * where the picture ends ([whole]).
+ *
+ * @param blur how soft it is, the third number of CSS's `box-shadow`
+ * @param below how far under the field it lies, the second one
+ * @param corners the field's
+ */
+@Composable
+internal fun Modifier.throwsShadow(color: Color, blur: Dp, below: Dp, corners: Dp): Modifier = with(LocalDensity.current) {
+    val radius = ((1.08f * blur.toPx() / 2 - 0.5f) / 0.57735f).roundToInt().coerceAtLeast(1)
+    dropShadow(RoundedCornerShape(corners), Shadow(radius = radius.toDp(), color = color, offset = DpOffset(0.dp, whole(below))))
 }

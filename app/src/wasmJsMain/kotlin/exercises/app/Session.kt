@@ -2,11 +2,13 @@ package exercises.app
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Rect
 import exercises.core.App
 import exercises.core.Clock
 import exercises.core.RoutineEngine
@@ -88,6 +90,19 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         app.routine.tap()
     }
 
+    /** Where the History screen is scrolled to. */
+    val historyPlace = LazyListState()
+
+    /**
+     * "Open exercise" on the sheet of one: the player takes its place, with
+     * what was trained that day as its list. This is a touch that leads to a
+     * chime, like a tap on a tile ([open]).
+     */
+    fun openFromSheet() {
+        effects.sound.prime()
+        app.history.openExercise()
+    }
+
     /**
      * A tap on the player's figure: the figure on a screen of its own. The
      * core is told at once how large the picture is, so that the viewer's
@@ -109,6 +124,9 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         val picture = figures.picture(shown.exercise.id) ?: return
         app.viewer.figure(picture.width.toDouble(), picture.height.toDouble())
     }
+
+    /** What the clock says, for what a screen has to leave alone for a moment. */
+    fun nowMs(): Long = clock.nowMs()
 
     /**
      * Lets time pass in the app when the viewer's wait after a single tap is
@@ -163,7 +181,7 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
      */
     fun reportData() {
         val trouble = app.trouble()?.let { JsonString(it).toString() } ?: "null"
-        val now = "{\"followedAt\":${app.preview.followedAt() ?: "null"},\"trouble\":$trouble," +
+        val now = "{\"followedAt\":${app.preview?.followedAt() ?: "null"},\"trouble\":$trouble," +
             "\"failedWrites\":${app.store.failedWrites.value.size}}"
         if (now == dataReported) return
         dataReported = now
@@ -173,12 +191,19 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     /** The grid that is on the screen, for the scroll test. */
     var grid: LazyGridState? = null
 
+    /** Something stands in the field for a token in Settings, and would be gone with the page. */
+    var typing = false
+
+    /** Where the bar at the foot lies, in the pixels of the canvas, and where the last message did. An element of the page that lies over the canvas is cut out there ([exercises.platform.OverTheCanvas]). */
+    var barAt by mutableStateOf<Rect?>(null)
+    var messageAt by mutableStateOf<Rect?>(null)
+
     /** A test is driving the screen. Taps are left alone meanwhile, and no newer build starts. */
     var measuring by mutableStateOf(false)
         private set
 
     /** Nothing is running that a reload would take along: the shell asks before it starts a newer build. */
-    fun quiet(): Boolean = app.quiet() && !measuring
+    fun quiet(): Boolean = app.quiet() && !measuring && !typing
 
     /**
      * Says what is running. The shell keeps it across visits: a phone that

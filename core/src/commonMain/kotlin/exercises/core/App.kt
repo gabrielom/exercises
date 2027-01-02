@@ -12,6 +12,7 @@ package exercises.core
  *
  * Until the cutover this is the preview: its data is under
  * [Preview.DATA_PREFIX], and nothing under "exercises." is ever written.
+ * After it ([Stage.LIVE]) its data is the classic app's.
  *
  * @param playerEffects sound, vibration and the say over the screen staying
  *   on, for the player. The tick on a tile vibrates through these too.
@@ -20,6 +21,18 @@ package exercises.core
  * @param history the browser's trail of entries for the page, which its Back
  *   button walks. Whoever hands one over also says when the browser has
  *   walked it ([WayBack.went]). Without one, Back is not the app's.
+ * @param language the device's own words for the days and the numbers on the
+ *   History screen, or English where the app cannot write them ([orEnglish]).
+ * @param files the way to the user's own files, for a backup that goes out
+ *   and one that comes in ([Settings]).
+ * @param clipboard where the setup code of sync is copied to.
+ * @param network the way to GitHub, through which devices sync ([GistSync]).
+ *   Without one there is no connection to be had, and Settings say so
+ *   ([NoSync]).
+ * @param host what the app runs in: which build this is, a newer one, and
+ *   the ways out of the app ([Settings.about]).
+ * @param stage whether this is the preview or the app that has taken the
+ *   classic one's place.
  */
 class App(
     storage: Storage,
@@ -28,10 +41,24 @@ class App(
     playerEffects: Effects,
     routineEffects: Effects,
     history: PageHistory = NoPageHistory,
+    language: Language = English,
+    files: UserFiles = NoUserFiles,
+    clipboard: Clipboard = NoClipboard,
+    network: Network = NoNetwork,
+    host: Host = NoHost,
+    stage: Stage = Stage.PREVIEW,
 ) {
     val toast = Toast()
-    val store = Store(storage, clock, device, Preview.DATA_PREFIX)
-    val preview = Preview(storage, store, clock)
+    val store = when (stage) {
+        Stage.PREVIEW -> Store(storage, clock, PreviewDevice(device), Preview.DATA_PREFIX)
+        Stage.LIVE -> Store(storage, clock, device)
+    }
+
+    /** What brings the preview's data up to the classic app's. Null after the cutover, when the two are one. */
+    val preview: Preview? = if (stage == Stage.PREVIEW) Preview(storage, store, clock) else null
+
+    /** What takes the preview's data in after the cutover, or null before it. */
+    private val takeover: Takeover? = if (stage == Stage.LIVE) Takeover(storage, store, clock, device) else null
 
     private val refused: String? = try {
         store.init()
@@ -42,7 +69,8 @@ class App(
 
     init {
         // Before the routine's engine is made, which reads where each série stands.
-        preview.follow()
+        preview?.follow()
+        takeover?.run()
     }
 
     val rules = Rules(store, playerEffects.haptics, toast)
@@ -54,21 +82,40 @@ class App(
     /** The keypad for a weight that is typed in full, which a long press on the player's weight opens. */
     val keypad: Keypad = player.keypad
     val routine = RoutineEngine(store, clock, routineEffects, toast)
-
-    /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine hears from it when its screen comes on. */
-    val screens = Screens(routine)
-    val grid = Grid(screens, store, rules, player)
     val theme = Theme(store, toast)
+
+    /** Sync with the user's other devices. It begins by itself at the moment it names ([GistSync.dueAt]), and wants a [tick] then. */
+    val sync = GistSync(store, clock, network)
+
+    /** What stands in Settings, a page of the History screen, and what its buttons do. A question that one of them asks is in [Settings.questions]. */
+    val settings = Settings(store, clock, language, toast, theme, files, clipboard, sync, if (preview != null) Preview.ON_RESET else null, preview, host, ::quiet)
+
+    /** The History screen: what was logged, day by day. (The parameter of the same name is the browser's trail, and is needed only while the app is made.) */
+    val history = HistoryEngine(store, clock, language, playerEffects.haptics, toast, settings)
+
+    /** Which screen shows, and what the bar at the foot holds ([Screens.bar]). The routine and the History screen hear from it when theirs comes on. */
+    val screens = Screens(routine, this.history)
+    val grid = Grid(screens, store, rules, player)
 
     /**
      * Back takes away what lies on top: the keypad, the figure full screen,
-     * the player. It hears by itself when one of them comes on or goes, and
-     * a page says only when the browser has walked ([WayBack.went]).
+     * the player, the sheet of an exercise on the History screen, a question
+     * that Settings ask. It hears by itself when one of them comes on or
+     * goes, and a page says only when the browser has walked
+     * ([WayBack.went]).
      */
-    val wayBack = WayBack(history, clock) { player.over() }
+    val wayBack = WayBack(history, clock) { this.history.over() + player.over() + settings.questions.over() }
 
     init {
         player.comeOrGone = wayBack::settle
+        player.closed = this.history::redraw
+        this.history.comeOrGone = wayBack::settle
+        settings.questions.comeOrGone = wayBack::settle
+        this.history.openPlayer = player::open
+        store.onChange = sync::changed
+        if (preview != null) sync.first = preview::comeBack
+        takeover?.let { store.onReset = it::forget }
+        sync.started()
         // A page that is opened again can stand on an entry of the visit before, which says it is deeper than a start is.
         wayBack.settle()
     }
@@ -76,20 +123,23 @@ class App(
     /**
      * What stands in the way of the data being kept as it should, in a few
      * words, or null: storage that refused at the start, or something of
-     * the classic app's that the preview could not take in.
+     * the classic app's that the preview could not take in, or after the
+     * cutover something of the preview's.
      */
-    fun trouble(): String? = listOfNotNull(refused, preview.trouble).joinToString("; ").ifEmpty { null }
+    fun trouble(): String? = listOfNotNull(refused, preview?.trouble, takeover?.trouble).joinToString("; ").ifEmpty { null }
 
     /**
      * Nothing is going on that a new start would take away: no exercise is
-     * open in the player, no figure is being looked at in the viewer, no
-     * série of the routine is in its player, and no message still offers an
-     * Undo. A number that is half typed is over an open player, and so is
-     * counted with it. This is the app's answer to the shell, which starts
-     * a waiting build only when it is true.
+     * open in the player or on the History screen's sheet, no figure is being
+     * looked at in the viewer, no série of the routine is in its player, no
+     * question waits for its answer and no file is being chosen in Settings,
+     * and no message still offers an Undo. A number that is half typed is
+     * over an open player, and so is counted with it. This is the app's
+     * answer to the shell, which starts a waiting build only when it is true.
      */
     fun quiet(): Boolean =
-        player.state.value == null && viewer.state.value == null && routine.state.value == null && toast.state.value?.undo == null
+        player.state.value == null && viewer.state.value == null && routine.state.value == null && history.sheet.value == null &&
+            !settings.busy && toast.state.value?.undo == null
 
     /**
      * A countdown is running, so [tick] is wanted about four times a second,
@@ -98,15 +148,17 @@ class App(
      * then and not at the next look: the player's countdown and the routine
      * name that moment ([PlayerTimer.endsAt], [RoutineState.endsAt]). The
      * viewer's wait after a single tap is not counted here: it is short and
-     * ends at a moment that the viewer names ([ViewerState.settlesAt]).
+     * ends at a moment that the viewer names ([ViewerState.settlesAt]). Nor
+     * is a sync that is to begin by itself ([GistSync.dueAt]).
      */
     fun running(): Boolean = player.state.value?.timer?.running == true || routine.state.value?.running == true
 
-    /** Lets time pass, in the player, in the viewer and in the routine. Does nothing where nothing runs. */
+    /** Lets time pass, in the player, in the viewer, in the routine and for sync. Does nothing where nothing runs. */
     fun tick() {
         player.tick()
         viewer.tick()
         routine.tick()
+        sync.tick()
     }
 
     /**
@@ -120,14 +172,16 @@ class App(
      * browser's question's in the classic app: the digits, the point and
      * the comma type, Backspace and Delete erase, and Enter is OK, each of
      * them only when it was pressed alone. Escape is Cancel. With no keypad
-     * Escape closes the figure that is shown full screen, and no key does
-     * anything else: the player stays, as in the classic app. Escape is taken
-     * however it was pressed, which is how the classic app takes it.
+     * Escape is a no to the question that is open, or else closes the figure
+     * that is shown full screen, or else the sheet of an exercise on the
+     * History screen, and no key does anything else: the player stays, as in
+     * the classic app. Escape is taken however it was pressed, which is how
+     * the classic app takes it.
      */
     fun keyboard(key: String, alone: Boolean): Boolean {
         val asking = keypad.state.value != null
         return when {
-            key == "Escape" -> if (asking) keypad.cancel() else viewer.escape()
+            key == "Escape" -> if (asking) keypad.cancel() else settings.questions.no() || viewer.escape() || history.closeSheet()
             !asking || !alone -> false
             key == "Enter" -> { keypad.enter(); true }
             // A key of a keyboard is a touch as it goes down, to a browser as well: the keypad is told so with the key.
@@ -136,20 +190,27 @@ class App(
         }
     }
 
-    /** The page went out of view, or is closing: the routine keeps where it stands. */
+    /** The page went out of view, or is closing: the routine keeps where it stands, and what waits to be synced goes out at once. */
     fun away() {
+        sync.away()
         routine.background()
     }
 
     /**
      * The page is in view again. Time that passed while it was away is
      * caught up on, the screen stays on again if a série runs, and what the
-     * classic app logged meanwhile is taken in. True if something was, so
-     * that a screen can draw again. (It also hears of it by [Store.writes].)
+     * classic app logged meanwhile is taken in, or read again where the two
+     * work on one set of data. True if something was, so that a screen can
+     * draw again. (It also hears of it by [Store.writes].) The History screen
+     * is drawn again here, if it shows. What the other devices have logged is
+     * fetched in a moment.
      */
     fun back(): Boolean {
+        sync.back()
         routine.foreground()
         tick()
-        return preview.follow(routineToo = false)
+        val taken = if (preview != null) preview.follow(routineToo = false) else store.changedOutside().also { if (it) routine.reread() }
+        if (taken) history.redraw()
+        return taken
     }
 }

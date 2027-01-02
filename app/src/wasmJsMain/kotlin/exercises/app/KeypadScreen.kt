@@ -1,7 +1,6 @@
 package exercises.app
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,7 +46,6 @@ import exercises.core.Keypad
 import exercises.core.KeypadState
 import exercises.core.KeypadWords
 import exercises.core.PlayerWords
-import kotlin.math.floor
 
 // The keypad for a weight that is typed in full: v2's own, where the classic
 // app has the browser ask (`prompt` in js/app.js). What it asks, what its
@@ -276,7 +274,7 @@ private fun Key(say: String, taken: Boolean, keypad: Keypad, look: Look, height:
             }
             .drawBehind {
                 // A line around it, drawn as two fields, one in the other (Kept.kt, `lined`).
-                val line = floor(1.dp.toPx()).coerceAtLeast(1f)
+                val line = border(1.dp)
                 val radius = 14.dp.toPx()
                 drawField(c.line, radius)
                 drawField(
@@ -291,27 +289,5 @@ private fun Key(say: String, taken: Boolean, keypad: Keypad, look: Look, height:
 /** Cancel and OK: the two ways out. They are taken as a finger lifts on them, as every button of the player is. */
 @Composable
 private fun Answers(keypad: Keypad, look: Look) {
-    val c = look.c
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(GAP)) {
-        BasicText(
-            KeypadWords.CANCEL,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button) { keypad.cancel() }
-                .lined(c.card, c.lineStrong, 1.5.dp, 14.dp)
-                .padding(vertical = 14.dp),
-            style = look.type.keypadCancel, maxLines = 1,
-        )
-        BasicText(
-            KeypadWords.OK,
-            Modifier
-                .weight(1f)
-                .clickable(interactionSource = null, indication = ShrunkAnswer, role = Role.Button) { keypad.enter() }
-                .field(c.accent, 14.dp)
-                .padding(vertical = 14.dp),
-            style = look.type.keypadOk, maxLines = 1,
-        )
-    }
+    TwoAnswers(KeypadWords.CANCEL, KeypadWords.OK, look, onNo = { keypad.cancel() }, onYes = { keypad.enter() })
 }
-
-private val ShrunkAnswer = Pressed.shrunkTo(0.97f)

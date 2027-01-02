@@ -43,6 +43,18 @@
 //      cycle, tabs tapped while they are there and where they were, and
 //      other screens that the classic app draws over the routine's.
 //   T  the same from a real backup file, given with --export.
+//   L  the History screen: the whole app as in A, started mostly on the log
+//      of somebody who trains (weeks, months or years of it, a few sets, or
+//      weight changes and no set), a third of them in a time zone whose
+//      clocks are put forward and back, often within days of that, and some
+//      with days, weights, counts and ids that only an edited backup file
+//      could hold. Then mostly used: days opened and closed, the tile for
+//      the weight changes, Settings and the way back, rows pulled aside by a
+//      finger or a mouse (far enough and not, back again, up or down first)
+//      and deleted with the button that comes out from under them, or tapped
+//      back, the Undo under any tab, time that passes midnight, sets logged
+//      under the screen, and the player opened over it and closed.
+//   K  the same from a real backup file, given with --export.
 //
 // Every step of a whole-app case also says where the app stands afterwards:
 // the player, the routine, and the screens (which tab, which category and
@@ -70,6 +82,17 @@
 // the core makes in the same order, so they are compared as they are
 // written, to the last digit. Where the classic app has drawn another screen
 // over the routine's, the step says that and no more (`ro`).
+//
+// While the History tab is the chosen one, a step says everything that
+// stands on the History screen (readHistory): the three tiles, every square
+// of the heat map with the day and the count that it is titled with, every
+// day with its line and its chips, the exercises of the day that is open
+// with the six bars of each, or the weight changes month by month. Where a
+// step has drawn the grid over it, it says that and no more (`ho`). Days and
+// numbers are written there in the words of the device. The stand-in page
+// writes them in English (classic.mjs). While a row of the screen lies aside,
+// a step says which one and how far (`hr`), and a pull says where the row
+// stood after the finger came down, after every move and after the lift.
 //
 // What the cases stay away from, because the classic app itself breaks or its
 // result depends on the JavaScript engine (docs/rewrite/M1.md lists these):
@@ -101,10 +124,20 @@
 // tap, after the step's wait, because the last hold of a série can end in
 // that wait. And while a série runs, time passes for four minutes at most
 // with the page awake: a clock that was stored with no end in sight would
-// tick four times a second all the way.
+// tick four times a second all the way. For the History screen: a set or a
+// weight change whose day is no text, over which the classic app breaks and
+// shows nothing, and a delete of a day or an exercise with a colon in its
+// name, which the classic app cannot find again by the address it gave the
+// row. And two things of a swipe that v2 does otherwise on purpose
+// (docs/rewrite/M5.md): a row that lies aside already is not pulled a little
+// further to the right and let go, and a second finger never comes down
+// beside the one that pulls. A third is a step of its own. After a finger's
+// pull the classic app swallows the next tap on the screen, wherever it lands,
+// and v2 does not. The tap that is lost is written down ("lost"), so that the
+// check in a browser makes it, and the core is not told of it.
 
 import { rng } from './rng.mjs';
-import { click, AS_IT_STANDS } from './classic.mjs';
+import { button, click, AS_IT_STANDS, NOT_READ, NO_ANSWER } from './classic.mjs';
 import { anyJson } from './values.mjs';
 
 const DAY = 86400000;
@@ -125,6 +158,64 @@ export function hash(text) {
 
 // Time zones without daylight saving, with their minutes east of UTC.
 const ZONES = [['Etc/GMT+3', -180], ['Etc/GMT', 0], ['Etc/GMT-14', 840], ['Etc/GMT+12', -720], ['Asia/Kolkata', 330], ['Asia/Kathmandu', 345], ['Etc/GMT-1', 60]];
+
+// Zones whose clocks are put forward and back, where one day of the year has 23 hours and another 25. In Santiago
+// and in Cairo that happens at midnight, so one day of the year begins at one o'clock, and on Lord Howe it is half
+// an hour. The History screen counts from midnight to midnight, and in steps of 24 hours.
+const TURNING_ZONES = ['America/New_York', 'Europe/Lisbon', 'America/Santiago', 'Africa/Cairo', 'Australia/Lord_Howe'];
+
+const turnsKnown = new Map();
+
+/**
+ * What a zone's clocks were set to, and when: { first, turns }, the
+ * milliseconds east of UTC at the beginning of 1850, and then every moment
+ * at which that changed, as [the moment, the milliseconds from then on], up
+ * to 2060. Asked of this engine's own calendar, which is the one the classic
+ * app's code runs on here. The Kotlin tests have no calendar of the world's
+ * zones on every target, and are handed this table (zoneTable).
+ */
+function turnsOf(zone) {
+  if (turnsKnown.has(zone)) return turnsKnown.get(zone);
+  const before = process.env.TZ;
+  process.env.TZ = zone;
+  const east = ms => {
+    const d = new Date(ms);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes(), d.getSeconds(), d.getMilliseconds()) - ms;
+  };
+  const from = Date.UTC(1850, 0, 1);
+  const to = Date.UTC(2060, 0, 1);
+  const first = east(from);
+  const turns = [];
+  // Looked at every ten days: no zone of these lists goes forward and back within less.
+  for (let at = from, now = first; at < to; at += 10 * DAY) {
+    const next = east(at + 10 * DAY);
+    if (next === now) continue;
+    let low = at, high = at + 10 * DAY;
+    while (high - low > 1) { const middle = Math.floor((low + high) / 2); if (east(middle) === now) low = middle; else high = middle; }
+    turns.push([high, next]);
+    now = next;
+  }
+  if (before === undefined) delete process.env.TZ; else process.env.TZ = before;
+  const known = { first, turns };
+  turnsKnown.set(zone, known);
+  return known;
+}
+
+/** Every zone of the cases, one to a line: its name, its milliseconds east of UTC at first, and every turn as "moment:milliseconds". */
+export function zoneTable() {
+  return [...ZONES.map(([zone]) => zone), ...TURNING_ZONES].map(zone => {
+    const { first, turns } = turnsOf(zone);
+    return [zone, first, ...turns.map(([at, east]) => `${at}:${east}`)].join('\t');
+  });
+}
+
+/** How far a zone is from UTC at a moment, in minutes. */
+function eastAt(zone, ms) {
+  const { first, turns } = turnsOf(zone);
+  let east = first;
+  for (const [at, next] of turns) { if (at > ms) break; east = next; }
+  return east / 60000;
+}
 
 export const AGENTS = [
   ['Mozilla/5.0 (iPhone; CPU iPhone OS 26_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.2 Mobile/15E148 Safari/604.1', 5],
@@ -174,7 +265,7 @@ function environment(r, classic, index) {
 }
 
 /** The calendar day of a moment, in the case's time zone unless another offset is given. */
-function dayOf(env, ms, off = env.offset) {
+function dayOf(env, ms, off = env.turning ? eastAt(env.zone, ms) : env.offset) {
   return new Date(ms + off * 60000).toISOString().slice(0, 10);
 }
 
@@ -443,8 +534,14 @@ function remoteText(r, env, stored) {
 // ————— one case being recorded —————
 
 class Recording {
-  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false, viewer = false }) {
+  constructor(classic, r, env, id, { app, verbose, exact = false, wholePixels = false, viewer = false, network = false }) {
     this.classic = classic;
+    // What each request that waits for an answer belongs to, in the order they wait (World.held): { act }, the button of
+    // Settings that was tapped, or "itself" for a sync that nobody asked for. And what the last answer belonged to.
+    this.chains = [];
+    this.answered = null;
+    // The button of Settings that was tapped last and asks GitHub.
+    this.tapped = null;
     // The viewer's cases: every step says what the viewer keeps and shows.
     this.viewerCases = viewer;
     // The fingers that went down in the viewer and have not lifted: which one, and where it is.
@@ -464,7 +561,7 @@ class Recording {
     this.initial = initialState(r, env);
     this.w = new classic.World({
       storage: this.initial, now: env.now, zone: env.zone, random: () => r.float(),
-      userAgent: env.agent[0], maxTouchPoints: env.agent[1],
+      userAgent: env.agent[0], maxTouchPoints: env.agent[1], network,
     });
     this.ops = [];
     this.cut = null;
@@ -549,6 +646,7 @@ class Recording {
     if (took.said.length) x.say = took.said.map(t => this.text(t));
     if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
     if (ret !== undefined && ret !== null) x.ret = ret;
+    if (w.network) this.noteTheNetwork(op, took.sent, x);
     if (this.app) {
       x.ps = this.playerSummary();
       x.rs = this.routineSummary();
@@ -560,6 +658,16 @@ class Recording {
       const routine = this.routinePage();
       if (routine === 'over') x.ro = 1;
       else if (routine) x.rp = this.text(JSON.stringify(routine));
+      // While the History screen shows: everything on it.
+      const history = this.historyPage();
+      if (history === 'over') x.ho = 1;
+      else if (history) x.hp = this.text(history);
+      // While the sheet of an exercise lies over it, or over any other screen: everything on that.
+      const sheet = this.sheetPage();
+      if (sheet) x.hs = this.text(sheet);
+      // While a row of the History screen lies aside: which one, and how far.
+      const aside = this.rowAside();
+      if (aside) x.hr = JSON.stringify(aside);
       x.tb = this.text(JSON.stringify(this.barOnThePage()));
       if (this.viewerCases) {
         // What the viewer keeps, and while it is open what stands in it. Never a fingerprint: these are compared as numbers.
@@ -572,7 +680,37 @@ class Recording {
     return { ret, err, index: this.ops.length - 1 };
   }
 
+  /**
+   * What the app asked of GitHub in this step, every request with its
+   * headers and its body. How many wait for an answer after it, in how many
+   * milliseconds the next sync begins by itself, and which button of
+   * Settings is at work: [its name, what it says meanwhile, 1 if it is still
+   * on the page and 0 if the screen was drawn again since].
+   */
+  noteTheNetwork(op, sent, x) {
+    const w = this.w;
+    const chain = op.op === 'answer' ? this.answered : { act: op.op === 'h' ? op.act : 'itself' };
+    for (const _ of sent) this.chains.push(chain);
+    if (this.chains.length !== w.held.length) throw new Error(`${w.held.length} requests wait, and ${this.chains.length} are known of`);
+    if (sent.length) x.net = this.text(JSON.stringify(sent));
+    if (w.held.length) x.held = w.held.length;
+    if (w.syncsAt !== null) x.due = w.syncsAt - w.now;
+    const b = this.tapped;
+    if (!b) return;
+    const there = b.drawn === w.page.drawings;
+    if (!this.chains.some(c => c.act === b.dataset.act)) {
+      if (b.disabled && there) throw new Error(`the button "${b.dataset.act}" stays switched off`);
+      this.tapped = null;
+    } else {
+      if (!b.disabled) throw new Error(`the button "${b.dataset.act}" is at work and can be tapped`);
+      x.work = [b.dataset.act, b.textContent ?? '', there ? 1 : 0];
+    }
+  }
+
   async load() {
+    // Whoever asked GitHub is gone.
+    this.chains = [];
+    this.tapped = null;
     // The toast of the page before is gone, and its Undo with it.
     this.undo = null;
     this.fingers.clear();
@@ -623,10 +761,51 @@ class Recording {
     if (this.inside.state.tab !== 'routine') return null;
     const html = String(this.viewEl().innerHTML);
     if (!/^\s*<div class="routine-wrap[ "]/.test(html)) {
-      if (!/^\s*<div class="(history-wrap|topbar)">/.test(html)) throw new Error(`under the Routine tab stands something that is not the routine, History or the grid: ${html.slice(0, 300)}`);
+      if (!/^\s*<div class="(history-wrap|settings-wrap|topbar)">/.test(html)) throw new Error(`under the Routine tab stands something that is not the routine, History or the grid: ${html.slice(0, 300)}`);
       return 'over';
     }
     return readRoutine(html, this.w.page.viewInPlace);
+  }
+
+  /**
+   * What stands on the History screen, as the text of its list, or null
+   * while another tab is the chosen one.
+   *
+   * One thing draws another screen over it: a tick on a tile, which the
+   * cases also make as a call of the app's function, on whatever screen the
+   * app is. It draws the grid. Until the History screen is drawn again this
+   * gives 'over', and nothing of the screen is compared.
+   */
+  historyPage() {
+    if (this.inside.state.tab !== 'history') return null;
+    const html = String(this.viewEl().innerHTML);
+    const inPlace = this.w.page.viewInPlace;
+    // The page is the same one until it is drawn again, and most steps draw nothing.
+    if (this.historyRead?.html === html && this.historyRead.inPlace === inPlace) return this.historyRead.list;
+    const list = /^\s*<div class="topbar">/.test(html) ? 'over' : JSON.stringify(readHistory(html, inPlace));
+    this.historyRead = { html, inPlace, list };
+    return list;
+  }
+
+  /** The row of the History screen that lies aside or is being pulled, as the stand-in page has it (historyRows in classic.mjs), or null. */
+  rowAside() {
+    const rows = this.w.page.rows.aside();
+    if (rows.length > 1) throw new Error(`more than one row of History lies aside: ${JSON.stringify(rows)}`);
+    return rows[0] ?? null;
+  }
+
+  sheetEl() { return this.w.page.document.getElementById('sheet'); }
+
+  /** What stands on the sheet of an exercise, as the text of its list, or null while there is none. It is drawn once, as it opens. */
+  sheetPage() {
+    const el = this.sheetEl();
+    const html = String(el.innerHTML);
+    if (el.hidden !== false) {
+      if (html !== '' || this.inside.sheetFor) throw new Error(`the sheet is hidden and still holds ${html || JSON.stringify(this.inside.sheetFor)}`);
+      return null;
+    }
+    if (this.sheetRead?.html !== html) this.sheetRead = { html, list: JSON.stringify(readSheet(html)) };
+    return this.sheetRead.list;
   }
 
   /** What the bar at the foot of the screen holds. */
@@ -731,6 +910,70 @@ function existing(rec, k) {
   return list(rec.stored(k)).filter(e => e && typeof e === 'object');
 }
 
+/** What a file holds that somebody picks for "Import": a backup of another device, whole or in part, this device's own, or something that is none. */
+function someFile(rec, r, env) {
+  const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
+  if (kind === 'own') return rec.store.exportData();
+  if (kind === 'syntax') return r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
+  if (kind === 'foreign') return r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
+  const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
+  const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
+  for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
+    let v = null;
+    try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
+    if (kind === 'partial' && r.chance(0.4)) continue;
+    data[k] = v;
+  }
+  if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
+  return r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+}
+
+/** A sync that the step asks for itself, with a file that is made up on the spot. */
+const A_SYNC = [10, async (rec, r, env) => {
+  // A sync needs the connection's settings. Without them the classic app does nothing.
+  const connected = () => { const cfg = rec.stored('sync'); return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg); };
+  if (!connected()) {
+    const v = someSync(r, env);
+    await rec.step({ op: 'set', key: 'sync', v }, () => { rec.store.set('sync', v); });
+    if (!connected()) return;      // storage is full: the settings could not be kept, so there is no sync
+  }
+  const fail = r.chance(0.08);
+  const op = { op: 'sync', remote: null, fail };
+  await rec.step(op, async () => {
+    // The shared file is made up at the moment the sync runs, so that what it says about time is exact.
+    const remote = remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map);
+    op.remote = remote;
+    rec.w.gist = remote;
+    rec.w.pushFails = fail;
+    rec.w.pushed = [];
+    let result;
+    try {
+      result = await rec.sync.syncNow();
+      result = result ? String(result.pulled) : 'none';
+    } catch (e) {
+      // GitHub refused the write. What the app tried to send is still checked.
+      if (!/^GitHub error/.test(e.message)) throw e;
+      result = 'fail';
+    } finally {
+      rec.w.pushFails = false;
+    }
+    const pushed = rec.w.pushed.length ? rec.w.pushed[0] : null;
+    return `${result}|${pushed === null ? '' : rec.verbose ? pushed : hash(pushed)}`;
+  });
+}];
+/** Storage has room for less, or for more. */
+const LESS_ROOM = [1.5, async (rec, r) => {
+  // Storage fills up, or frees again.
+  let size = 0;
+  for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
+  const quota = r.weighted([[5, size + r.between(0, 200)], [2, size + r.between(200, 5000)], [2, Math.max(0, size - r.between(1, 50))], [3, null]]);
+  await rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
+}];
+/** Everything is deleted. */
+const ALL_GONE = [0.7, async rec => {
+  await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
+}];
+
 const DATA_STEPS = [
   [18, async (rec, r, env) => {
     const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
@@ -823,60 +1066,11 @@ const DATA_STEPS = [
     await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
   }],
   [3, async (rec, r, env) => {
-    const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
-    let text;
-    if (kind === 'own') text = rec.store.exportData();
-    else if (kind === 'syntax') text = r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
-    else if (kind === 'foreign') text = r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
-    else {
-      const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
-      const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
-      for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
-        let v = null;
-        try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
-        if (kind === 'partial' && r.chance(0.4)) continue;
-        data[k] = v;
-      }
-      if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
-      text = r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
-    }
+    const text = someFile(rec, r, env);
     await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
   }],
-  [0.7, async rec => {
-    await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
-  }],
-  [10, async (rec, r, env) => {
-    // A sync needs the connection's settings. Without them the classic app does nothing.
-    const connected = () => { const cfg = rec.stored('sync'); return !!cfg && typeof cfg === 'object' && !Array.isArray(cfg); };
-    if (!connected()) {
-      const v = someSync(r, env);
-      await rec.step({ op: 'set', key: 'sync', v }, () => { rec.store.set('sync', v); });
-      if (!connected()) return;      // storage is full: the settings could not be kept, so there is no sync
-    }
-    const fail = r.chance(0.08);
-    const op = { op: 'sync', remote: null, fail };
-    await rec.step(op, async () => {
-      // The shared file is made up at the moment the sync runs, so that what it says about time is exact.
-      const remote = remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map);
-      op.remote = remote;
-      rec.w.gist = remote;
-      rec.w.pushFails = fail;
-      rec.w.pushed = [];
-      let result;
-      try {
-        result = await rec.sync.syncNow();
-        result = result ? String(result.pulled) : 'none';
-      } catch (e) {
-        // GitHub refused the write. What the app tried to send is still checked.
-        if (!/^GitHub error/.test(e.message)) throw e;
-        result = 'fail';
-      } finally {
-        rec.w.pushFails = false;
-      }
-      const pushed = rec.w.pushed.length ? rec.w.pushed[0] : null;
-      return `${result}|${pushed === null ? '' : rec.verbose ? pushed : hash(pushed)}`;
-    });
-  }],
+  ALL_GONE,
+  A_SYNC,
   [2, async rec => {
     await rec.step({ op: 'devices' }, () => rec.text(JSON.stringify(rec.sync.devices())));
   }],
@@ -892,13 +1086,7 @@ const DATA_STEPS = [
     const key = r.pick(['custom', 'settings', 'wdeleted', 'missing']);
     await rec.step({ op: 'remove', key }, () => { rec.store.remove(key); });
   }],
-  [1.5, async (rec, r) => {
-    // Storage fills up, or frees again.
-    let size = 0;
-    for (const [k, v] of rec.w.storage.map) size += k.length + v.length;
-    const quota = r.weighted([[5, size + r.between(0, 200)], [2, size + r.between(200, 5000)], [2, Math.max(0, size - r.between(1, 50))], [3, null]]);
-    await rec.step({ op: 'quota', quota }, () => { rec.w.storage.quota = quota; });
-  }],
+  LESS_ROOM,
   [2.5, async (rec, r, env) => {
     // Another tab, or the classic app beside v2, writes while this page is open.
     const k = r.pick(['log', 'log', 'prefs', 'wlog', 'deleted', 'v', 'routine']);
@@ -919,7 +1107,7 @@ const DATA_STEPS = [
   }],
   [0.5, async (rec, r) => {
     const [zone, offset] = r.pick(ZONES);
-    await rec.step({ op: 'zone', zone, offset }, () => { rec.w.setZone(zone); rec.env.offset = offset; });
+    await rec.step({ op: 'zone', zone, offset }, () => { rec.w.setZone(zone); rec.env.offset = offset; rec.env.turning = false; });
   }],
   [0.6, async (rec, r) => {
     const [ua, touch] = r.pick(AGENTS);
@@ -1643,6 +1831,415 @@ export function readRoutine(html, inPlace = []) {
   return page;
 }
 
+// ————— the History screen —————
+
+/**
+ * Reads a text from its beginning to its end, one piece after another. A
+ * piece is a pattern that has to match right where the last one ended, but
+ * for white space. So nothing on a page is passed over: what is not asked
+ * for stops the reading.
+ */
+class Reading {
+  constructor(text, what) {
+    this.text = text;
+    this.what = what;
+    this.at = 0;
+  }
+
+  /** The named groups of the piece if it stands here, and then it is read. Null if something else does. */
+  may(piece) {
+    piece.lastIndex = this.at;
+    const m = piece.exec(this.text);
+    if (!m) return null;
+    this.at = piece.lastIndex;
+    return m.groups ?? {};
+  }
+
+  /** The same for a piece that has to stand here. */
+  must(piece) {
+    const g = this.may(piece);
+    if (!g) throw new Error(`${this.what} holds something this does not read, at: ${this.text.slice(this.at, this.at + 400)}`);
+    return g;
+  }
+
+  /** Everything is read. */
+  end() {
+    if (this.text.slice(this.at).trim() !== '') throw new Error(`${this.what} holds more than this reads: ${this.text.slice(this.at, this.at + 400)}`);
+  }
+}
+
+/** A piece for Reading: its parts one after another, with any white space in front of each. */
+const piece = (...parts) => new RegExp(parts.map(p => `\\s*${p}`).join(''), 'y');
+
+// A drawing that is more than paths: the theme button's, the gear's and those in Settings.
+const SHAPES = '<svg [^>]*>(?:\\s*<(?:path|circle|rect) [^>]*?(?:/>|></(?:path|circle|rect)>))+\\s*</svg>';
+
+// The pieces of the History screen, as renderHistory, swipeRow and weightRowsHTML of js/app.js write them.
+const H = {
+  head: piece('<div class="h-head"><h2 class="h-title">(?<title>[^<]*)</h2>', '<div class="h-actions">',
+    '<button class="themebtn" data-act="theme" aria-label="(?<theme>[^"]*)" title="(?<themeTitle>[^"]*)">', SHAPES, '</button>',
+    '<button class="iconbtn" data-act="gear" aria-label="(?<gear>[^"]*)">', SHAPES, '</button>', '</div>', '</div>'),
+  nothing: piece('<div class="empty">(?<first>[^<]*)<br>(?<before>[^<]*)<b>(?<word>[^<]*)</b>(?<after>[^<]*)</div>'),
+  tiles: piece('<div class="h-tiles">',
+    '<button class="h-tile link (?<on>on)?" data-act="weights" aria-pressed="(?<pressed>true|false)">',
+    '<b class="sage">(?<added>[^<]*)</b><span>(?<addedOf>[^<]*)</span>', '<i class="t-chev (?<open>open)?">', DRAWING, '</i>', '</button>',
+    '<div class="h-tile"><b class="sage">(?<streak>[^<]*)</b><span>(?<streakOf>[^<]*)</span></div>',
+    '<div class="h-tile"><b>(?<sessions>[^<]*)</b><span>(?<sessionsOf>[^<]*)</span></div>', '</div>'),
+  heat: piece('<div class="h-card heat">',
+    '<div class="heat-top"><span>(?<since>[^<]*)</span>',
+    '<span class="heat-legend">(?<less>[^<]*)<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i>(?<more>[^<]*)</span>', '</div>',
+    '<div class="heat-heads"><span></span>(?<heads>(?:<span>[^<]*</span>){7})</div>', '<div class="heat-scroll"><div class="heat-grid">'),
+  week: piece('<span class="heat-mon">(?<label>[^<]*)</span>'),
+  cell: piece('<i class="l(?<level>[0-3])(?<future> fut)?" title="(?<title>[^"]*)"></i>'),
+  heatEnd: piece('</div></div>', '</div>'),
+  lab: piece('<div class="h-lab">(?<text>[^<]*)</div>'),
+  list: piece('<div class="h-card list">'),
+  close: piece('</div>'),
+  none: piece('<div class="empty sm">(?<before>[^<]*)(?:<b>(?<word>[^<]*)</b>(?<after>[^<]*))?</div>'),
+  // A row that can be swiped aside. The two addresses in it have to be the same one.
+  swipe: piece('<div class="swipe" data-target="(?<target>[^"]*)">', `<button class="swipe-del" data-del="(?<del>[^"]*)" aria-label="(?<says>[^"]*)">${DRAWING}</button>`, '<div class="swipe-body">'),
+  swipeEnd: piece('</div>', '</div>'),
+  day: piece('<button class="d-row(?<head> head)?" data-day="(?<day>[^"]*)">', '<span class="d-main"><b>(?<label>[^<]*)</b><small>(?<meta>[^<]*)</small></span>',
+    '<span class="d-chips">(?<chips>(?:<span class="d-chip">[^<]*</span>)*)(?<more><span class="d-chip d-more" hidden>…</span>)?</span>',
+    '<i class="d-chev(?<open> open)?">', DRAWING, '</i>', '</button>'),
+  open: piece('<div class="d-open">'),
+  xhead: piece('<div class="x-head">(?<label>[^<]*)</div>'),
+  ex: piece('<button class="x-row" data-xrow="(?<row>[^"]*)">', '<span class="x-main"><b>(?<name>[^<]*)</b><small>(?<detail>[^<]*)</small></span>',
+    '<span class="x-bars">(?<bars>(?:<i [^>]*></i>){6})</span>', '<span class="x-w">(?:<b>(?<kg>[^<]*)</b>)?</span>', '</button>'),
+  month: piece('<div class="h-lab sub">(?<title>[^<]*)</div>', '<div class="h-card list">'),
+  change: piece('<div class="w-row">', '<span class="x-main"><b>(?<name>[^<]*)</b><small>(?<line>[^<]*)</small></span>',
+    '<span class="x-w"><b>(?<change>[^<]*)</b><small><span class="wchip (?<way>up|down|flat)">(?<delta>[^<]*)</span></small></span>', '</div>'),
+};
+const H_CHIP = /<span class="d-chip">([^<]*)<\/span>/g;
+const H_BAR = /<i (?:class="(none)"|style="height:([^%"]*)%") title="([^"]*)"><\/i>/g;
+
+/** "day:2026-12-25" or "ex:2026-12-25:goblet-squat", in its parts. A day or an id with a colon in it cannot be told apart, and no case has one. */
+function targetParts(text) {
+  const parts = text.split(':');
+  if (parts.length !== (parts[0] === 'day' ? 2 : 3) || !['day', 'ex', 'wc'].includes(parts[0])) throw new Error(`a row of History has an address that is not known: ${text}`);
+  return parts;
+}
+
+/**
+ * Everything that stands on the History screen, in the order it stands
+ * there. Settings are a page of this screen, with a list of its own: see
+ * readSettings.
+ *
+ *   ["head", "History", "Toggle theme", "Settings"]
+ *
+ * and with nothing logged and no weight changed:
+ *
+ *   ["nothing", "No sets logged yet.", "Open any exercise and tap ", "Done", ", or run the Corpo routine."]
+ *
+ * otherwise:
+ *
+ *   ["tile", "+12.5", "kg · weight changes", 1 while the list below shows them]
+ *   ["tile", "3", "day streak"]  ["tile", "2", "sessions this week"]
+ *   ["heat", "Since Aug 2026", "less", "more", "M", "T", "W", "T", "F", "S", "S"]
+ *   ["week", "Aug" or "", [level, 1 if it is to come, "2026-08-03 · 3 sets"], and six more]      from the oldest on
+ *   ["lab", "Recent"]
+ *   ["day", day, "Today", "3 sets · 90 reps · 2,700 kg", ["Série E"], 0]      a day that is closed
+ *   ["day", day, "Today", …, 1]                                              the one that is open, and under it
+ *   ["xhead", "Série E · Lower body"]                                        only where the day has several of them
+ *   ["ex", day, exercise, name, "3 sets · 30 reps", [bar, five more], "42.5 kg" or ""]
+ *   ["lab", "Weight changes"]
+ *   ["month", "December 2026"]
+ *   ["change", "wc" or "ex", day, exercise, name, "Today · Série E", "40 → 42.5 kg", "up", "down" or "flat", "+2.5"]
+ *   ["none", text, "Done", text] or ["none", text]                           in place of an empty list
+ *
+ * A bar is [height, title]: the height in hundredths as the classic app
+ * wrote it, null where a browser takes none, and "none" for two months with
+ * no sets. What stands on a row to be swiped aside is known by its address,
+ * so a row says which day and which exercise it is about.
+ *
+ * What the app does to the page after it has drawn it is to measure it: how
+ * high five weeks are, and where the newest one is. That has no numbers
+ * here, where nothing is laid out, and is all that `inPlace` may hold.
+ *
+ * tests/classic-harness.test.cjs reads the same from a real page, element by
+ * element, and the Kotlin tests make the same from what the core says.
+ */
+export function readHistory(html, inPlace = []) {
+  const what = 'the History screen';
+  if (/^\s*<div class="settings-wrap">/.test(html)) return readSettings(html, inPlace);
+  const read = new Reading(html, what);
+  read.must(HISTORY_START);
+  const head = read.must(H.head);
+  if (head.themeTitle !== 'Theme') throw new Error(`the theme button of History is called "${head.themeTitle}"`);
+  const page = [['head', head.title, head.theme, head.gear]];
+
+  const nothing = read.may(H.nothing);
+  if (nothing) {
+    page.push(['nothing', nothing.first, nothing.before, nothing.word, nothing.after]);
+    read.must(H.close);
+    read.end();
+    if (inPlace.length) throw new Error(`${what} was changed in place with nothing on it: ${JSON.stringify(inPlace)}`);
+    return page;
+  }
+
+  const t = read.must(H.tiles);
+  const weights = !!t.on;
+  if (weights !== (t.pressed === 'true') || weights !== !!t.open) throw new Error(`the tile for the weight changes does not hang together: ${html.slice(0, 2000)}`);
+  page.push(['tile', t.added, t.addedOf, weights ? 1 : 0], ['tile', t.streak, t.streakOf], ['tile', t.sessions, t.sessionsOf]);
+
+  const heat = read.must(H.heat);
+  page.push(['heat', heat.since, heat.less, heat.more, ...[...heat.heads.matchAll(/<span>([^<]*)<\/span>/g)].map(m => m[1])]);
+  for (let week; (week = read.may(H.week));) {
+    const row = ['week', week.label];
+    for (let i = 0; i < 7; i++) {
+      const c = read.must(H.cell);
+      row.push([Number(c.level), c.future ? 1 : 0, c.title]);
+    }
+    page.push(row);
+  }
+  read.must(H.heatEnd);
+
+  /** A row that can be swiped aside: what it is about, and what `inner` reads in it. */
+  const swiped = inner => {
+    const s = read.must(H.swipe);
+    if (s.target !== s.del || s.says !== 'Delete') throw new Error(`a row of History does not hang together: ${s.target}, ${s.del}, ${s.says}`);
+    inner(targetParts(s.target));
+    read.must(H.swipeEnd);
+  };
+  const day = (d, open) => page.push(['day', d.day, d.label, d.meta, [...d.chips.matchAll(H_CHIP)].map(m => m[1]), open ? 1 : 0]);
+
+  page.push(['lab', read.must(H.lab).text]);
+  if (weights) {
+    for (let month; (month = read.may(H.month));) {
+      page.push(['month', month.title]);
+      while (!read.may(H.close)) {
+        swiped(([kind, d, ex]) => {
+          if (kind === 'day') throw new Error('a weight change that would delete a day');
+          const c = read.must(H.change);
+          page.push(['change', kind, d, ex, c.name, c.line, c.change, c.way, c.delta]);
+        });
+      }
+    }
+  } else if (read.may(H.list)) {
+    while (!read.may(H.close)) {
+      if (!read.may(H.open)) {
+        swiped(([kind, d]) => {
+          const row = read.must(H.day);
+          if (kind !== 'day' || row.day !== d || row.head || row.open || !row.more) throw new Error(`a closed day of History does not hang together: ${JSON.stringify(row)}`);
+          day(row, false);
+        });
+        continue;
+      }
+      const row = read.must(H.day);
+      if (!row.head || !row.open || row.more) throw new Error(`the open day of History does not hang together: ${JSON.stringify(row)}`);
+      day(row, true);
+      while (!read.may(H.close)) {
+        const label = read.may(H.xhead);
+        if (label) { page.push(['xhead', label.label]); continue; }
+        swiped(([kind, d, ex]) => {
+          const x = read.must(H.ex);
+          if (kind !== 'ex' || x.row !== `${d}|${ex}` || d !== row.day) throw new Error(`an exercise of a day does not hang together: ${d}, ${ex}, ${x.row}`);
+          const bars = [...x.bars.matchAll(H_BAR)].map(([, none, height, title]) => [none ? 'none' : takenWidth(height), title]);
+          if (bars.length !== 6) throw new Error(`the bars of an exercise are not read: ${x.bars}`);
+          page.push(['ex', d, ex, x.name, x.detail, bars, x.kg ?? '']);
+        });
+      }
+    }
+  }
+  const none = read.may(H.none);
+  if (none) page.push(none.word === undefined ? ['none', none.before] : ['none', none.before, none.word, none.after]);
+  read.must(H.close);
+  read.end();
+
+  // The stand-in page finds a square to measure on every page, also where a first day that is no day leaves no week. A
+  // browser finds none there and measures nothing, and neither can be seen.
+  const measured = inPlace.map(([part, key]) => `${part} ${key}`).join(', ');
+  if (measured !== '.heat-scroll i.getBoundingClientRect (), .heat-scroll.style maxHeight, .heat-scroll scrollTop') throw new Error(`${what} was changed in place in a way this does not read: ${measured}`);
+  return page;
+}
+
+// The pieces of Settings, as renderGear, dataRow, syncCardHTML and deviceListHTML of js/app.js write them.
+const SET_BUTTON = `<button class="pill (?:accent|ghost)" data-act="(?<act>[\\w-]+)"(?: aria-expanded="(?<open>true|false)")?>(?:\\s*${SHAPES})?(?<text>[^<]*)</button>`;
+const SET_FINE = '<p class="sync-fine">(?<text>[^<]*)</p>';
+const N = {
+  head: piece('<div class="settings-wrap">', '<div class="h-head back">', `<button class="iconbtn" data-act="h-back" aria-label="(?<back>[^"]*)">${SHAPES}</button>`, '<h2 class="set-title">(?<title>[^<]*)</h2>', '</div>'),
+  lab: piece('<h3 class="set-lab">(?<text>[^<]*)</h3>'),
+  sync: piece('<div class="set-card sync">'),
+  // Not connected: how to, and a field for what it takes.
+  steps: piece('<ol class="sync-steps">'),
+  step: piece('<li><i>(?<n>\\d+)</i><span>(?<text>(?:[^<]|</?b>)*)</span></li>'),
+  stepsEnd: piece('</ol>'),
+  form: piece('<div class="sync-form">', '<input id="syncToken" type="password" placeholder="(?<asks>[^"]*)" autocomplete="off" spellcheck="false">', SET_BUTTON, '</div>', SET_FINE.replace('<text>', '<fine>')),
+  // Connected: when, with whom, and through what.
+  stat: piece('<div class="sync-stat">', '<i class="dot" aria-hidden="true"></i>', '<b>(?<text>[^<]*)</b>'),
+  devices: piece('<span class="sync-devices" title="(?<title>[^"]*)">', '(?<names>[^<]*)</span>'),
+  note: piece('<p class="sync-note">(?<before>[^<]*)<code>(?<gist>[^<]*)</code>(?<after>[^<]*)</p>'),
+  buttons: piece('<div class="sync-btns">'),
+  button: piece(SET_BUTTON),
+  code: piece('<div class="sync-code">', SET_FINE, '<div class="code-out" id="setupCode">(?<code>[^<]*)</div>'),
+  fine: piece(SET_FINE),
+  close: piece('</div>'),
+  card: piece('<div class="set-card">'),
+  row: piece(`<button class="set-row" data-act="(?<act>[\\w-]+)">`, `<span class="set-ico (?<ico>danger)?">${SHAPES}</span>`,
+    '<span class="set-text"><b class="(?<bold>danger)?">(?<title>[^<]*)</b><small>(?<help>[^<]*)</small></span>', '(?:<span class="set-val">(?<value>[^<]*)</span>)?', '</button>'),
+  themes: piece('<div class="setseg" role="group" aria-label="(?<of>[^"]*)">'),
+  theme: piece('<button class="(?<on>on)?" data-act="theme-set" data-theme="(?<theme>\\w+)"\\s+aria-pressed="(?<pressed>true|false)">(?<name>[^<]*)</button>'),
+  // The build that runs is another one in v2, and so is what is said of it. It is read, so that a change to it is not passed over.
+  version: piece('<div class="set-row static" id="verRow">', '<span class="set-text"><b>Version <span class="tnum" id="appVer">…</span></b><small id="verSub">Checking…</small></span>',
+    '<button class="ghostpill" data-act="update">Check</button>', '</div>'),
+  report: piece('<div class="verline diag" id="layoutDiag" hidden>[^<]*</div>', '<input type="file" id="importFile" accept="application/json" hidden>'),
+};
+const SET_THEMES = ['auto', 'light', 'dark'];
+
+/** A text as a browser shows it: any white space is one blank. */
+const oneLine = text => text.replace(/\s+/g, ' ');
+
+/**
+ * Everything that stands in Settings, in the order it stands there:
+ *
+ *   ["settings", "Back", "Settings"]          what the way back is called, and the title
+ *   ["lab", "Sync"]
+ *
+ * with no gist to sync with:
+ *
+ *   ["step", "1", "Already synced elsewhere? ", "Copy setup code", " there, …"]      plain and bold in turn
+ *   ["field", "Setup code or ghp_… token"]    ["button", "sync-connect", "Connect"]    ["fine", text]
+ *
+ * and with one:
+ *
+ *   ["synced", "Synced 3 min ago"]
+ *   ["devices", "iPhone · Mac", "iPhone · just now · this device\nMac · 3 h ago"]     only where there are some
+ *   ["note", "Secret gist ", "g1a2b3c", " — your history only, no servers, no account."]
+ *   ["button", "sync-now", "Sync now"]    ["button", "sync-code", "Setup code", 0]    ["button", "sync-off", "Disconnect"]
+ *   ["code", text, code]    ["button", "sync-code-copy", "Copy"]                      only while it is shown, and then the 0 is a 1
+ *   ["fine", text]
+ *
+ * and then:
+ *
+ *   ["lab", "Your data"]
+ *   ["row", "export", "Export", "JSON of every set, hold and weight change", "1,234 sets", 0]      1: it deletes, and is red
+ *   ["lab", "Appearance"]
+ *   ["themes", "Theme", ["auto", "Auto", 1], ["light", "Light", 0], ["dark", "Dark", 0]]           1: the chosen one
+ *   ["lab", "About"]
+ *
+ * What stands under "About" is read and left out: it speaks of the build
+ * that runs, which v2 does in words of its own.
+ */
+function readSettings(html, inPlace) {
+  const what = 'Settings';
+  if (inPlace.length) throw new Error(`${what} were changed in place: ${JSON.stringify(inPlace)}`);
+  const read = new Reading(html, what);
+  const head = read.must(N.head);
+  const page = [['settings', head.back, head.title]];
+  const button = g => page.push(['button', g.act, oneLine(g.text).trim(), ...(g.open ? [g.open === 'true' ? 1 : 0] : [])]);
+  const lab = () => page.push(['lab', read.must(N.lab).text]);
+  const row = g => {
+    if (!!g.ico !== !!g.bold) throw new Error(`a row of ${what} is red by half: ${g.act}`);
+    page.push(['row', g.act, g.title, g.help, g.value ?? '', g.ico ? 1 : 0]);
+  };
+
+  lab();
+  read.must(N.sync);
+  if (read.may(N.steps)) {
+    for (let g = read.must(N.step); g; g = read.may(N.step)) page.push(['step', g.n, ...oneLine(g.text).split(/<\/?b>/)]);
+    read.must(N.stepsEnd);
+    const form = read.must(N.form);
+    page.push(['field', form.asks]);
+    button(form);
+    page.push(['fine', oneLine(form.fine)]);
+  } else {
+    page.push(['synced', read.must(N.stat).text]);
+    const devices = read.may(N.devices);
+    if (devices) page.push(['devices', oneLine(devices.names), devices.title.replaceAll('&quot;', '"')]);
+    read.must(N.close);
+    const note = read.must(N.note);
+    page.push(['note', oneLine(note.before), note.gist, oneLine(note.after)]);
+    read.must(N.buttons);
+    for (let g = read.must(N.button); g; g = read.may(N.button)) button(g);
+    read.must(N.close);
+    const code = read.may(N.code);
+    if (code) {
+      page.push(['code', oneLine(code.text), code.code]);
+      read.must(N.buttons);
+      button(read.must(N.button));
+      read.must(N.close);
+      read.must(N.close);
+    }
+    page.push(['fine', oneLine(read.must(N.fine).text)]);
+  }
+  read.must(N.close);
+
+  lab();
+  read.must(N.card);
+  for (let g = read.must(N.row); g; g = read.may(N.row)) row(g);
+  read.must(N.close);
+
+  lab();
+  const themes = ['themes', read.must(N.themes).of];
+  for (const theme of SET_THEMES) {
+    const g = read.must(N.theme);
+    if (g.theme !== theme || !!g.on !== (g.pressed === 'true')) throw new Error(`the themes in ${what} are not the three that are known, or one is marked by half: ${JSON.stringify(g)}`);
+    themes.push([g.theme, g.name, g.on ? 1 : 0]);
+  }
+  page.push(themes);
+  read.must(N.close);
+
+  lab();
+  read.must(N.card);
+  read.must(N.version);
+  const other = read.must(N.row);
+  if (other.act !== 'open-v2') throw new Error(`under "About" stands a row that this does not know: ${other.act}`);
+  read.must(N.close);
+  read.must(N.report);
+  read.must(N.close);
+  read.end();
+  return page;
+}
+const HISTORY_START = piece('<div class="history-wrap">');
+
+// The pieces of an exercise's sheet, as renderSheet, sheetStats, setsLine and sheetBars of js/app.js write them.
+const SHEET = {
+  head: piece('<div class="sh-card" role="dialog" aria-modal="true" aria-label="(?<says>[^"]*)">',
+    '<div class="sh-fig">', '<span class="sh-chip">(?<chip>[^<]*)</span>', `<button class="sh-close" data-sh="close" aria-label="(?<close>[^"]*)">${DRAWING}</button>`, '<img src="(?<img>[^"]*)" alt="">', '</div>',
+    '<div class="sh-body">', '<div>', '<div class="sh-name">(?<name>[^<]*)</div>', '<div class="sh-subname">(?<sub>[^<]*)</div>', '</div>'),
+  stats: piece('<div class="sh-stats">(?<stats>(?:<span><b>[^<]*</b><small>[^<]*</small></span>)+)</div>'),
+  sets: piece('<p class="sh-sets">(?<logged>Logged )<b>(?<each>[^<]*)</b>(?<unit> reps)?(?: at <b>(?<weight>[^<]*)</b>)? — (?<times>[^<]*)</p>'),
+  bars: piece('<div class="sh-bars">'),
+  bar: piece('<div class="sh-col(?<now> now)?" title="(?<title>[^"]*)">', '<span class="sh-val">(?<value>[^<]*)</span>',
+    '<span class="sh-track"><i (?:class="(?<none>none)"|style="height:(?<height>[^%"]*)%")></i></span>', '<span class="sh-mon">(?<month>[^<]*)</span>', '</div>'),
+  acts: piece('<div class="sh-acts">', `<button class="sh-open" data-sh="open">(?<open>[^<]*) ${DRAWING}</button>`, `<button class="sh-bin" data-sh="del" aria-label="(?<bin>[^"]*)">${DRAWING}</button>`, '</div>'),
+};
+
+/**
+ * Everything that stands on the sheet of an exercise:
+ *
+ *   ["card", name, "Série G · 2d ago", "img/gen/barbell-curl.webp", "Rosca direta · Back & biceps", "Close"]
+ *   ["total", "3×", "sets"]  ["total", "90", "reps"]  ["total", "3,600", "kg total"]
+ *   ["sets", "Logged ", "30 · 30 · 30", " reps" or "", "40 kg" or "", "9:12, 9:19"]
+ *   ["bar", "Dec", "40" or "·", its height, null or "none", 1 for the newest, "Nov–Dec · 40 kg"]      six of them, or none at all
+ *   ["acts", "Open exercise", "Delete these sets"]
+ *
+ * The height of a bar is as on the History screen. tests/classic-harness.test.cjs
+ * reads the same from a real page, and the Kotlin tests make it from what the core says.
+ */
+export function readSheet(html) {
+  const read = new Reading(html, 'the sheet of an exercise');
+  const c = read.must(SHEET.head);
+  if (c.says !== c.name) throw new Error(`the sheet of "${c.name}" is called "${c.says}"`);
+  const page = [['card', c.name, c.chip, c.img, c.sub, c.close]];
+  for (const [, value, label] of read.must(SHEET.stats).stats.matchAll(/<b>([^<]*)<\/b><small>([^<]*)<\/small>/g)) page.push(['total', value, label]);
+  const s = read.must(SHEET.sets);
+  page.push(['sets', s.logged, s.each, s.unit ?? '', s.weight ?? '', s.times]);
+  if (read.may(SHEET.bars)) {
+    for (let i = 0; i < 6; i++) {
+      const b = read.must(SHEET.bar);
+      page.push(['bar', b.month, b.value, b.none ? 'none' : takenWidth(b.height), b.now ? 1 : 0, b.title]);
+    }
+    read.must(H.close);
+  }
+  const acts = read.must(SHEET.acts);
+  page.push(['acts', acts.open, acts.bin]);
+  read.must(H.close);
+  read.must(H.close);
+  read.end();
+  return page;
+}
+
 // The three tabs, as index.html has them.
 const BAR_TAB = /<button data-tab="(?<id>\w+)"(?: class="on")? aria-label="(?<says>[^"]*)">\s*<svg [^>]*>[\s\S]*?<\/svg>\s*<span>(?<label>[^<]*)<\/span>\s*<\/button>/g;
 
@@ -1801,7 +2398,9 @@ async function gridStep(rec, r, env) {
 
 /** A finger moves the page, on whichever screen is showing. */
 async function scrollStep(rec, r) {
-  const y = r.weighted([[2, 0], [10, r.between(1, 9000)], [1, r.between(1, 9000) + (rec.wholePixels ? 0 : 0.5)]]);
+  const wanted = r.weighted([[2, 0], [10, r.between(1, 9000)], [1, r.between(1, 9000) + (rec.wholePixels ? 0 : 0.5)]]);
+  // A browser says nothing of a scroll that leaves the page where it stands.
+  const y = wanted !== rec.w.scrollY ? wanted : wanted === 0 ? 300 : 0;
   await rec.step({ op: 'scroll', y }, async () => {
     // For 140 ms after it has put a view back where it was, the classic app takes no note of a scroll:
     // a guard for a page that is still being laid out. The cases wait that out.
@@ -1810,11 +2409,18 @@ async function scrollStep(rec, r) {
   });
 }
 
-/** The button in the first bar. What the toast says is what the theme is now. */
+/** The button in the first bar, and in the head of the History screen. What the toast says is what the theme is now. */
 async function themeButton(rec) {
+  await lostTap(rec);
   await rec.step({ op: 'theme' }, () => {
     const doc = rec.w.page.document;
-    const toast = said(rec, () => rec.w.page.fire(doc, 'click', click(doc, { '[data-act="theme"]': {} }), ['app']));
+    const view = rec.viewEl();
+    const toast = said(rec, () => {
+      // The screen hears of the tap before the page does: a row of History that lies aside goes back at it.
+      const tap = click(view, { '[data-act="theme"]': {}, 'button[data-act]': { dataset: { act: 'theme' } } });
+      rec.w.page.fire(view, 'click', tap);
+      if (!tap.stopped) rec.w.page.fire(doc, 'click', tap, ['app']);
+    });
     if (!toast.startsWith('Theme: ')) throw new Error(`the theme button said "${toast}"`);
     return toast.slice('Theme: '.length);
   });
@@ -2657,6 +3263,981 @@ async function routineCase(classic, r, env, id, options) {
   return rec.finish();
 }
 
+// ————— family L: the History screen —————
+
+// A day as only an edited backup file could hold it, or a device whose calendar stood wrong. The classic app takes
+// a day apart at its hyphens and hands the three numbers to JavaScript's calendar, which counts on from a month or a
+// day that does not exist, and takes a year below 100 for one of the last century.
+const ODD_DAYS = [
+  'x', '', '2026-13-45', '2025-02-30', '2026-7-4', '2026-07', '2026--07', '2026-1e1-5', ' 2026-07-04', '2026-07-04T10', '2026-07-4.7',
+  'Infinity-1-1', '275760-09-12', '275760-09-14', '2031-05-05', '20260704', '2026-00-10', '2026-07-00', '2026-07-32', '2026-12-25-9', 'today',
+];
+// Days so long ago that the heat map has thousands of weeks. Rare, because each of its squares is read and compared.
+const ANCIENT_DAYS = ['0-1-1', '99-12-31', '1999-12-31', '1970-01-01'];
+
+// What a set can hold that the app never writes. Sums and ranges are JavaScript's: a text is joined on in one place and counted in the next.
+const ODD_SETS = {
+  v: ['12', ' 7', '1e1', 'many', '', null, true, [8], [1, 2], {}, 0, -3, 2.5, 0.1, 1e21, 123456.789, undefined],
+  w: ['42.5', ' 40 ', 'heavy', true, [40], {}, 0.1 + 0.2, -5, 1e6, 1234.5678, '0', '', 0.04],
+  mode: ['weird', undefined, null, 'Reps', '', 'time'],
+  ex: [7, null, undefined, 'x|y'],
+};
+
+/** The groups of the catalog that a session is made of: the séries of the gym, the blocks of stretching, and calisthenics. */
+function groupsOf(env) {
+  if (!env.groups) {
+    const by = new Map();
+    for (const e of env.data.EXERCISES) {
+      const key = `${e.cat}:${e.group ?? ''}`;
+      if (!by.has(key)) by.set(key, []);
+      by.get(key).push(e);
+    }
+    env.groups = [...by.values()];
+  }
+  return env.groups;
+}
+
+/**
+ * The log of somebody who trains, with one session for each number of days
+ * ago in `back`: a série or two, or blocks of stretching, a few sets of
+ * each exercise, and weights that climb. Some of the new weights were set
+ * by hand first, which leaves a record of its own. Gives { log, wlog }.
+ */
+function someSessions(r, env, back) {
+  const log = [];
+  const wlog = [];
+  const weighs = {};
+  const groups = groupsOf(env);
+  // Most people have a few séries that they come back to.
+  const own = r.shuffle(groups).slice(0, r.between(2, 5));
+  for (const days of [...back].sort((a, b) => b - a)) {
+    let t = env.now - days * DAY - r.weighted([[3, r.int(3 * 3600000)], [1, r.int(20 * 3600000)]]);
+    const d = someDay(r, env, t);
+    const start = log.length;
+    for (const group of r.shuffle(own).slice(0, r.weighted([[6, 1], [3, 2], [1, 3]]))) {
+      const chosen = r.shuffle(group).slice(0, r.between(1, 4));
+      // Now and then one of them is come back to at the end.
+      if (r.chance(0.12)) chosen.push(chosen[0]);
+      for (const info of chosen) {
+        const mode = r.chance(0.93) ? info.mode : r.pick(['reps', 'time']);
+        const v = mode === 'reps' ? r.weighted([[3, info.mode === 'reps' ? info.target : 10], [2, r.between(3, 20)]]) : r.pick([30, 45, 60, 60, 90, 3600]);
+        const e = { ex: info.id, mode, v };
+        if (info.weight !== undefined && r.chance(0.95)) {
+          const from = weighs[info.id] ?? info.weight;
+          const to = r.chance(0.3) ? Math.max(0, from + r.pick([-5, -1, 0.5, 1, 1, 2.5, 2.5, 5])) : from;
+          if (to !== from && r.chance(0.5)) wlog.push({ t: t - 1000, d, ex: info.id, from, to });
+          weighs[info.id] = to;
+          if (to) e.w = to;
+        }
+        const sets = r.weighted([[6, info.sets ?? 3], [2, 1], [2, r.between(1, 4)]]);
+        // One tap logs all the sets of an exercise at once. Some people log each as it is done.
+        const apart = r.chance(0.2) ? r.between(50000, 200000) : 1;
+        for (let i = 0; i < sets; i++) {
+          const one = { t: t + i * apart, d, ...e };
+          // Now and then the sets of an exercise are not alike.
+          if (r.chance(0.08)) one.v += r.pick([-2, -1, 1, 2]);
+          if (one.w && r.chance(0.04)) one.w += r.pick([-2.5, 2.5]);
+          if (r.chance(0.015)) Object.assign(one, one.mode === 'reps' ? { mode: 'time', v: r.pick([30, 45, 60]) } : { mode: 'reps', v: r.pick([8, 10, 12]) });
+          log.push(one);
+        }
+        t += (sets - 1) * apart + r.between(60000, 600000);
+      }
+    }
+    // The heat map changes its shade after 11 sets and after 23.
+    if (r.chance(0.12) && log.length > start) {
+      const wanted = r.pick([11, 12, 23, 24]);
+      while (log.length - start < wanted) log.push({ ...log[log.length - 1], t: log[log.length - 1].t + 1 });
+      log.length = start + wanted;
+    }
+  }
+  log.sort((a, b) => a.t - b.t);
+  wlog.sort((a, b) => a.t - b.t);
+  return { log, wlog };
+}
+
+/** Some numbers of days ago, each once: `n` of them within the last `most`. */
+function someDaysAgo(r, n, most) {
+  const out = new Set();
+  for (let i = 0; i < n; i++) out.add(r.between(0, most));
+  return [...out];
+}
+
+/** What a case of the History screen finds stored: { log, wlog, deleted }, or null to leave it as it came (initialState). */
+function someHistoryState(r, env) {
+  const how = r.weighted([[30, 'weeks'], [16, 'months'], [6, 'years'], [12, 'few'], [8, 'weights'], [5, 'nothing'], [18, 'as it comes']]);
+  if (how === 'as it comes') return null;
+  let back = [];
+  if (how === 'weeks') {
+    // A row of days without a gap, up to today or yesterday, and both sides of the seven days that the third tile counts.
+    const from = r.pick([0, 0, 1, 1, 2]);
+    back = [...Array.from({ length: r.between(0, 8) }, (_, i) => from + i), ...someDaysAgo(r, r.between(2, 9), 60), ...(r.chance(0.5) ? [6, 7] : [])];
+  } else if (how === 'months') back = someDaysAgo(r, r.between(10, 38), 250);
+  else if (how === 'years') back = someDaysAgo(r, r.between(35, 60), 900);
+  else if (how === 'few') back = someDaysAgo(r, r.between(1, 4), r.pick([3, 40, 400]));
+  // Another device logged on a day that has not begun here: further east, or with a clock that runs ahead.
+  if (back.length && r.chance(0.1)) back.push(...r.pick([[-1], [-1], [-2], [-1, -4], [-9]]));
+  const { log, wlog } = someSessions(r, env, [...new Set(back)]);
+  if (how === 'weights') wlog.push(...someWeightLog(r, env, r.between(1, 14)));
+  else if (how !== 'nothing' && r.chance(0.4)) wlog.push(...someWeightLog(r, env, r.between(1, 6)));
+  // A list in which every weight change was deleted again.
+  if (how === 'nothing' && r.chance(0.5)) wlog.push(...someWeightLog(r, env, 4).map(({ t, d, ex }) => ({ t, d, ex, deleted: true })));
+  // Several weights changed on one day: the heat map's other scale changes its shade after one and after three.
+  if (how !== 'nothing' && r.chance(0.35)) {
+    const t = env.now - r.int(30 * DAY);
+    const d = dayOf(env, t);
+    for (const ex of r.shuffle(env.gym).slice(0, r.pick([1, 2, 3, 4, 5]))) {
+      const from = someWeight(r, env.byId[ex]);
+      wlog.push({ t: t + wlog.length, d, ex, from, to: r.chance(0.1) ? from + 0.04 : from + r.pick([-5, -2.5, 1, 2.5, 7.25]) });
+    }
+  }
+  if (r.chance(0.22)) {
+    // What only an edited backup file could hold, in a few places.
+    for (let i = r.between(1, 5); i > 0; i--) {
+      const list = wlog.length && r.chance(0.3) ? wlog : log;
+      if (!list.length) break;
+      const e = r.pick(list);
+      if (r.chance(0.35)) {
+        const day = r.chance(0.02) ? r.pick(ANCIENT_DAYS) : r.pick(ODD_DAYS);
+        // A whole day of it, or one entry.
+        for (const x of r.chance(0.5) ? list.filter(o => o.d === e.d) : [e]) x.d = day;
+      } else if (list === wlog) {
+        e[r.pick(['from', 'to'])] = r.pick([...ODD_SETS.w, null, undefined]);
+      } else {
+        const what = r.weighted([[4, 'v'], [4, 'w'], [2, 'mode'], [1, 'ex']]);
+        const value = r.pick(ODD_SETS[what]);
+        for (const x of r.chance(0.5) ? list.filter(o => o.d === e.d && o.ex === e.ex) : [e]) x[what] = value;
+      }
+    }
+  }
+  wlog.sort((a, b) => a.t - b.t);
+  return { log, wlog, deleted: someDeleted(r, env, log) };
+}
+
+/** The address of a thing that can be deleted, unless the classic app could not find it by that address: its parts are held apart by colons. */
+const nameable = e => typeof e.d === 'string' && typeof e.ex === 'string' && !e.d.includes(':') && !e.ex.includes(':');
+
+/** Everything that can be tapped on the History screen, read from the HTML the classic app drew. */
+function historyButtons(rec) {
+  if (rec.inside.state.tab !== 'history') return { days: [], deletes: [], rows: [], acts: [] };
+  const html = String(rec.viewEl().innerHTML);
+  const every = pattern => [...html.matchAll(pattern)].map(m => m[1]);
+  return { days: every(/ data-day="([^"]*)"/g), deletes: every(/ data-del="([^"]*)"/g), rows: every(/ data-xrow="([^"]*)"/g), acts: every(/<button\b[^>]* data-act="([\w-]+)"/g) };
+}
+
+/** The rows of the History screen that can be pulled aside, from the top: [the address of what each is about, how many with the same one stand above it]. */
+const swipeable = deletes => deletes.map((address, i) => [address, deletes.slice(0, i).filter(a => a === address).length]);
+
+/** What the classic app finds under a tap on a row that can be pulled aside: its day, its exercise, or nothing in the list of weight changes. */
+function onRow(rec, address) {
+  const [kind, d, ex] = address.split(':');
+  if (kind === 'day') return { '[data-day]': { dataset: { day: d } } };
+  return historyButtons(rec).rows.includes(`${d}|${ex}`) ? { '[data-xrow]': { dataset: { xrow: `${d}|${ex}` } } } : {};
+}
+
+/**
+ * The tap that the classic app swallows. It takes the first click after a
+ * pull for the one that a browser sends when a mouse lets go of the row. A
+ * finger that has pulled sends none (tests/chromium-touch.cjs), so what is
+ * swallowed then is the next tap on the screen, wherever it lands: on the
+ * delete button that the pull has just uncovered, more often than not. v2
+ * swallows none, and is told of none.
+ */
+async function lostTap(rec) {
+  if (!rec.inside.swipeJustDragged) return;
+  const aside = rec.rowAside();
+  const op = { op: 'h', act: 'lost', ...(aside ? { target: aside[0], nth: aside[1] } : {}) };
+  await rec.step(op, () => {
+    const view = rec.viewEl();
+    // On the delete button, or where no row lies aside, on the first tile. Any other tap would do something as well, if it were taken.
+    rec.w.page.fire(view, 'click', aside
+      ? click(view, { '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: aside[0] } } }, rec.w.page.rows.at(aside[0], aside[1]).row)
+      : click(view, { 'button[data-act]': { dataset: { act: 'weights' } } }));
+    if (rec.inside.swipeJustDragged) throw new Error('a tap after a pull was not swallowed');
+  });
+}
+
+/**
+ * A finger or a mouse pulls at a row of the History screen. It comes down at
+ * `from`, goes along `path`, and lifts ("up"), or the browser takes it away
+ * ("cancel"), as it does with a finger that turns out to be scrolling. On the
+ * way the screen can be drawn again ("draw"), as when a sync brings
+ * something. The answer says which row lay aside, and how far, after each of
+ * these.
+ */
+async function pullRow(rec, [address, nth], { by, from, path, end }) {
+  const op = { op: 'h', act: 'swipe', target: address, nth, by, from, path, end };
+  return rec.step(op, () => {
+    if (historyButtons(rec).deletes.filter(a => a === address).length <= nth) { op.absent = true; return undefined; }
+    const view = rec.viewEl();
+    const { row, body } = rec.w.page.rows.at(address, nth);
+    const under = onRow(rec, address);
+    const stood = [];
+    const hears = (type, [x, y]) => {
+      rec.w.page.fire(view, type, { type, target: { closest: selector => (selector === '.swipe-body' ? body : null), row }, clientX: x, clientY: y });
+      stood.push(rec.rowAside());
+    };
+    hears('pointerdown', from);
+    let at = from;
+    for (const p of path) {
+      if (p === 'draw') {
+        rec.inside.renderHistory();
+        stood.push(rec.rowAside());
+      } else hears('pointermove', at = p);
+    }
+    hears(end === 'up' ? 'pointerup' : 'pointercancel', at);
+    // The mouse lets go, and the browser sends its click, which the classic app swallows.
+    if (by === 'mouse') rec.w.page.fire(view, 'click', click(view, under, row));
+    // The check in a browser asks whether the page still waits for a click.
+    if (rec.verbose) op.waits = rec.inside.swipeJustDragged ? 1 : 0;
+    return JSON.stringify(stood);
+  });
+}
+
+/**
+ * What a finger or a mouse does to a row: { by, from, path, end } for
+ * pullRow. Places are as a browser says them, in single precision for a
+ * finger and whole pixels for a mouse.
+ *
+ * @param aside the row lies aside already. It is not let go a little further to
+ *   the right then: the classic app takes it back there, and v2 leaves it.
+ */
+function somePull(r, aside) {
+  const kind = r.weighted(aside
+    ? [[6, 'left'], [3, 'far'], [2, 'back'], [1.5, 'scroll'], [1, 'still']]
+    : [[10, 'far'], [3, 'short'], [1, 'left'], [2, 'back'], [1.5, 'scroll'], [1.5, 'slanted'], [1, 'even'], [1, 'still']]);
+  // Up or down first, and hardly at all, are a finger's: a mouse that lets go there has tapped the row.
+  const by = kind === 'scroll' || kind === 'still' || r.chance(0.65) ? 'finger' : 'mouse';
+  const n = by === 'finger' ? Math.fround : Math.round;
+  const from = [n(r.between(440, 1200) / 4), n(r.between(1600, 2800) / 4)];
+  // How far from there the finger goes, point by point: [to the right, down].
+  const way = [];
+  const wobble = () => r.float() * 16 - 8;
+  const sign = () => r.pick([-1, 1]);
+  const go = (dx, dy = wobble()) => { way.push([dx, dy]); };
+  const towards = (dx, most = 3) => {
+    const [x] = way[way.length - 1] ?? [0];
+    for (let i = r.between(0, most), k = i; k > 0; k--) go(x + (dx - x) * (1 - k / (i + 1)));
+    go(dx);
+  };
+  if (r.chance(0.3)) go(r.float() * 7);
+  if (kind === 'far') towards(r.weighted([[aside ? 0 : 1, 34.25], [1, 35], [1, 76], [1, 90], [6, 36 + r.float() * 100]]));
+  if (kind === 'short') towards(r.weighted([[1, 8], [1, 34], [1, 33.75], [4, 8 + r.float() * 26]]));
+  if (kind === 'left') towards(-r.weighted([[1, 8], [5, 8 + r.float() * 80]]));
+  if (kind === 'back') {
+    towards(40 + r.float() * 90);
+    towards(aside ? r.pick([-1, -20, 36, 60]) : r.pick([34, 20, 0, -15, 40]));
+  }
+  if (kind === 'slanted' || kind === 'even') {
+    const dx = sign() * r.between(11, 30);
+    go(dx, sign() * (kind === 'even' ? Math.abs(dx) : r.between(10, Math.abs(dx) - 1) + (by === 'finger' ? r.float() : 0)));
+    towards(r.pick([-20, 20, 50, 80]));
+  }
+  if (kind === 'scroll') {
+    const dy = r.pick([10.25, 11, 14, 40]);
+    go(r.pick([0, 5, 7.75, 10, dy - 0.25]) * sign(), dy * sign());
+    towards(60);
+  }
+  if (kind === 'still') for (let i = r.between(0, 3); i > 0; i--) go(sign() * r.pick([0, 3, 7.75, r.float() * 7.9]), sign() * r.pick([0, 4, 10, r.float() * 10]));
+  const path = way.map(([dx, dy]) => [n(from[0] + dx), n(from[1] + dy)]);
+  if (by === 'finger' && r.chance(0.06)) path.splice(r.between(0, path.length), 0, 'draw');
+  const taken = kind === 'scroll' || kind === 'still' || (by === 'finger' && r.chance(0.12));
+  return { by, from, path, end: taken ? 'cancel' : 'up' };
+}
+
+/** The sheet of an exercise lies over the screen. */
+const sheetShowing = rec => rec.sheetEl().hidden === false;
+
+/**
+ * A tap on the History screen: on a day ("day"), on the tile for the weight
+ * changes ("weights"), on the gear ("gear"), on Settings' way back ("back"),
+ * on an exercise of the open day ("row"), on the button that a row shows
+ * while it lies aside ("del"), or where there is no button ("beside"), which
+ * can be on a row all the same, in the list of weight changes. Whether it is
+ * there is asked at the moment of the tap. If it is not, the step is marked
+ * absent and nothing is sent.
+ *
+ * @param address what is tapped: a day, an exercise of a day, or a row
+ * @param nth how many rows with that address stand above the one that is meant
+ */
+async function tapHistory(rec, act, address, nth = 0) {
+  await lostTap(rec);
+  const op = { op: 'h', act };
+  if (act === 'day') op.d = address;
+  if (act === 'row') op.r = address;
+  if (act === 'del' || (act === 'beside' && address)) { op.target = address; op.nth = nth; }
+  if (act === 'del') rec.w.page.lastUndo = null;
+  const done = await rec.step(op, async () => {
+    // The gear and the way back put the page to its top. For 140 ms after a tab has put it where it was left, the
+    // classic app would put it there again: the cases wait that out, as they do before a scroll.
+    if ((act === 'gear' || act === 'back') && rec.inside.restoringScroll) await rec.w.advance(141);
+    const { days, deletes, rows, acts } = historyButtons(rec);
+    const view = rec.viewEl();
+    // The row that the tap is on, for one that can be pulled aside. The head of the open day cannot.
+    const row = target => (deletes.filter(a => a === target).length > nth ? rec.w.page.rows.at(target, nth).row : null);
+    const lies = rec.rowAside();
+    const tap = (hits, on = null) => {
+      const stood = rec.w.scrollY;
+      rec.w.page.fire(view, 'click', click(view, hits, on));
+      // A page that is put somewhere else hears of it, as it does when a finger has moved it.
+      if (rec.w.scrollY !== stood) rec.w.scroll(rec.w.scrollY);
+    };
+    if (act === 'day' && days.includes(address)) tap({ '[data-day]': { dataset: { day: address } } }, row(`day:${address}`));
+    else if (act === 'row' && rows.includes(address)) tap({ '[data-xrow]': { dataset: { xrow: address } } }, row(`ex:${address.replace('|', ':')}`));
+    else if (act === 'del' && lies && lies[0] === address && lies[1] === nth) tap({ '.swipe-del': {}, '.swipe-del[data-del]': { dataset: { del: address } } }, row(address));
+    else if (act === 'beside' && (!address || (row(address) && !Object.keys(onRow(rec, address)).length))) tap({}, address ? row(address) : null);
+    else if (act === 'weights' && acts.includes('weights')) tap({ 'button[data-act]': { dataset: { act: 'weights' } } });
+    else if (act === 'gear' && acts.includes('gear')) tap({ 'button[data-act]': { dataset: { act: 'gear' } } });
+    else if (act === 'back' && acts.includes('h-back')) tap({ 'button[data-act]': { dataset: { act: 'h-back' } } });
+    else op.absent = true;
+  });
+  // A delete that removed something shows a toast with Undo, which stays until something else is said.
+  if (act === 'del' && done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+/**
+ * A tap on the sheet of an exercise: on its cross ("sclose"), beside its
+ * card ("sbeside"), on the card where there is no button ("scard"), on "Open
+ * exercise" ("sopen") or on its bin ("sdel").
+ */
+async function tapSheet(rec, act) {
+  const op = { op: 'h', act };
+  if (act === 'sdel') rec.w.page.lastUndo = null;
+  const done = await rec.step(op, () => {
+    if (!sheetShowing(rec)) { op.absent = true; return undefined; }
+    const el = rec.sheetEl();
+    const card = { '.sh-card': {} };
+    const button = sh => ({ ...card, '[data-sh]': { dataset: { sh } } });
+    const hits = { sclose: button('close'), sbeside: {}, scard: card, sopen: button('open'), sdel: button('del') }[act];
+    rec.w.page.fire(el, 'click', click(el, hits));
+    // The list the player was given, and where in it the player stands.
+    return act === 'sopen' ? `${rec.text(JSON.stringify(rec.inside.player.list))}@${rec.inside.player.idx}` : undefined;
+  });
+  if (act === 'sdel' && done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+/** One step while the sheet of an exercise lies over everything: a tap on it, Escape, or something that happens by itself. */
+async function sheetStep(rec, r, env) {
+  const { d, exId } = rec.inside.sheetFor;
+  const roll = r.float();
+  if (roll < 0.1) {
+    // Its sets go, or some are added, as by another device: the sheet says what it said.
+    const pred = { d, ex: exId };
+    if (r.chance(0.5)) return rec.step({ op: 'deleteEntries', ...pred }, () => rec.text(JSON.stringify(rec.store.deleteEntries(x => x.d === d && x.ex === exId))));
+    const info = env.byId[exId] ?? r.pick(r.pick(groupsOf(env)));
+    const entry = { ex: info.id, mode: info.mode, v: info.target };
+    return rec.step({ op: 'logSets', entry, n: 1 }, () => { rec.store.logSets(rec.w.value(JSON.stringify(entry)), 1); });
+  }
+  if (roll < 0.17) return passTime(rec, r);
+  if (roll < 0.25) return rec.step({ op: 'key', key: 'Escape' }, () => { rec.w.key('Escape'); });
+  // The classic app's player breaks on an exercise that is not in the catalog, also when it only comes to one on the way.
+  // And it breaks where nothing is left of the day.
+  const list = existing(rec, 'log').filter(e => e.d === d).map(e => e.ex);
+  const opens = list.length > 0 && list.every(id => typeof id === 'string' && env.byId[id]) && env.byId[exId];
+  return tapSheet(rec, r.weighted([[4, 'sclose'], [2, 'sbeside'], [0.8, 'scard'], [opens ? 4 : 0, 'sopen'], [2.5, 'sdel']]));
+}
+
+/** The Undo in the message at the foot, for the last thing that was deleted. */
+async function undoDelete(rec) {
+  const { from, run } = rec.undo;
+  rec.undo = null;
+  await rec.step({ op: 'undo', from }, () => { run(); });
+}
+
+/** One step while a row of the History screen lies aside, with its delete button uncovered. */
+async function rowStep(rec, r) {
+  const [address, nth] = rec.rowAside();
+  const { days, deletes, rows } = historyButtons(rec);
+  const others = swipeable(deletes).filter(([a, k]) => a !== address || k !== nth);
+  const kind = r.weighted([[26, 'del'], [3, 'itself'], [3, 'another'], [1, 'beside'], [3, 'pull'], [others.length ? 1.5 : 0, 'pull another'], [0.6, 'theme'], [1, 'scroll'], [0.4, 'gear']]);
+  if (kind === 'del') {
+    const done = await tapHistory(rec, 'del', address, nth);
+    if (rec.undo && r.chance(0.35)) return undoDelete(rec);
+    return done;
+  }
+  if (kind === 'itself') {
+    // The row goes back, and nothing opens.
+    const [what, d, ex] = address.split(':');
+    if (what === 'day') return tapHistory(rec, 'day', d);
+    if (rows.includes(`${d}|${ex}`)) return tapHistory(rec, 'row', `${d}|${ex}`);
+    return tapHistory(rec, 'beside', address, nth);
+  }
+  if (kind === 'another') {
+    // It goes back, and what was tapped does what it always does.
+    const plain = rows.filter(x => x.split('|').length === 2);
+    if (days.length) return plain.length && r.chance(0.5) ? tapHistory(rec, 'row', r.pick(plain)) : tapHistory(rec, 'day', r.pick(days));
+    return others.length && r.chance(0.6) ? tapHistory(rec, 'beside', ...r.pick(others)) : tapHistory(rec, 'weights');
+  }
+  if (kind === 'beside') return tapHistory(rec, 'beside');
+  if (kind === 'pull') return pullRow(rec, [address, nth], somePull(r, true));
+  if (kind === 'pull another') return pullRow(rec, r.pick(others), somePull(r, false));
+  if (kind === 'theme') return themeButton(rec);
+  if (kind === 'gear') return tapHistory(rec, 'gear');
+  return scrollStep(rec, r);
+}
+
+/** One step of a case on the History screen. */
+async function historyStep(rec, r, env) {
+  const i = rec.inside;
+  if (i.player.open) {
+    // Closed under the History tab the player draws History again, with the sets that were logged in it.
+    return r.chance(0.45) ? press(rec, { act: 'close' }) : playerStep(rec, r, env);
+  }
+  if (sheetShowing(rec)) return sheetStep(rec, r, env);
+  const roll = r.float();
+  if (rec.undo && r.chance(0.22)) return undoDelete(rec);
+  if (i.state.tab !== 'history') {
+    if (!rec.tabsShowing()) return rec.step({ op: 'r', act: 'exit' }, () => { rec.f.routine.exports.routineControl('exit'); });
+    if (roll < 0.72) return tab(rec, 'history');
+    if (roll < 0.8) return tab(rec, r.pick(['exercises', 'routine']));
+    if (roll < 0.87) return scrollStep(rec, r);
+    if (roll < 0.91) return r.chance(0.2) ? tapSheet(rec, 'sclose') : tapHistory(rec, r.pick(['weights', 'gear', 'back', 'day']), dayOf(env, rec.w.now));
+    return rec.gridShowing() ? gridStep(rec, r, env) : passTime(rec, r);
+  }
+
+  if (rec.rowAside() && r.chance(0.8)) return rowStep(rec, r);
+  if (roll < 0.05) return r.weighted(DATA_STEPS)(rec, r, env);
+  if (roll < 0.1) {
+    // Something is logged while the screen stands there, as by another device: it shows when the screen is drawn again.
+    const info = r.pick(r.pick(groupsOf(env)));
+    const entry = { ex: info.id, mode: info.mode, v: info.target };
+    if (info.weight !== undefined) entry.w = info.weight + r.pick([0, 0, 2.5, -2.5]);
+    await rec.step({ op: 'logSets', entry, n: info.sets ?? 3 }, () => { rec.store.logSets(rec.w.value(JSON.stringify(entry)), info.sets ?? 3); });
+    return r.chance(0.6) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.17) {
+    // Time goes by, often past midnight: what was "Today" is "Yesterday" once the screen is drawn again.
+    const ms = r.weighted([[4, r.between(1, 90000)], [3, r.between(1, 30) * 3600000], [2, r.between(1, 9) * DAY - r.int(DAY)], [1, r.between(10, 70) * DAY]]);
+    await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+    return r.chance(0.6) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.22) return scrollStep(rec, r);
+  if (roll < 0.27) return tab(rec, 'history');
+  if (roll < 0.31) return tab(rec, r.pick(['exercises', 'routine']));
+  if (roll < 0.325) {
+    if (historyButtons(rec).acts.includes('theme')) return themeButton(rec);
+    // Settings has three buttons for it in place of the one, and they call this.
+    const to = r.pick(['auto', 'light', 'dark']);
+    return rec.step({ op: 'theme', to }, () => { i.setTheme(to); });
+  }
+  if (roll < 0.34) {
+    const ex = r.pick(env.favorites);
+    return rec.step({ op: 'quickLog', ex }, () => { rec.inside.quickLog(env.byId[ex]); });
+  }
+
+  const { days, deletes, acts, ...at } = historyButtons(rec);
+  // The classic app takes the address of an exercise apart at its bar, and cannot find one that has a bar in its name.
+  const rows = at.rows.filter(x => x.split('|').length === 2);
+  if (roll < 0.365) {
+    // What is not there now. Nothing may happen.
+    const gone = existing(rec, 'log').filter(e => typeof e.d === 'string' && !days.includes(e.d)).map(e => e.d);
+    const absent = [['day', gone.length && r.chance(0.6) ? r.pick(gone) : 'nope'], ...['weights', 'gear', 'back'].filter(a => !acts.includes(a === 'back' ? 'h-back' : a)).map(a => [a])];
+    // An exercise of a day that is closed.
+    const closed = existing(rec, 'log').filter(nameable).map(e => `${e.d}|${e.ex}`).filter(x => !at.rows.includes(x));
+    if (closed.length) absent.push(['row', r.pick(closed)]);
+    // The delete button of a row that lies where it belongs, or a row that has gone.
+    const covered = swipeable(deletes).filter(([a, k]) => a !== rec.rowAside()?.[0] || k !== rec.rowAside()[1]);
+    if (covered.length) absent.push(['del', ...r.pick(covered)]);
+    const which = r.pick(absent);
+    return r.chance(0.1) ? pullRow(rec, ['day:nope', 0], somePull(r, false)) : tapHistory(rec, ...which);
+  }
+  if (roll < 0.385) {
+    // An exercise of a day is opened in the player, among the others of that day, as the sheet does.
+    const e = existing(rec, 'log').filter(nameable).filter(x => env.byId[x.ex]);
+    if (e.length) {
+      const one = r.pick(e);
+      const ids = [...new Set(e.filter(x => x.d === one.d).map(x => x.ex))];
+      const idx = ids.indexOf(one.ex);
+      return rec.step({ op: 'open', list: ids, idx }, () => { rec.inside.openPlayer(ids, idx); });
+    }
+  }
+  if (acts.includes('h-back')) return r.chance(0.75) ? tapHistory(rec, 'back') : tab(rec, r.pick(['history', 'exercises']));
+
+  const kind = r.weighted([[days.length ? 9 : 0, 'day'], [rows.length ? 9 : 0, 'row'], [deletes.length ? 14 : 0, 'pull'], [acts.includes('weights') ? (i.state.hView === 'weights' ? 5 : 3) : 0, 'weights'], [1.2, 'gear'], [0.3, 'beside'], [0.5, 'other del']]);
+  // Mostly one of the days at the top of the list, and often the one that is open.
+  if (kind === 'day') return tapHistory(rec, 'day', r.weighted([[5, r.pick(days.slice(0, 5))], [2, r.pick(days)], [days.includes(i.state.openDay) ? 3 : 0, i.state.openDay]]));
+  if (kind === 'row') {
+    const row = r.pick(rows);
+    if (r.chance(0.06)) {
+      // Its sets have gone while the screen stood there, as by another device: the row is still there, and nothing opens.
+      const [d, ex] = row.split('|');
+      await rec.step({ op: 'deleteEntries', d, ex }, () => rec.text(JSON.stringify(rec.store.deleteEntries(x => x.d === d && x.ex === ex))));
+    }
+    return tapHistory(rec, 'row', row);
+  }
+  if (kind === 'pull') {
+    // At an exercise of the open day more often than at a whole day.
+    const row = r.weighted(swipeable(deletes).map(row => [row[0].startsWith('day:') ? 1 : 3, row]));
+    const lies = rec.rowAside();
+    return pullRow(rec, row, somePull(r, lies !== null && lies[0] === row[0] && lies[1] === row[1]));
+  }
+  if (kind === 'beside') return tapHistory(rec, 'beside');
+  if (kind === 'weights') return tapHistory(rec, 'weights');
+  if (kind === 'gear') return tapHistory(rec, 'gear');
+  // The function behind the delete button, called for something that no row on the screen is about.
+  const from = existing(rec, r.pick(['log', 'wlog'])).filter(nameable);
+  const e = from.length ? r.pick(from) : { d: dayOf(env, rec.w.now), ex: r.pick(env.favorites) };
+  const target = r.pick([`day:${e.d}`, `ex:${e.d}:${e.ex}`, `wc:${e.d}:${e.ex}`]);
+  rec.w.page.lastUndo = null;
+  const done = await rec.step({ op: 'del', target }, () => { rec.inside.deleteTarget(target); });
+  if (done) rec.undo = rec.w.page.lastUndo ? { from: done.index, run: rec.w.page.lastUndo } : null;
+  return done;
+}
+
+async function historySteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    if (r.chance(0.012)) {
+      if (r.chance(0.8)) await rec.step({ op: 'pagehide' }, () => rec.w.pagehide());
+      await rec.load();
+      continue;
+    }
+    await historyStep(rec, r, env);
+  }
+}
+
+async function historyCase(classic, r, env, id, options) {
+  if (r.chance(0.3)) {
+    // A zone whose clocks turn, and half the time within days of such a turn.
+    env.zone = r.pick(TURNING_ZONES);
+    env.turning = true;
+    const near = turnsOf(env.zone).turns.map(([at]) => at).filter(at => at > Date.UTC(2024, 0, 1) && at < Date.UTC(2031, 0, 1));
+    if (r.chance(0.6)) env.now = r.pick(near) + r.weighted([[3, r.int(9 * DAY)], [2, r.int(60 * DAY)], [1, r.between(-2, 2) * 3600000]]);
+    if (r.chance(0.3)) {
+      // Within an hour of midnight: a step of 24 hours over the turn is not a step to the next day then.
+      const east = eastAt(env.zone, env.now) * 60000;
+      env.now = Math.round((env.now + east) / DAY) * DAY - east + r.between(-3600000, 3600000);
+    }
+    env.offset = eastAt(env.zone, env.now);
+  }
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  const state = someHistoryState(r, env);
+  if (state) {
+    for (const [k, v] of Object.entries(state)) {
+      const key = `exercises.${k}`;
+      if (v.length || r.chance(0.5)) rec.initial[key] = JSON.stringify(v); else delete rec.initial[key];
+    }
+    rec.w.storage.map.clear();
+    for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  }
+  await rec.load();
+  await historySteps(rec, r, env, r.between(30, 85));
+  return rec.finish();
+}
+
+// ————— family D: Settings —————
+
+const MINUTE = 60000;
+
+/** How long ago something was, for a line that says so: around each length at which the classic app changes its words, and well inside of each. */
+const someAgo = r => r.weighted([
+  [3, r.int(40000)], [2, 30000 + r.pick([-1, 0, 1])], [4, r.between(1, 59) * MINUTE], [2, 59.5 * MINUTE + r.pick([-1, 0, 1])], [4, r.between(1, 23) * 3600000 + r.int(3600000)],
+  [2, DAY - 30000 + r.pick([-1, 0, 1])], [3, r.between(1, 80) * DAY], [1, 400 * DAY], [1, -r.int(DAY)],
+]);
+
+/** What Settings say of sync: with whom this device syncs and when each was seen last, or nothing of it. */
+function someConnection(r, env) {
+  const out = {};
+  const me = r.chance(0.85) ? { id: `me${r.int(1e6).toString(36)}`, name: r.pick(DEVICE_NAMES) } : null;
+  if (me) out.device = me;
+  if (r.chance(0.35)) return out;
+  out.sync = { token: r.pick(['ghp_notARealToken', 'ghp_neitherIsThis0123456789']), gistId: r.pick([`${r.int(2 ** 31).toString(16)}${r.int(2 ** 31).toString(16)}`, `g${r.int(1e9).toString(16)}`, 'g1']), auto: true };
+  if (r.chance(0.95)) out.sync.lastSync = r.chance(0.12) ? 0 : env.now - someAgo(r);
+  const devices = {};
+  const add = d => { devices[d.id] = d; };
+  if (me && r.chance(0.85)) add({ ...me, seen: env.now - someAgo(r) });
+  // Several of one name are told apart by a number. A name can hold the mark that ends a title in HTML.
+  for (let n = r.weighted([[2, 0], [3, 1], [3, 2], [2, r.between(3, 6)]]); n > 0; n--) {
+    const d = { id: `d${r.int(1e6).toString(36)}`, name: r.chance(0.5) ? 'iPhone' : r.pick([...DEVICE_NAMES, 'iPad "kitchen"']) };
+    if (r.chance(0.94)) d.seen = env.now - someAgo(r);
+    add(d);
+  }
+  if (Object.keys(devices).length || r.chance(0.5)) out.devices = devices;
+  return out;
+}
+
+/** In place of what the classic app says of a file that is no JSON. It says what the browser found wrong with the text, and each browser says that in its own words. */
+export const NO_JSON = "Import failed: (the browser's own words)";
+
+const SETTINGS_ACTS = ['export', 'import', 'reset-weights', 'reset', 'theme-set', 'sync-code', 'sync-code-copy'];
+
+/** What comes after a tap on a button of Settings, before anything else is done: the answer to its question, the file that is chosen, what the clipboard does. */
+function someOutcome(rec, r, env, act) {
+  if (act === 'theme-set') return { to: r.pick(SET_THEMES) };
+  // While this device syncs, a reset of the weight changes is a matter of the gist as well: it is only asked about here.
+  if (act === 'reset-weights') return { yes: !rec.sync.connected() && r.chance(0.8) };
+  if (act === 'reset') return { yes: r.chance(0.7) };
+  // The file is chosen, or the way to it is closed again.
+  if (act === 'import') return { file: r.chance(0.9) ? someFile(rec, r, env) : null };
+  // The clipboard takes the text. Or it refuses, and the browser copies what is selected on the page, or not even that.
+  if (act === 'sync-code' || act === 'sync-code-copy') return { board: r.weighted([[6, 'takes it'], [1, 'by selection'], [2, 'refuses']]) };
+  return {};
+}
+
+/** What the browser says is wrong with a text that is no JSON, or null: it is. */
+function notJson(text) {
+  try { JSON.parse(text); return null; } catch (err) { return err.message; }
+}
+
+/** The buttons that ask GitHub for something and wait for it. Each is switched off until then. */
+const ASKS_GITHUB = ['sync-connect', 'sync-now', 'reset-weights'];
+
+/**
+ * A tap on a button of Settings, with what comes of it ({@link someOutcome}).
+ * The step gives back what left the app: the file that was handed out, with
+ * its name, the question that was asked, or what the clipboard holds.
+ */
+async function tapSettings(rec, act, outcome) {
+  const op = { op: 'h', act, ...outcome };
+  return rec.step(op, async () => {
+    const w = rec.w;
+    if (!historyButtons(rec).acts.includes(act)) { op.absent = true; return undefined; }
+    // A button that is at work is switched off, and a browser sends no click to it.
+    if (rec.tapped?.disabled && rec.tapped.dataset.act === act && rec.tapped.drawn === w.page.drawings) { op.off = true; return undefined; }
+    Object.assign(w, {
+      confirmAnswer: outcome.yes ?? null, confirmed: [], handedOut: null, copied: null,
+      clipboard: outcome.board === 'takes it' ? 'takes it' : 'refuses', copiesSelection: outcome.board === 'by selection',
+    });
+    // The page as a whole hears the tap after the screen has: that is where a theme is chosen.
+    const view = rec.viewEl();
+    const tapped = button(w.page, { act, ...(outcome.to ? { theme: outcome.to } : {}) });
+    if (w.network && ASKS_GITHUB.includes(act)) rec.tapped = tapped;
+    w.page.typed = outcome.typed ?? null;
+    const tap = click(view, { 'button[data-act]': tapped, [`[data-act="${act}"]`]: tapped });
+    w.page.fire(view, 'click', tap);
+    w.page.fire(w.page.document, 'click', tap, ['app']);
+    await rec.classic.flush();
+    w.page.typed = null;
+    if (w.page.choosing !== (act === 'import')) throw new Error(`a tap on "${act}" ${w.page.choosing ? 'asks for a file' : 'asks for no file'}`);
+    w.page.choosing = false;
+    if (act === 'import' && outcome.file !== null) {
+      w.page.fire(view, 'change', { type: 'change', target: { id: 'importFile', files: [{ text: async () => outcome.file }] } });
+      await rec.classic.flush();
+      const wrong = notJson(outcome.file);
+      if (wrong !== null) {
+        const said = w.page.said.pop();
+        if (said !== `Import failed: ${wrong}`) throw new Error(`of a file that is no JSON the classic app says "${said}"`);
+        w.page.said.push(NO_JSON);
+      }
+    }
+    w.confirmAnswer = null;
+    if (outcome.yes !== undefined && w.confirmed.length !== 1) throw new Error(`a tap on "${act}" asks ${w.confirmed.length} questions`);
+    if (outcome.yes !== undefined) return w.confirmed[0];
+    if (act === 'export') {
+      if (w.handedOut?.type !== 'application/json' || w.blobs.size) throw new Error(`the export hands out ${JSON.stringify(w.handedOut)?.slice(0, 200)} and leaves ${w.blobs.size} addresses behind`);
+      return rec.text(JSON.stringify([w.handedOut.name, w.handedOut.text]));
+    }
+    return outcome.board === undefined ? undefined : w.copied ?? 'nothing';
+  });
+}
+
+/** One step of a case in Settings, or on the way there. */
+async function settingsStep(rec, r, env) {
+  const i = rec.inside;
+  if (i.player.open) return press(rec, { act: 'close' });
+  const roll = r.float();
+  const what = r.pick(SETTINGS_ACTS);
+  if (i.state.tab !== 'history') {
+    if (roll < 0.08) return tapSettings(rec, what, someOutcome(rec, r, env, what));
+    if (roll < 0.9) return tab(rec, 'history');
+    return rec.gridShowing() ? gridStep(rec, r, env) : passTime(rec, r);
+  }
+  const { acts } = historyButtons(rec);
+  if (!acts.includes('h-back')) {
+    if (roll < 0.06) return tapSettings(rec, what, someOutcome(rec, r, env, what));
+    if (roll < 0.14 && acts.includes('weights')) return tapHistory(rec, 'weights');
+    if (roll < 0.2) return r.weighted(DATA_STEPS)(rec, r, env);
+    return acts.includes('gear') ? tapHistory(rec, 'gear') : tab(rec, 'history');
+  }
+
+  if (roll < 0.06) return r.weighted(DATA_STEPS)(rec, r, env);
+  if (roll < 0.14) {
+    // Time goes by: "just now" is "3 min ago" once Settings are drawn again.
+    const ms = r.weighted([[3, r.between(1, 90000)], [4, r.between(1, 90) * MINUTE], [3, r.between(1, 30) * 3600000], [1, r.between(1, 60) * DAY]]);
+    await rec.step({ op: 'sleep', ms }, () => rec.w.sleep(ms));
+    return r.chance(0.7) ? tab(rec, 'history') : null;
+  }
+  if (roll < 0.17) return scrollStep(rec, r);
+  if (roll < 0.2) return tab(rec, r.pick(['history', 'exercises', 'routine']));
+  if (roll < 0.25) return tapHistory(rec, 'back');
+  // A set is logged and a sync comes in while Settings stand there: they say so at the next drawing.
+  if (roll < 0.28) return rec.step({ op: 'quickLog', ex: env.favorites[0] }, () => { i.quickLog(env.byId[env.favorites[0]]); });
+  const act = r.weighted([[7, 'export'], [11, 'import'], [7, 'reset-weights'], [3, 'reset'], [11, 'theme-set'], [acts.includes('sync-code') ? 11 : 0.8, 'sync-code'], [acts.includes('sync-code-copy') ? 12 : 0.6, 'sync-code-copy']]);
+  return tapSettings(rec, act, someOutcome(rec, r, env, act));
+}
+
+async function settingsSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) {
+    if (r.chance(0.02)) await rec.load();
+    else await settingsStep(rec, r, env);
+  }
+}
+
+async function settingsCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, ...options });
+  const put = (k, v) => { if (v === undefined) delete rec.initial[`exercises.${k}`]; else rec.initial[`exercises.${k}`] = JSON.stringify(v); };
+  const { device, sync, devices } = someConnection(r, env);
+  put('device', device);
+  put('sync', sync);
+  put('devices', devices);
+  // One set, which is written in the singular, and more than a thousand, whose number has a mark in it.
+  const many = r.weighted([[10, null], [1.5, 1], [0.5, r.between(1000, 1100)]]);
+  if (many) {
+    const [one] = someLog(r, env, 1);
+    if (one) put('log', Array.from({ length: many }, (_, n) => ({ ...one, t: one.t - n })));
+  }
+  if (r.chance(0.5)) put('settings', r.chance(0.8) ? { theme: r.pick(SET_THEMES) } : r.pick(ODD_SETTINGS));
+  rec.w.storage.map.clear();
+  for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  await rec.load();
+  await settingsSteps(rec, r, env, r.between(20, 60));
+  return rec.finish();
+}
+
+// ————— family N: sync through a gist —————
+
+const SYNC_FILE = 'exercises-sync.json';
+
+/** Where GitHub has the whole of a file of which its answer holds only how it begins. */
+const RAW = 'https://gist.githubusercontent.com/somebody/';
+
+/**
+ * GitHub, as much of it as the app knows: one account with its token, and
+ * its gists, each with the text of the shared file or with null where it
+ * holds something else. It answers a request as GitHub does
+ * (docs.github.com/en/rest/gists/gists). An answer is written into the case, so
+ * whoever replays the case needs none of this.
+ */
+class GitHub {
+  constructor(token) {
+    this.token = token;
+    this.gists = new Map();
+    this.made = 0;
+  }
+
+  /** What GitHub says of a gist. In a list it says of a file that it is there and not what is in it. */
+  about(id, { whole = true, cut = null } = {}) {
+    const text = this.gists.get(id);
+    if (text === null) return { id, public: false, files: { 'notes.md': { filename: 'notes.md', ...(whole ? { truncated: false, content: '# Notes' } : {}) } } };
+    const file = { filename: SYNC_FILE, raw_url: `${RAW}${id}/raw/${SYNC_FILE}`, size: text.length };
+    return { id, public: false, files: { [SYNC_FILE]: whole ? { ...file, truncated: cut !== null, content: cut === null ? text : text.slice(0, cut) } : file } };
+  }
+
+  /** The answer to a request, { status, text }. `cut` is how much of the file an answer about one gist holds, or null for all of it. */
+  answer([method, url, headers, body], cut) {
+    const say = (status, what) => ({ status, text: JSON.stringify(what) });
+    if (url.startsWith(RAW)) return { status: 200, text: this.gists.get(url.slice(RAW.length).split('/')[0]) };
+    if (!headers.some(([name, value]) => name === 'Authorization' && value === `Bearer ${this.token}`)) return say(401, { message: 'Bad credentials', status: '401' });
+    const written = () => JSON.parse(body).files[SYNC_FILE].content;
+    const path = url.replace('https://api.github.com', '');
+    if (method === 'GET' && path === '/gists?per_page=100') return say(200, [...this.gists.keys()].map(id => this.about(id, { whole: false })));
+    if (method === 'POST' && path === '/gists') {
+      const id = `made${++this.made}`;
+      // The newest one is the first in a list.
+      this.gists = new Map([[id, written()], ...this.gists]);
+      return say(201, this.about(id, { whole: false }));
+    }
+    const id = path.replace('/gists/', '');
+    if (!this.gists.has(id)) return say(404, { message: 'Not Found', status: '404' });
+    if (method === 'PATCH') this.gists.set(id, written());
+    else if (method !== 'GET') throw new Error(`the app asks GitHub to ${method} ${path}`);
+    return say(200, this.about(id, { whole: method === 'GET', cut }));
+  }
+}
+
+/** What else than its own answer can come from GitHub, or from what stands between: a page of HTML, nothing at all, or JSON that says something else. */
+const NO_ANSWER_OF_ITS = ['', '<html><body>502 Bad Gateway</body></html>', '{"id":"g1","files":{', 'null'];
+
+/**
+ * The answer to a request that waits: null where none comes, or
+ * { status, text }, and `odd` where it is not what the app reads it for.
+ *
+ * Three things never happen here, because v2 does otherwise on purpose where
+ * they do (GistSync, and docs/rewrite/M5.md): a gist is never made with an
+ * answer that is not one, the whole of a file that was cut short always comes,
+ * and what is odd about an answer is never the file's text alone: that is the
+ * other cases' matter ({@link remoteText}).
+ */
+function someReply(rec, r, env, request, chain) {
+  const { github } = rec;
+  const [method, url] = request;
+  if (url.startsWith(RAW)) return github.answer(request);
+  const kind = r.weighted([[84, 'its own'], [6, 'none'], [6, 'refused'], [4, 'odd']]);
+  // Another device has written the file meanwhile, or somebody has.
+  const id = url.replace('https://api.github.com/gists/', '');
+  if (method === 'GET' && github.gists.has(id) && r.chance(0.45)) github.gists.set(id, remoteText(r, { ...env, now: rec.w.now }, rec.w.storage.map));
+  if (kind === 'none' || kind === 'refused') {
+    // It may have done what it was asked all the same.
+    if (method === 'PATCH' && r.chance(0.5)) github.answer(request);
+    return kind === 'none' ? null : { status: r.pick([401, 403, 404, 422, 429, 500, 502, 304]), text: r.pick(['{"message":"Something"}', '', '<html></html>']) };
+  }
+  if (kind === 'odd' && method !== 'POST') {
+    if (method === 'PATCH') github.answer(request);
+    const list = url.endsWith('?per_page=100');
+    const others = method === 'PATCH' ? ['{}', '5'] : list ? ['{}', '5', '[null]', '{"message":"Something"}'] : ['5', '[]', '{}', '{"files":null}', ...[null, {}, { content: 5 }, { content: null }].map(f => JSON.stringify({ files: { [SYNC_FILE]: f } }))];
+    return { status: r.pick([200, 200, 200, 203]), text: r.pick([...NO_ANSWER_OF_ITS, ...others]), odd: true };
+  }
+  const text = github.gists.get(id);
+  return github.answer(request, method === 'GET' && text && chain.act !== 'sync-off' && r.chance(0.15) ? r.int(text.length) : null);
+}
+
+/** What the app says went wrong, where it says so in its own words. */
+export const OWN_WORDS = [
+  NO_ANSWER, NOT_READ, 'token rejected — check it has the gist scope', 'gist not found', 'paste a token or setup code first', 'that setup code is damaged — copy it again',
+];
+
+/** One of the requests that wait is answered. */
+async function answerStep(rec, r, env) {
+  const w = rec.w;
+  const n = r.chance(0.3) ? r.int(w.held.length) : 0;
+  const reply = someReply(rec, r, env, w.held[n].request, rec.chains[n]);
+  const op = { op: 'answer', ...(n ? { n } : {}), ...(reply ? { status: reply.status, text: reply.text } : {}) };
+  return rec.step(op, async () => {
+    [rec.answered] = rec.chains.splice(n, 1);
+    await w.answer(n, reply);
+    // Of an answer that is JSON and says something else, the app says what the browser says of its own code.
+    w.page.said = w.page.said.map(words => {
+      const [, before, why] = words.match(/^(Sync failed: |Cleared here, but the gist did not update: )([^]*)$/) ?? [];
+      if (before === undefined || OWN_WORDS.includes(why) || /^GitHub error \d{3}$/.test(why)) return words;
+      if (!reply?.odd) throw new Error(`the classic app says "${words}" of an answer that is nothing out of the ordinary`);
+      return before + NOT_READ;
+    });
+  });
+}
+
+/** What is typed or pasted into the field: a token, another device's setup code, or something that is neither. */
+function someTyped(rec, r) {
+  const { github } = rec;
+  const code = (t, g) => `exsync1:${btoa(JSON.stringify({ t, g }))}`;
+  const known = [...github.gists.keys()];
+  const good = r.weighted([[10, github.token], [12, known.length ? code(github.token, r.pick(known)) : github.token]]);
+  const typed = r.weighted([
+    [22, good],
+    [2, 'ghp_neitherIsThis0123456789'], [1.5, code('ghp_neitherIsThis0123456789', known[0] ?? 'g1')], [1.5, code(github.token, 'gone')],
+    [1.5, r.pick(['', ' ', '\n', '\u00a0'])],
+    [2.5, r.pick([good.slice(0, -r.between(1, 9)), 'exsync1:', 'exsync1:%%%', `exsync1:${btoa('no JSON')}`, `exsync1:${btoa('null')}`])],
+    [1.5, r.pick([`exsync1:${btoa('5')}`, `exsync1:${btoa('{"t":"ghp_notARealToken"}')}`, `exsync1:${btoa('{"g":"g1"}')}`, code('', 'g1'), 'exsync2:eyJ0IjoxfQ=='])],
+  ]);
+  // Pasted with a line break or a blank around it.
+  return r.chance(0.2) ? r.pick(['\n', ' ', '\t', '']) + typed + r.pick(['\n', ' ', '\r\n', '']) : typed;
+}
+
+/** A sync that comes in or goes out is under way. What a device that was disconnected asks for its own sake is none. */
+const syncing = rec => rec.chains.some(c => c.act !== 'sync-off');
+
+/**
+ * Time goes by. While a sync is under way no other comes due: v2 lets another
+ * round follow the one that may have read the data before they changed, and
+ * the classic app leaves that to the next occasion.
+ */
+async function syncTime(rec, r, env) {
+  const w = rec.w;
+  const room = w.syncsAt === null ? null : w.syncsAt - w.now;
+  let ms;
+  if (syncing(rec)) {
+    ms = r.weighted([[5, r.between(1, 2000)], [2, r.between(2000, 90000)]]);
+    if (room !== null) ms = Math.min(ms, room - 1);
+    if (ms < 1) return answerStep(rec, r, env);
+  } else if (room !== null && r.chance(0.8)) ms = Math.max(1, r.weighted([[4, room], [2, room - 1], [4, room + r.between(1, 3000)]]));
+  else ms = r.weighted([[4, r.between(1, 5000)], [3, 60000 + r.pick([-1, 0, 1])], [4, r.between(1, 90) * MINUTE], [2, r.between(1, 30) * 3600000], [1, r.between(1, 100) * DAY]]);
+  // A page that nobody sees sleeps, on a phone, and so does one that is looked at again after more than a few minutes.
+  if (w.page.visibility === 'hidden' || ms > 5 * MINUTE || r.chance(0.25)) return rec.step({ op: 'sleep', ms }, () => w.sleep(ms));
+  // What the player or the routine logs in that time brings a sync on. Time stands before the second one of them.
+  const held = w.held.length;
+  const second = t => t.file === 'sync' && (syncing(rec) || w.held.length > held);
+  const op = { op: 'advance', ms };
+  return rec.step(op, async () => { op.ms = await w.advance(ms, second); });
+}
+
+/** The steps on the data that can come while a sync is under way as well. */
+const MEANWHILE = DATA_STEPS.filter(step => ![A_SYNC, LESS_ROOM, ALL_GONE].includes(step));
+const BESIDE_A_SYNC = [...MEANWHILE, ALL_GONE];
+
+/**
+ * One step of a case on sync. What v2 does otherwise on purpose never happens
+ * here: while a sync is under way none is asked for and none comes due, the
+ * page does not go with a change waiting, and the device is not disconnected
+ * and its data are not deleted (GistSync, and docs/rewrite/M5.md).
+ */
+async function syncStep(rec, r, env) {
+  const i = rec.inside;
+  const w = rec.w;
+  const visible = w.page.visibility === 'visible';
+  const busy = syncing(rec);
+  const show = state => rec.step({ op: 'vis', state }, () => w.visibility(state));
+
+  if (w.held.length && r.chance(busy ? 0.58 : 0.4)) return answerStep(rec, r, env);
+  const roll = r.float();
+  if (!visible) return roll < 0.5 ? syncTime(rec, r, env) : show('visible');
+  if (roll < 0.03) return rec.load();
+  if (roll < 0.09 && !(busy && w.syncsAt !== null)) return show('hidden');
+  if (roll < 0.27) return syncTime(rec, r, env);
+  if (roll < 0.42) return r.weighted(busy ? MEANWHILE : BESIDE_A_SYNC)(rec, r, env);
+  if (i.state.tab !== 'history') return roll < 0.9 ? tab(rec, 'history') : rec.gridShowing() ? gridStep(rec, r, env) : tab(rec, r.pick(['exercises', 'routine']));
+  const { acts } = historyButtons(rec);
+  if (!acts.includes('h-back')) {
+    if (roll < 0.47) return settingsTap(rec, r, env, r.pick(['sync-connect', 'sync-now', 'sync-off']));
+    return acts.includes('gear') ? tapHistory(rec, 'gear') : tab(rec, 'history');
+  }
+  if (roll < 0.46) return tab(rec, r.pick(['history', 'history', 'exercises', 'routine']));
+  if (roll < 0.48) return tapHistory(rec, 'back');
+  if (busy) {
+    // The button that is at work, and the ones beside it that ask GitHub for nothing.
+    const act = r.weighted([[rec.tapped ? 6 : 0, rec.tapped?.dataset.act], [2, 'theme-set'], [2, 'sync-code'], [1, 'sync-code-copy'], [1, 'export'], [1, 'import']]);
+    return rec.tapped && act === rec.tapped.dataset.act && rec.tapped.drawn !== w.page.drawings ? answerStep(rec, r, env) : settingsTap(rec, r, env, act);
+  }
+  const act = r.weighted([
+    [acts.includes('sync-connect') ? 40 : 2, 'sync-connect'], [acts.includes('sync-now') ? 28 : 1, 'sync-now'], [acts.includes('sync-off') ? 7 : 1, 'sync-off'],
+    [9, 'reset-weights'], [3, 'sync-code'], [2, 'sync-code-copy'], [2, 'import'], [1, 'export'], [1.5, 'reset'], [1, 'theme-set'],
+  ]);
+  return settingsTap(rec, r, env, act);
+}
+
+/** A tap on a button of Settings, on a device that may sync. */
+function settingsTap(rec, r, env, act) {
+  // The page can still show a connection that has gone since it was drawn. The classic app says "Synced" then, of a sync that
+  // there was none of, and v2 says nothing and draws the page as it is.
+  if (act === 'sync-now' && historyButtons(rec).acts.includes(act) && !rec.sync.connected()) return tab(rec, 'history');
+  if (act === 'sync-connect') return tapSettings(rec, act, { typed: someTyped(rec, r) });
+  if (act === 'sync-now') return tapSettings(rec, act, {});
+  if (act === 'sync-off' || act === 'reset-weights') return tapSettings(rec, act, { yes: r.chance(0.85) });
+  return tapSettings(rec, act, someOutcome(rec, r, env, act));
+}
+
+async function syncSteps(rec, r, env, steps) {
+  for (let n = 0; n < steps && !rec.cut; n++) await syncStep(rec, r, env);
+}
+
+/**
+ * A case on sync itself. js/sync.js is left to itself in it: it hears of
+ * changes and of the page that comes and goes, and syncs when it means to.
+ * Whatever it asks of GitHub waits for an answer, which is a step of its own.
+ * Time passes only where a step says so.
+ */
+async function syncCase(classic, r, env, id, options) {
+  const rec = new Recording(classic, r, env, id, { app: true, network: true, exact: true, ...options });
+  rec.github = new GitHub('ghp_notARealToken');
+  const put = (k, v) => { if (v === undefined) delete rec.initial[`exercises.${k}`]; else rec.initial[`exercises.${k}`] = JSON.stringify(v); };
+  const { device, sync, devices } = someConnection(r, env);
+  put('device', device);
+  put('devices', devices);
+  // Every answer holds the whole of the shared file, so what is logged is little.
+  const log = existing(rec, 'log');
+  if (log.length > 14) put('log', log.slice(0, r.between(1, 14)));
+  const store = new Map(Object.entries(rec.initial));
+  const gists = r.weighted([[2, 0], [5, 1], [2, 2], [1, 3]]);
+  for (let n = 0; n < gists; n++) rec.github.gists.set(`g${r.int(1e9).toString(16)}`, r.chance(0.8) ? remoteText(r, env, store) : null);
+  // It syncs with one of them, or with one that is gone. Now and then not by itself.
+  const known = [...rec.github.gists.keys()];
+  const connected = r.chance(0.6);
+  put('sync', connected ? { token: r.chance(0.96) ? rec.github.token : 'ghp_neitherIsThis0123456789', gistId: known.length && r.chance(0.95) ? r.pick(known) : 'gone', lastSync: sync?.lastSync ?? r.pick([0, env.now - r.int(90000)]), auto: r.chance(0.93) } : undefined);
+  rec.w.storage.map.clear();
+  for (const [k, v] of Object.entries(rec.initial)) rec.w.storage.map.set(k, v);
+  await rec.load();
+  await syncSteps(rec, r, env, r.between(20, 60));
+  return rec.finish();
+}
+
 /**
  * Every hold and rest of all four séries with the clock ticking as it does in
  * the app, four times a second. With `reloads`, the page also goes away and
@@ -2720,7 +4301,7 @@ async function backupCase(classic, r, env, id, options) {
   const most = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([ex]) => ex);
   if (most.length) env.favorites = Array.from({ length: 6 }, (_, i) => most[i % most.length]);
 
-  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || env.index % 2 === 1;
+  const app = !!options.grid || !!options.player || !!options.viewer || !!options.routine || !!options.history || !!options.settings || env.index % 2 === 1;
   const rec = new Recording(classic, r, env, id, { app, verbose: options.verbose, viewer: !!options.viewer });
   for (const k of Object.keys(rec.initial)) delete rec.initial[k];
   rec.w.storage.map.clear();
@@ -2745,6 +4326,8 @@ async function backupCase(classic, r, env, id, options) {
     // The page is opened again, so that the routine reads where the backup left it.
     await rec.load();
     if (options.routine) await routineSteps(rec, r, env, r.between(25, 80));
+    else if (options.history) await historySteps(rec, r, env, r.between(30, 85));
+    else if (options.settings) await settingsSteps(rec, r, env, r.between(20, 60));
     else if (options.viewer) await playerSteps(rec, r, env, r.between(40, 110), true);
     else if (options.player) await playerSteps(rec, r, env, r.between(25, 80));
     else await appSteps(rec, r, env, r.between(20, 60), !!options.grid);
@@ -2773,7 +4356,8 @@ async function madeBackup(classic, r, env) {
 
 const FAMILY_SALT = {
   S: 0x85ebca6b, A: 0xc2b2ae35, C: 0x27d4eb2f, E: 0x165667b1, B: 0x9e3779b9, G: 0x7f4a7c15, H: 0x2545f491, P: 0x3c6ef372, Q: 0x1b873593,
-  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19,
+  V: 0x6a09e667, W: 0x510e527f, R: 0x1f83d9ab, T: 0x5be0cd19, L: 0x428a2f99, K: 0x71374491, D: 0x59f111f1, F: 0x923f82a4,
+  N: 0xab1c5ed5,
 };
 const caseSeed = (seed, family, n) => (Math.imul(seed ^ 0x5bf03635, 0x9e3779b1) ^ Math.imul(n + 1, FAMILY_SALT[family])) >>> 0;
 
@@ -2789,9 +4373,12 @@ export async function makeCase(classic, seed, family, n, options = {}) {
   if (family === 'P') return playerCase(classic, r, env, id, options);
   if (family === 'V') return viewerCase(classic, r, env, id, options);
   if (family === 'R') return routineCase(classic, r, env, id, options);
-  if (family === 'E' || family === 'H' || family === 'Q' || family === 'W' || family === 'T') {
+  if (family === 'L') return historyCase(classic, r, env, id, options);
+  if (family === 'D') return settingsCase(classic, r, env, id, options);
+  if (family === 'N') return syncCase(classic, r, env, id, options);
+  if ('EHQWTKF'.includes(family)) {
     if (!options.backup) throw new Error(`a case of family ${family} starts from a backup file: give --export <file>`);
-    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T' });
+    return backupCase(classic, r, env, id, { ...options, grid: family === 'H', player: family === 'Q', viewer: family === 'W', routine: family === 'T', history: family === 'K', settings: family === 'F' });
   }
   if (family === 'B') return backupCase(classic, r, env, id, { ...options, backup: await madeBackup(classic, r, env) });
   throw new Error(`no family ${family}`);

@@ -14,8 +14,11 @@
 //                   the player what the app changed on its page without drawing it again
 //   the viewer      the one part that is laid out: the figure's size in the window and
 //                   where its box stands under the transform the app gave it
+//   History's rows  which of them lies aside, and how far, after what a finger did to it
 //   sound, haptics  recorded instead of played
-//   the gist        one text in memory instead of GitHub
+//   the gist        one text in memory instead of GitHub, or, where a case is on sync
+//                   itself, every request held until the test answers it
+//   the language    English, whatever this machine speaks
 //
 // Nothing in the classic files is edited. Two things are done to their text so
 // that they can run as functions: an `import` line becomes a constant that
@@ -33,13 +36,17 @@ const FILE_ORDER = ['data', 'store', 'sync', 'routine', 'app'];
 /** How long the viewer waits to know that a tap was a single one, in ms. */
 const VIEWER_WAIT = 300;
 
+/** What the browser says of a request that no answer came to, and of an answer that is not what the app reads it for. Each browser has words of its own for them. */
+export const NO_ANSWER = "(the browser's own words: no answer)";
+export const NOT_READ = "(the browser's own words: it cannot read the answer)";
+
+/** In place of an answer to the app's question: OK with nothing typed. */
+export const AS_IT_STANDS = Symbol('the text the question started from');
+
 // Names inside each file that the tests look at or call, although the file
 // does not export them. They are read through getters, so `let` variables
 // show their current value. tests/classic-harness.test.cjs reads the same
 // names from the app in a real browser.
-/** In place of an answer to the app's question: OK with nothing typed. */
-export const AS_IT_STANDS = Symbol('the text the question started from');
-
 export const INSIDE = {
   data: [],
   store: ['guessDeviceName'],
@@ -52,6 +59,12 @@ export const INSIDE = {
     'filteredList', 'gridCells', 'subchipsInner', 'groupMem', 'scrollMem', 'curScrollKey', 'restoringScroll', 'setTheme',
     // The image viewer: what it keeps between two events.
     'vw',
+    // The History screen: how it reads a stored day, how it writes one, and how the whole is drawn.
+    'dateOf', 'monthIdx', 'monthName', 'agoDay', 'dayLabel', 'deltaChip', 'renderHistory',
+    // The sheet of an exercise: which one it is about.
+    'sheetFor',
+    // The rows that are swiped aside: whether the next click is taken for the one that ends a pull.
+    'swipeJustDragged',
   ],
 };
 
@@ -95,11 +108,11 @@ function surelyAbsent(html, selector) {
   if (typeof html !== 'string') return false;                 // nothing is known about what is inside
   const asked = String(selector).replace(/:not\([^)]*\)/g, '').replace(/\[[^\]]*\]/g, '');
   if (asked.includes(',')) return false;
-  for (const [, kind, name] of asked.matchAll(/([.#])([\w-]+)/g)) {
-    const there = kind === '#'
-      ? html.includes(`id="${name}"`)
-      : new RegExp(`class="[^"]*(?<![\\w-])${name}(?![\\w-])`).test(html);
-    if (!there) return true;
+  for (const [, name] of asked.matchAll(/#([\w-]+)/g)) if (!html.includes(`id="${name}"`)) return true;
+  // Classes that are asked for in one breath (".swipe.open") have to stand on one element.
+  for (const [together] of asked.matchAll(/(?:\.[\w-]+)+/g)) {
+    const each = together.slice(1).split('.').map(name => `(?=[^"]*(?<![\\w-])${name}(?![\\w-]))`).join('');
+    if (!new RegExp(`class="${each}`).test(html)) return true;
   }
   return false;
 }
@@ -309,6 +322,136 @@ function viewerPart(page) {
   };
 }
 
+// ————— the rows of History —————
+
+/**
+ * The rows of the History screen, as far as a swipe asks of them: whether
+ * they wear the classes "open" and "dragging", and where the style that the
+ * app gives a row's body puts it. A row is known by the address that it says
+ * it is about and by how many rows with the same one stand above it.
+ *
+ * Like the viewer, a row knows what js/app.js asks of it and nothing more.
+ * How far aside a row rests that is open is the page's own style (css/style.css),
+ * which nothing here reads. tests/classic-harness.test.cjs measures it.
+ */
+const RESTS_ASIDE = 76;
+
+function historyRows() {
+  const TRANSFORM = /^translateX\((\S+)px\)$/;
+  let rows = new Map();
+
+  const make = (address, nth) => {
+    const classes = new Set();
+    const known = name => {
+      if (name !== 'open' && name !== 'dragging') throw new Error(`a row of History is given or asked for the class "${name}", which the stand-in page does not know`);
+      return name;
+    };
+    // Where the style puts the row's body. Null: it says nothing, and the body lies where its class has it.
+    let styled = null;
+    const row = strict('a row of History', {
+      wears: name => classes.has(known(name)),
+      stands: () => [address, nth, styled ?? (classes.has('open') ? RESTS_ASIDE : 0), classes.has('dragging')],
+      contains: target => target.row === row,
+      classList: strict('the classes of a row of History', {
+        add: name => { classes.add(known(name)); },
+        remove: (...names) => { for (const name of names) classes.delete(known(name)); },
+        toggle(name, on) {
+          if (typeof on !== 'boolean') throw new Error(`the class "${name}" of a row of History is switched in a way the stand-in page does not know`);
+          if (on) classes.add(known(name)); else classes.delete(known(name));
+        },
+      }),
+    });
+    const body = strict('the body of a row of History', {
+      parentElement: row,
+      style: strict('the style of a row of History', {
+        set transition(text) {
+          if (text !== '' && text !== 'none') throw new Error(`a row of History is to glide in a way the stand-in page does not know: ${text}`);
+        },
+        set transform(text) {
+          const by = text === '' ? null : Number(String(text).match(TRANSFORM)?.[1] ?? NaN);
+          if (Number.isNaN(by)) throw new Error(`a row of History is given a transform that the stand-in page does not read: ${text}`);
+          styled = by;
+        },
+      }),
+    });
+    return { row, body };
+  };
+
+  const wearing = (...names) => [...rows.values()].map(r => r.row).filter(row => names.some(name => row.wears(name)));
+  return {
+    /** The row that stands under this address, with its body. */
+    at(address, nth = 0) {
+      const key = `${nth} ${address}`;
+      if (!rows.has(key)) rows.set(key, make(address, nth));
+      return rows.get(key);
+    },
+    /** Every row that lies aside or is being pulled: [its address, which of that address, how far to the right it stands, whether it is being pulled]. */
+    aside: () => wearing('open', 'dragging').map(row => row.stands()),
+    wearing,
+    /** The screen is drawn again, and all of its rows are new ones. */
+    clear() { rows = new Map(); },
+  };
+}
+
+// ————— a file that is handed out, and a text for the clipboard —————
+
+/** The link that the app makes for a file, gives an address and a name, and clicks: the browser then keeps the file. */
+function link(world) {
+  const a = { href: null, download: null };
+  return strict('a link that is made on the spot', {
+    get href() { return a.href; },
+    set href(address) { a.href = String(address); },
+    set download(name) { a.download = String(name); },
+    click() {
+      const blob = world.blobs.get(a.href);
+      if (!blob || !a.download || world.handedOut) throw new Error(`the app clicks a link that leads to ${blob ? 'a file' : 'nothing'} called "${a.download}"${world.handedOut ? ', and has handed out another' : ''}`);
+      world.handedOut = { name: a.download, text: blob.text, type: blob.type };
+    },
+  });
+}
+
+/** The field that holds a text for as long as it takes to copy it. */
+function textarea(page) {
+  let text = '';
+  return strict('a field that is made on the spot', {
+    get value() { return text; },
+    set value(t) { text = String(t); },
+    setAttribute(name) { if (name !== 'readonly') throw new Error(`a field that is made on the spot is given the attribute "${name}"`); },
+    style: strict('the style of a field that is made on the spot', { set cssText(_) {} }),
+    select() { page.selected = text; },
+    remove() { page.selected = null; },
+  });
+}
+
+/** The field in Settings for a token or a setup code, with what the step has typed into it. */
+function field(page) {
+  if (page.typed === null) throw new Error('the app reads the field for a token, and the step has typed nothing');
+  return strict('the field for a token', { value: page.typed });
+}
+
+/**
+ * A button that a step taps and that the app does something to: it can be
+ * switched off, and say what is going on in place of its own words. `drawn`
+ * is the drawing of the screen that it belongs to.
+ */
+export function button(page, dataset) {
+  const its = { disabled: false, says: null };
+  return strict(`the button "${dataset.act}"`, {
+    dataset,
+    drawn: page.drawings,
+    get disabled() { return its.disabled; },
+    set disabled(off) { its.disabled = off; },
+    get textContent() { return its.says; },
+    set textContent(says) { its.says = says; },
+    // What stood in it is put back when the work is done.
+    get innerHTML() { return its.says === null ? 'as it was' : its.says; },
+    set innerHTML(html) {
+      if (html !== 'as it was') throw new Error(`the button "${dataset.act}" is given other words: ${html}`);
+      its.says = null;
+    },
+  });
+}
+
 class Page {
   constructor(world, tabBarHtml, tabBarSays, emptyIds) {
     this.world = world;
@@ -325,7 +468,16 @@ class Page {
     // The bar at the foot: what a screen reader is told it is, and whether it is marked as holding the routine's buttons.
     this.bar = { says: tabBarSays, transport: false };
     this.visibility = 'visible';
+    // The text that is selected for the clipboard.
+    this.selected = null;
+    // Whether the app has asked for a file: the hidden field in Settings was clicked.
+    this.choosing = false;
+    // What was typed into the field for a token, or null where a step has typed nothing: the app reads it at a tap on Connect.
+    this.typed = null;
+    // How often the screen under the tabs was drawn. A button that was tapped before is gone from the page since.
+    this.drawings = 0;
     this.ids = new Map();
+    this.rows = historyRows();
     this.viewer = viewerPart(this);
     this.ids.set('viewer', this.viewer.el);
     this.tabBar = element(this, '.tabbar');
@@ -342,12 +494,23 @@ class Page {
       },
       querySelector: selector => (selector === '.tabbar' ? page.tabBar : element(page, selector)),
       querySelectorAll: selector => element(page, selector),
-      createElement: tag => element(page, `<${tag}>`),
+      createElement: tag => (tag === 'a' ? link(page.world) : tag === 'textarea' ? textarea(page) : element(page, `<${tag}>`)),
       dispatchEvent: event => page.fire(page.document, event.type, event),
+      // The old way to the clipboard: what is selected on the page is copied, if the browser lets it be.
+      execCommand(what) {
+        if (what !== 'copy' || page.selected === null) throw new Error(`the app asks the page to "${what}" with ${page.selected === null ? 'nothing' : 'a text'} selected`);
+        if (page.world.copiesSelection) page.world.copied = page.selected;
+        return page.world.copiesSelection;
+      },
     };
     // What index.html has as an empty element starts empty here too, and not as something nothing is known
     // about: the classic app draws the Exercises screen afresh when it finds no screen in the page.
     for (const id of emptyIds) this.document.getElementById(id).innerHTML = '';
+    // The rows of History that lie aside are found by what they wear, which the HTML they came as does not say.
+    const view = this.document.getElementById('view');
+    const { querySelector, querySelectorAll } = view;
+    view.querySelector = selector => (selector === '.swipe.open' ? this.rows.wearing('open')[0] ?? null : selector === '#syncToken' ? field(this) : querySelector(selector));
+    view.querySelectorAll = selector => (selector === '.swipe.open, .swipe.dragging' ? this.rows.wearing('open', 'dragging') : querySelectorAll(selector));
   }
 
   /**
@@ -362,7 +525,12 @@ class Page {
     else if (label.startsWith('#player ')) this.inPlace.push([label.slice('#player '.length), key, value]);
     // The routine does the same to its screen while a série runs: the clock, the ring around it,
     // the bar under the figure and what is left of the série (readRoutine in cases.mjs).
-    else if (label === '#view' && key === 'innerHTML') this.viewInPlace = [];
+    else if (label === '#view' && key === 'innerHTML') {
+      this.drawings += 1;
+      this.viewInPlace = [];
+      this.rows.clear();
+    }
+    else if (label === '#view #importFile.click' && key === '()') this.choosing = true;
     else if (label.startsWith('#view ')) this.viewInPlace.push([label.slice('#view '.length), key, value]);
     // And the bar at the foot is told what it is whenever the routine's buttons take the tabs' place or give it back.
     else if (label === '.tabbar.setAttribute' && key === '()') {
@@ -409,12 +577,13 @@ class Page {
  * finds for it. Without `hits` the click lands on the element itself, which
  * the classic app's player takes for a tap beside its card. Such a click is
  * for a listener that asks nothing else of it: a stand-in element answers
- * `closest` like any other question, with another stand-in.
+ * `closest` like any other question, with another stand-in. `row` is the row
+ * of the History screen that the click lands on, if it lands on one.
  */
-export function click(currentTarget, hits) {
+export function click(currentTarget, hits, row = null) {
   const event = {
     type: 'click',
-    target: hits ? { closest: selector => hits[selector] ?? null } : currentTarget,
+    target: hits ? { closest: selector => hits[selector] ?? null, row } : currentTarget,
     currentTarget,
     stopped: false,
     stopPropagation() { event.stopped = true; },
@@ -499,6 +668,32 @@ export function loadClassic() {
       static now() { return __now(); }
     };
   })()`, g);
+  // A day and a number are written in the words of the device. Here that is English, on whatever machine the
+  // cases are made: the app names no language, and one that is not named is this one. The engine makes a formatter
+  // anew at every such call, which was half the time that the History screen's cases took. Here one is made for
+  // each way of writing and each time zone, and it writes the same.
+  g.__zone = () => world?.zone ?? '';
+  vm.runInContext(`(() => {
+    const made = new Map();
+    const formatter = (kind, language, how) => {
+      if (language !== undefined && !(Array.isArray(language) && !language.length)) throw new Error('js/app.js names a language');
+      const key = kind + ' ' + __zone() + ' ' + JSON.stringify(how);
+      if (!made.has(key)) made.set(key, new Intl[kind]('en-US', how));
+      return made.get(key);
+    };
+    const date = (d, language, how) => {
+      const f = formatter('DateTimeFormat', language, how);
+      return Number.isNaN(d.getTime()) ? 'Invalid Date' : f.format(d);
+    };
+    Date.prototype.toLocaleDateString = function (language, how) { return date(this, language, how); };
+    // With nothing said of how, a formatter writes a day and no time. The app always says how it wants a time.
+    Date.prototype.toLocaleTimeString = function (language, how) {
+      if (!how) throw new Error('js/app.js writes a time and does not say how');
+      return date(this, language, how);
+    };
+    Date.prototype.toLocaleString = () => { throw new Error('js/app.js writes a moment in a way the stand-in page does not know'); };
+    Number.prototype.toLocaleString = function (language, how) { return formatter('NumberFormat', language, how).format(this); };
+  })()`, g);
   // Every Math.random() is written down: the classic app builds a new device's id from one.
   g.__random = () => { const x = world.random(); world.randoms.push(x); return x; };
   vm.runInContext('Math.random = () => __random()', g);
@@ -508,7 +703,12 @@ export function loadClassic() {
   g.CustomEvent = class CustomEvent {
     constructor(type, init) { this.type = type; this.detail = init?.detail ?? null; }
   };
-  g.dispatchEvent = event => { world.events.push(event.type); return true; };
+  g.dispatchEvent = event => {
+    world.events.push(event.type);
+    // js/sync.js hears of a change, where it is left to sync by itself.
+    if (world.network) world.page.fire(g, event.type, event, ['sync']);
+    return true;
+  };
   g.requestAnimationFrame = () => 0;        // nothing is ever painted
   g.cancelAnimationFrame = () => {};
   g.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
@@ -521,7 +721,31 @@ export function loadClassic() {
   g.scrollY = 0;
   g.scrollTo = (x, y) => { world.scrollY = g.scrollY = y; };
   g.location = { protocol: 'https:', href: 'https://example.invalid/exercises/', reload() { world.reloads += 1; } };
-  g.confirm = () => true;
+  // A question that has two answers. The step says beforehand which one is given, and a question that no step
+  // reckons with is an error.
+  g.confirm = question => {
+    if (world.confirmAnswer === null) throw new Error(`the app asks "${question}", and the step has no answer to it`);
+    world.confirmed.push(String(question));
+    return world.confirmAnswer;
+  };
+  // A file that the app hands out: text, behind an address that is good until it is taken back.
+  g.Blob = class Blob {
+    constructor(parts, options) {
+      if (parts.length !== 1 || typeof parts[0] !== 'string') throw new Error('the app makes a file of something else than one text');
+      this.text = parts[0];
+      this.type = options?.type ?? '';
+    }
+  };
+  g.URL = {
+    createObjectURL(blob) {
+      const address = `blob:${++world.blobIds}`;
+      world.blobs.set(address, blob);
+      return address;
+    },
+    revokeObjectURL(address) {
+      if (!world.blobs.delete(address)) throw new Error(`the app takes back an address that leads nowhere: ${address}`);
+    },
+  };
   // What the app asks for, and what it offers to start from, are kept: [the question, the text]. The answer is a
   // text, null where the question is waved away, or OK with nothing typed, which a browser answers with the text
   // that the question started from.
@@ -565,6 +789,8 @@ export function loadClassic() {
      * @param o.now      the clock, in ms since 1970
      * @param o.zone     an IANA time zone for local days, for example Etc/GMT+3
      * @param o.random   a function giving the next Math.random()
+     * @param o.network  js/sync.js is left to itself: it hears of changes and of the page that comes and
+     *                   goes, its timers run, and what it asks of GitHub waits in `held` for an answer
      */
     constructor(o) {
       this.storage = new FakeStorage(o.storage ?? {}, o.quota ?? null);
@@ -585,13 +811,33 @@ export function loadClassic() {
             return Promise.resolve({ release: () => { this.effects.push('sleep'); return Promise.resolve(); } });
           },
         },
+        clipboard: {
+          writeText: async text => {
+            if (this.clipboard !== 'takes it') throw new DOMException('Write permission denied.', 'NotAllowedError');
+            this.copied = String(text);
+          },
+        },
       };
+      this.network = o.network ?? false;
+      this.sent = [];                   // every request of the step
+      this.held = [];                   // the requests that wait for an answer, the first one first
       this.gist = o.gist ?? null;       // the text of the shared file, or null if there is none
       this.pushFails = false;
       this.pushed = [];
       this.promptAnswer = null;
       this.prompted = false;
       this.asked = null;
+      // What Settings ask, and the answer that the step has ready: true, false, or null where it reckons with no question.
+      this.confirmAnswer = null;
+      this.confirmed = [];
+      // Files: those that lie ready under an address, and the one that was handed out, { name, text, type }.
+      this.blobIds = 0;
+      this.blobs = new Map();
+      this.handedOut = null;
+      // The clipboard: "takes it", or "refuses", and then whether the old way of copying a selection works.
+      this.clipboard = 'takes it';
+      this.copiesSelection = false;
+      this.copied = null;
       this.reloads = 0;
       this.timers = new Map();
       this.timerIds = 0;
@@ -638,7 +884,13 @@ export function loadClassic() {
 
     // — the gist —
 
+    /**
+     * What the app asks of GitHub. Where js/sync.js is left to itself it
+     * waits: the step after it may be its answer (`answer`), or something
+     * else that happens meanwhile.
+     */
     request(url, options) {
+      if (this.network) return this.hold(url, options);
       const method = options.method || 'GET';
       const reply = (status, body) => ({ ok: status < 400, status, json: async () => body });
       if (!/^https:\/\/api\.github\.com\/gists\/[\w-]+$/.test(url)) return reply(404, {});
@@ -656,12 +908,54 @@ export function loadClassic() {
       return reply(405, {});
     }
 
+    hold(url, options) {
+      const known = ['method', 'headers', 'body'];
+      const odd = Object.keys(options).find(key => !known.includes(key) || (key === 'body' && typeof options.body !== 'string'));
+      // js/sync.js keeps an error of a sync by itself to itself, so this one is put where the step finds it.
+      if (odd !== undefined) this.errors.push(new Error(`a request says something of "${odd}" that the stand-in network does not know`));
+      const request = [options.method ?? 'GET', url, Object.entries(options.headers ?? {}), options.body ?? null];
+      this.sent.push(request);
+      return new Promise((yes, no) => this.held.push({ request, yes, no }));
+    }
+
+    /**
+     * The answer to one of the requests that wait: a status and a text, or
+     * null where none came. What the app does with it goes on by itself.
+     */
+    async answer(n, reply) {
+      const [{ yes, no }] = this.held.splice(n, 1);
+      if (reply === null) no(new TypeError(NO_ANSWER));
+      else {
+        yes({
+          ok: reply.status >= 200 && reply.status <= 299,
+          status: reply.status,
+          text: async () => reply.text,
+          json: async () => {
+            try {
+              return parseInside(reply.text);
+            } catch {
+              throw new SyntaxError(NOT_READ);
+            }
+          },
+        });
+      }
+      await flush();
+    }
+
+    /** When js/sync.js is to sync by itself next, or null: there is no such moment. */
+    get syncsAt() {
+      const its = [...this.timers.values()].filter(t => t.file === 'sync');
+      if (its.length > 1) throw new Error(`js/sync.js has ${its.length} timers`);
+      return its[0]?.at ?? null;
+    }
+
     // — timers —
 
     timersFor(file) {
       // js/sync.js only uses timers to sync by itself a little after a change.
-      // The tests call a sync when they want one, so its timers never fire.
-      const inert = file === 'sync';
+      // The tests call a sync when they want one, so its timers never fire,
+      // but for the cases that are about just that.
+      const inert = file === 'sync' && !this.network;
       const add = (fn, ms, period, args) => {
         const id = ++this.timerIds;
         this.timers.set(id, { id, file, fn, args, ms: Number(ms) || 0, at: this.now + (Number(ms) || 0), period, inert });
@@ -686,26 +980,37 @@ export function loadClassic() {
       }
       // 'r': the routine's tick. 'p': the player's tick. 't': the long press
       // on the weight ran out and asked for a number. 'v': the viewer has
-      // waited long enough to know that a tap was a single one.
+      // waited long enough to know that a tap was a single one. 's': a sync
+      // was due by itself.
       const kind = t.period !== null ? (t.file === 'routine' ? 'r' : 'p') : this.prompted ? 't'
-        : t.file === 'app' && t.ms === VIEWER_WAIT ? 'v' : null;
+        : t.file === 'app' && t.ms === VIEWER_WAIT ? 'v' : t.file === 'sync' ? 's' : null;
       if (kind) this.ticks.push([this.now, kind]);
       await flush();
     }
 
-    /** Lets `ms` of time pass with the page awake: every timer fires when it is due. */
-    async advance(ms) {
-      const until = this.now + ms;
+    /**
+     * Lets `ms` of time pass with the page awake: every timer fires when it
+     * is due. With `stops`, time stands still in the millisecond before the
+     * first timer that it is true of. Returns how much time has passed.
+     */
+    async advance(ms, stops = null) {
+      const from = this.now;
+      const until = from + ms;
       for (;;) {
         let next = null;
         for (const t of this.timers.values()) {
           if (!t.inert && t.at <= until && (!next || t.at < next.at || (t.at === next.at && t.id < next.id))) next = t;
         }
         if (!next) break;
+        if (stops && [...this.timers.values()].some(t => !t.inert && t.at <= next.at && stops(t))) {
+          this.now = Math.max(this.now, next.at - 1);
+          return this.now - from;
+        }
         if (next.at > this.now) this.now = next.at;
         await this.fireTimer(next, false);
       }
       this.now = until;
+      return ms;
     }
 
     /**
@@ -729,6 +1034,7 @@ export function loadClassic() {
       this.scrollY = 0;      // a page that is opened again starts at its top
       this.enter();
       this.timers.clear();
+      this.held = [];        // no answer finds the page that asked
       this.page = new Page(this, tabBarHtml, tabBarSays, emptyIds);
       const files = { data };
       const run = name => {
@@ -764,8 +1070,8 @@ export function loadClassic() {
     /** Tells the page it went to the background or came back, as the browser would. */
     async visibility(state) {
       this.page.visibility = state;
-      // Only the routine and the app hear it. js/sync.js would start a sync of its own.
-      this.page.fire(this.page.document, 'visibilitychange', { type: 'visibilitychange' }, ['routine', 'app']);
+      // js/sync.js would start a sync of its own, and hears of it only where that is what the case is about.
+      this.page.fire(this.page.document, 'visibilitychange', { type: 'visibilitychange' }, [...(this.network ? ['sync'] : []), 'routine', 'app']);
       await flush();
     }
 
@@ -802,6 +1108,7 @@ export function loadClassic() {
         errors: this.errors,
         // Everything the app said in its toast, in the order it said it.
         said: this.page ? this.page.said : [],
+        sent: this.sent,
       };
       if (this.page) this.page.said = [];
       this.events = [];
@@ -809,6 +1116,7 @@ export function loadClassic() {
       this.ticks = [];
       this.randoms = [];
       this.errors = [];
+      this.sent = [];
       this.chime = null;
       return taken;
     }

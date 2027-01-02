@@ -34,11 +34,14 @@ https://gabrielom.github.io/exercises/v2/ and inside the same installed app:
 - In v2, **‹ Classic** leads back, and **Diagnostics** has a switch, "Open v2
   when the app starts". If v2 ever fails to start, the app opens the classic
   version again by itself.
-- For now v2 has two of the three screens, Exercises with its player and
-  Routine. History and the settings come next. What you log in v2 stays in
-  v2, and what you log in the classic app is taken in at every start of v2.
-  v2 changes none of the classic app's data, and it keeps a copy of it on the
-  device before a new build first runs.
+- v2 has the three screens, Exercises with its player, Routine and History,
+  and Settings behind the gear on the History screen. What you log in the
+  classic app is taken in at every start of v2. What you log in v2 stays in v2
+  until you connect it to sync: where the classic app on the device syncs, one
+  tap in v2's Settings joins the same gist, and from then on what you log in
+  either app shows up in both. Nothing syncs before that tap. v2 writes
+  nothing into the classic app's data on the device, and it keeps a copy of it
+  there before a new build first runs.
 
 What each milestone found is in [`docs/rewrite/`](docs/rewrite/README.md).
 Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).

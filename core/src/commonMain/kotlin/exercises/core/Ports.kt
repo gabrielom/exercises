@@ -30,6 +30,43 @@ interface Clock {
 
     /** The local calendar day of a moment, as the classic app writes it: 2026-12-17. */
     fun localDay(ms: Long): String
+
+    /** What a clock on the wall reads at a moment, as the classic app writes it: 9:05, 21:30. */
+    fun localTime(ms: Long): String
+
+    /**
+     * The moment at which a local day begins, `new Date(year, month - 1, day)`
+     * in JavaScript: when the clocks here read midnight. Where they were put
+     * forward over that midnight, it is what they would have called midnight
+     * had they stayed as they were. Where they were put back and read it
+     * twice, it is the first time.
+     */
+    fun midnight(day: CalendarDay): Long
+}
+
+/**
+ * Days and numbers in the words of the device's language. The classic app
+ * has the browser write them (`toLocaleDateString`, `toLocaleString`) and
+ * names no language, so they come out in the browser's own.
+ */
+interface Language {
+    /** The day of the week, the month and the day, in short: "Fri, Dec 25". */
+    fun weekdayAndDay(day: CalendarDay): String
+
+    /** The month that a day lies in, in short: "Dec". */
+    fun month(day: CalendarDay): String
+
+    /** The same with its year: "Dec 2026". */
+    fun monthAndYear(day: CalendarDay): String
+
+    /** The same with the month in full: "December 2026". */
+    fun wholeMonthAndYear(day: CalendarDay): String
+
+    /** The whole day in figures: "12/25/2026". */
+    fun date(day: CalendarDay): String
+
+    /** A number with its thousands set apart and at most three places behind the point: "2,700". */
+    fun number(n: Double): String
 }
 
 /** What this device calls itself in the list of synced devices. */
@@ -73,6 +110,81 @@ interface WakeLock {
 }
 
 class Effects(val sound: Sound, val haptics: Haptics, val wakeLock: WakeLock)
+
+/**
+ * The user's own files: a backup goes out as one and comes back in as one.
+ *
+ * Both are asked for within the tap that wants them. A browser opens its
+ * list of files, and lets a page hand one out, only while it answers a touch
+ * of the user's.
+ */
+interface UserFiles {
+    /**
+     * Hands a text out as a file.
+     *
+     * @param saved it is out. [saved] is told where, if the device says so,
+     *   and null where a browser took it for a download, which it puts where
+     *   the user has told it to.
+     * @param failed it is not, with the reason in a few words.
+     */
+    fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit)
+
+    /**
+     * Lets the user choose a file. One of the three is called, once, whenever
+     * that is: [chosen] with what it holds, [none] if the list of files was
+     * closed again, [failed] with the reason why it cannot be read. If the
+     * user is asked anew meanwhile, only that counts.
+     */
+    fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit)
+}
+
+/** For an app that was handed no way to the user's files. */
+object NoUserFiles : UserFiles {
+    private const val WHY = "this build cannot reach your files"
+    override fun save(name: String, text: String, saved: (path: String?) -> Unit, failed: (why: String) -> Unit) = failed(WHY)
+    override fun choose(chosen: (text: String) -> Unit, none: () -> Unit, failed: (why: String) -> Unit) = failed(WHY)
+}
+
+/** The device's clipboard, to be asked within a tap like [UserFiles]. */
+interface Clipboard {
+    /** Puts a text on it and says whether it is there. */
+    fun copy(text: String, done: (copied: Boolean) -> Unit)
+}
+
+object NoClipboard : Clipboard {
+    override fun copy(text: String, done: (copied: Boolean) -> Unit) = done(false)
+}
+
+/**
+ * The network, as far as the app uses it: one request to one address, and the
+ * whole answer as text. Which addresses a page may ask is the shell's to say
+ * (its content security policy).
+ */
+interface Network {
+    /**
+     * Sends a request.
+     *
+     * @param answered called once, with the answer, whatever its status is,
+     *   or with null where none came: there is no network, the page may not
+     *   ask that address, the request cannot be sent as it is, or nothing
+     *   was heard for a minute.
+     */
+    fun send(request: Request, answered: (Answer?) -> Unit)
+}
+
+/** What is sent, to a whole address with its "https://". */
+class Request(val method: String, val address: String, val headers: List<Pair<String, String>> = emptyList(), val body: String? = null)
+
+/** What came back. */
+class Answer(val status: Int, val text: String) {
+    /** The status says that it went well. */
+    val ok: Boolean get() = status in 200..299
+}
+
+/** For an app that was handed no network. */
+object NoNetwork : Network {
+    override fun send(request: Request, answered: (Answer?) -> Unit) = answered(null)
+}
 
 /**
  * The trail of entries that a browser keeps for a page, and that its Back
@@ -119,13 +231,81 @@ object NoPageHistory : PageHistory {
     override fun go(by: Int): Boolean = false
 }
 
-/**
- * The shared file that devices sync through: one text, read and replaced as a
- * whole. Today that is a file in a private gist.
- */
-interface SyncTransport {
-    /** The file's text, or null if there is no file yet. */
-    suspend fun pull(): String?
+/** What came of a look for a newer build ([Host.look]). */
+enum class Look {
+    /** There is none: the running one is the newest. */
+    CURRENT,
 
-    suspend fun push(content: String)
+    /** There is one, and it lies ready on the device. */
+    READY,
+
+    /** Nobody could be asked. */
+    NO_ANSWER,
+
+    /** There is one, and it did not come whole. The next look goes on from what has come. */
+    CUT_SHORT,
+}
+
+/**
+ * What the app runs in. On the web that is the page around it, the shell: it
+ * knows which build runs, fetches a newer one beside it and starts that, and
+ * it leads to the classic app and to the Diagnostics screen.
+ *
+ * It looks for a newer build by itself as well, after each start. Whoever
+ * shows what it knows hears of a change by [listen].
+ */
+interface Host {
+    /** What the running release is called: "2.0.0". Empty where nobody says so. */
+    val version: String
+
+    /** What tells the running build from every other: "c2abc9bddfe7". Empty where nobody says so. */
+    val build: String
+
+    /** What came of the last look for a newer build, or null: there was none since the start. */
+    fun looked(): Look?
+
+    /** When that was, in milliseconds since 1970, or null. */
+    fun lookedAt(): Long?
+
+    /** The newer build that is being fetched, or null. */
+    fun coming(): String?
+
+    /** The newer build that lies ready on the device, or null. */
+    fun ready(): String?
+
+    /** Looks for a newer build, and fetches it if there is one. [done] is called once. */
+    fun look(done: (Look) -> Unit)
+
+    /** Starts the build that lies ready, in the place of the running one. Whatever is going on in the app ends. */
+    fun startReady()
+
+    /** Opens the classic app in the place of this one. */
+    fun openClassic()
+
+    /** Opens the Diagnostics screen over the app. */
+    fun openDiagnostics()
+
+    /** Whether v2 opens when the app is started, and not the classic app. */
+    var opensFirst: Boolean
+
+    /** [heard] is called whenever something of the above may have become otherwise. There is one listener. */
+    fun listen(heard: () -> Unit)
+}
+
+/** For an app that runs in nothing that it knows of, such as a test. */
+object NoHost : Host {
+    override val version = ""
+    override val build = ""
+    override fun looked(): Look? = null
+    override fun lookedAt(): Long? = null
+    override fun coming(): String? = null
+    override fun ready(): String? = null
+    override fun look(done: (Look) -> Unit) = done(Look.NO_ANSWER)
+    override fun startReady() {}
+    override fun openClassic() {}
+    override fun openDiagnostics() {}
+    override var opensFirst: Boolean
+        get() = false
+        set(_) {}
+    override fun listen(heard: () -> Unit) {}
 }

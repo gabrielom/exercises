@@ -86,8 +86,15 @@ class Store(
      */
     val writes: StateFlow<Int> get() = written
 
+    /** Called when [revision] has gone up, for the sync that follows a change ([GistSync.changed]). */
+    internal var onChange: () -> Unit = {}
+
+    /** Called when everything has been deleted, for what belongs to it and lies elsewhere ([Takeover.forget]). */
+    internal var onReset: () -> Unit = {}
+
     private fun changed() {
         changes.value += 1
+        onChange()
     }
 
     // ————— keys —————
@@ -96,12 +103,18 @@ class Store(
 
     private val lastRead = HashMap<String, Read>()
 
+    /** The text under every key that was read or written here, as it was then, and null where there was none. */
+    private val known = HashMap<String, String?>()
+
+    /** Something was read that is not what was [known], and nobody has been told yet. */
+    private var news = false
+
     /**
      * The value under a key, or null if the key is empty or does not hold
      * JSON. A stored `null` comes back as [JsonNull], which is not the same.
      */
     fun get(k: String): JsonValue? {
-        val text = try { storage.read(prefix + k) } catch (e: StorageException) { null } ?: return null
+        val text = text(k) ?: return null
         // Reading the same text again gives the same value, and values never change.
         lastRead[k]?.let { if (it.text == text) return it.value }
         val value = try { Json.parse(text) } catch (e: JsonParseException) { return null }
@@ -119,17 +132,39 @@ class Store(
         }
         if (k in failures.value) failures.value = failures.value - k
         if (Json.losesOnTheWay(value)) lastRead.remove(k) else lastRead[k] = Read(text, value)
+        known[k] = text
         written.value += 1
     }
 
     fun remove(k: String) {
         lastRead.remove(k)
         storage.remove(prefix + k)
+        known[k] = null
         written.value += 1
     }
 
     /** The text under a key as it is stored, or null if there is none or it cannot be read. */
-    internal fun text(k: String): String? = try { storage.read(prefix + k) } catch (e: StorageException) { null }
+    internal fun text(k: String): String? {
+        val text = try { storage.read(prefix + k) } catch (e: StorageException) { return null }
+        if (k in known && known[k] != text) news = true
+        known[k] = text
+        return text
+    }
+
+    /**
+     * Whether something else has written this data since this was last asked:
+     * another page of the site, which after the cutover can be the classic
+     * app. Whoever shows what is stored hears of it ([writes]). It is news
+     * also when a tap or a sync has read it here in between.
+     */
+    internal fun changedOutside(): Boolean {
+        // Each is read again, and one that storage does not hand out just now is as it was.
+        for (k in known.keys.toList()) text(k)
+        if (!news) return false
+        news = false
+        written.value += 1
+        return true
+    }
 
     /**
      * Stores a text as it is, and for null removes the key. This is for the
@@ -145,6 +180,7 @@ class Store(
             return false
         }
         if (k in failures.value) failures.value = failures.value - k
+        known[k] = text
         written.value += 1
         return true
     }
@@ -371,6 +407,9 @@ class Store(
             if (key.startsWith(prefix)) storage.remove(key)
         }
         lastRead.clear()
+        known.clear()
+        news = false
+        onReset()
         // What starts the store again removes a key, so [writes] goes up here as well.
         init()
     }

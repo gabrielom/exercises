@@ -2,6 +2,7 @@
 
 package exercises.platform
 
+import exercises.core.CalendarDay
 import exercises.core.Clock
 import exercises.core.DeviceIdentity
 import exercises.core.DeviceNames
@@ -16,6 +17,10 @@ class BrowserClock : Clock {
     override fun nowMs(): Long = jsNow().toLong()
 
     override fun localDay(ms: Long): String = jsLocalDay(ms.toDouble())
+
+    override fun localTime(ms: Long): String = jsLocalTime(ms.toDouble())
+
+    override fun midnight(day: CalendarDay): Long = jsMidnight(day.year, day.month, day.day).toLong()
 }
 
 private fun jsNow(): Double = js("Date.now()")
@@ -24,6 +29,23 @@ private fun jsLocalDay(ms: Double): String = js(
     """(() => {
         const d = new Date(ms), two = n => String(n).padStart(2, '0');
         return d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
+    })()"""
+)
+
+/** The classic app's `clockOf`. */
+private fun jsLocalTime(ms: Double): String = js(
+    """(() => {
+        const d = new Date(ms);
+        return d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0');
+    })()"""
+)
+
+/** `new Date(year, month - 1, day)`, but for the years below 100, which that takes for years of the last century. */
+private fun jsMidnight(year: Int, month: Int, day: Int): Double = js(
+    """(() => {
+        const d = new Date(2000, 0, 1);
+        d.setFullYear(year, month - 1, day);
+        return d.getTime();
     })()"""
 )
 

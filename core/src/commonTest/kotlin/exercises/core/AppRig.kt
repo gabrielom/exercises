@@ -57,27 +57,76 @@ internal class Guarded(val under: MemoryStorage) : Storage {
     }
 }
 
+/** Storage as the app has it after the cutover, when all of the keys are its own: it can have no room for some, refuse to remove some, and answer nothing at all. */
+internal class Roomy(private val under: MemoryStorage) : Storage {
+    /** Every key written ("+key") or removed ("-key"), in order. */
+    val changes = ArrayList<String>()
+    var full: (String) -> Boolean = { false }
+    var stuck: (String) -> Boolean = { false }
+    var refusing = false
+
+    private fun asked() {
+        if (refusing) throw StorageException("no access")
+    }
+
+    override fun read(key: String): String? {
+        asked()
+        return under.read(key)
+    }
+
+    override fun write(key: String, value: String) {
+        asked()
+        if (full(key)) throw StorageException("no room for $key")
+        changes += "+$key"
+        under.write(key, value)
+    }
+
+    override fun remove(key: String) {
+        asked()
+        if (stuck(key)) throw StorageException("$key cannot be removed")
+        changes += "-$key"
+        under.remove(key)
+    }
+
+    override fun keys(): List<String> {
+        asked()
+        return under.keys()
+    }
+}
+
 /**
  * One device with the classic app's data on it, and the preview started on
  * it as often as a test likes. Every start is a new [App] on what the last
  * one left stored, as a page that is opened again.
  */
-internal class AppRig {
+internal class AppRig(name: String = "Mac", id: String = "dev-1") {
     val under = MemoryStorage()
     val storage = Guarded(under)
+    val roomy = Roomy(under)
     val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
-    val device = FakeDevice("Mac", listOf("dev-1"))
+    val device = FakeDevice(name, listOf(id))
     val playerFx = RecordingEffects()
     val routineFx = RecordingEffects()
 
     /** The browser's trail for the page. It outlives a start, as a browser keeps the trail of a page that is loaded again. */
     var history = FakeHistory()
 
+    /** The way to GitHub. */
+    var network: Network = NoNetwork
+
+    /** What the app runs in. */
+    var host: Host = NoHost
+
     /** The classic app's own store on this device: how its data comes to be what it is. */
     val classic = Store(under, clock, device).also { it.init() }
 
-    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history).also { app ->
+    fun start(): App = App(storage, clock, device, playerFx.effects, routineFx.effects, history, network = network, host = host).also { app ->
         // As a page does: the browser's word that it has walked goes to the app that is running now.
+        history.went = { app.wayBack.went() }
+    }
+
+    /** The app of after the cutover, started on what lies on the device ([Stage.LIVE]). */
+    fun live(): App = App(roomy, clock, device, playerFx.effects, routineFx.effects, history, network = network, host = host, stage = Stage.LIVE).also { app ->
         history.went = { app.wayBack.went() }
     }
 

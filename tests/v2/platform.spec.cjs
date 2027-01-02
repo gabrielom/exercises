@@ -17,23 +17,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO, sleep, until, settled, checkForUpdate } = require('./support.cjs');
+const { SKIP, address, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
 
-const PROBE = path.join(REPO, 'platform', 'probe', 'build', 'dist', 'wasmJs', 'productionExecutable', 'probe.mjs');
-// On a machine of one's own the probe may not be built yet. On GitHub it has
-// to be there: a build that leaves it out must not pass for lack of it.
-test.skip(() => !fs.existsSync(PROBE) && !process.env.CI,
-  'the probe is not built: ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution');
-
-const address = server => server.origin + '/exercises/tests/platform/';
-
-async function open(page, server) {
-  await page.goto(address(server));
-  await until(page, () => document.getElementById('state').textContent !== 'loading');
-  expect(await page.textContent('#state'), 'the probe loads under the page\'s policy').toBe('ready');
-}
-
-// One call into the probe. An answer that starts with "!" is a refusal.
-const run = (page, what, a = '', b = '') => page.evaluate(([what, a, b]) => globalThis.__probe.run(what, a, b), [what, a, b]);
+test.skip(...SKIP);
 
 // A context of its own, for a test that needs another time zone or another
 // device. Its pages' errors are gathered like those of the test's own page.
@@ -203,6 +189,170 @@ test('the clock: the time is the browser\'s, and a day is the day the classic ap
     await context.close();
   }
   expect(errors, 'no page errors').toEqual([]);
+});
+
+// How the classic app's History screen reads a stored day and writes days and numbers, as it stands
+// in its source: a program that puts its own functions on the page as `__classic`. A page's policy
+// allows no program made of text, so the test hands it to the browser itself (`evaluate` with a text).
+function classicHistoryWords() {
+  const source = fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8');
+  const find = (what, pattern) => {
+    const found = pattern.exec(source);
+    if (!found) throw new Error(`js/app.js ${what} another way now: read how, and bring core/, platform/ and this test in step`);
+    return found[1];
+  };
+  const split = String.raw`\.split\('-'\)\.map\(Number\);`;
+  return `globalThis.__classic = (() => {
+    ${find('reads a day', /^(const dateOf = d => \{.*\};)$/m)}
+    ${find('counts months', /^(const monthIdx = ymd => \{.*\};)$/m)}
+    ${find('names a month', /^(const monthName = mi => .*;)$/m)}
+    ${find('writes a time of day', /^(const clockOf = t => \{.*\};)$/m)}
+    return {
+      dateOf,
+      clockOf,
+      weekdayAndDay: d => { ${find('writes the label of a day', new RegExp(`^(  const \\[y, m, day\\] = d${split}\\n  return new Date\\(y, m - 1, day\\)\\.toLocaleDateString\\(.*\\);)$`, 'm'))} },
+      month: d => monthName(monthIdx(d)),
+      monthAndYear: d => { const days = [d]; return ${find('writes the first day of the log', /^    \? (dateOf\(days\[days\.length - 1\]\)\.toLocaleDateString\(.*\))$/m)}; },
+      wholeMonthAndYear: d => { const k = d.slice(0, 7); ${find('writes the title of a month', new RegExp(`^(    const \\[y, m\\] = k${split}\\n    const title = new Date\\(y, m - 1, 1\\)\\.toLocaleDateString\\(.*\\);)$`, 'm'))} return title; },
+      date: d => { const ts = dateOf(d).getTime(); return ${find('writes the day a device was seen on', /^  return (new Date\(ts\)\.toLocaleDateString\(\));$/m)}; },
+      number: vol => ${find('writes the volume of a day', /^      \+ \(vol \? ` · \$\{(vol\.toLocaleString\(\))\} kg` : ''\);$/m)},
+    };
+  })()`;
+}
+
+test('the clock: a day begins when the classic app has it begin, also where the clocks turn at midnight', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  // Clocks that are put forward and back at midnight (São Paulo until 2019, Santiago, Cairo), at two in the morning, at one,
+  // and by half an hour. In Apia a whole day never came: 30 December 2011.
+  const zones = ['America/Sao_Paulo', 'America/Santiago', 'Africa/Cairo', 'America/New_York', 'Europe/Lisbon', 'Australia/Lord_Howe', 'Pacific/Apia', 'Asia/Kathmandu', 'Pacific/Kiritimati'];
+  for (const timezoneId of zones) {
+    const { context, page } = await another(browser, { timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      const two = n => String(n).padStart(2, '0');
+      const days = [];
+      for (let t = Date.UTC(2005, 0, 1); t < Date.UTC(2032, 0, 1); t += 86400000) {
+        const d = new Date(t);
+        days.push(`${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`);
+      }
+      const recent = days.length;
+      // Long ago and far ahead.
+      days.push('1970-01-01', '1900-01-01', '1883-11-18', '100-1-1', '1999-12-31', '9999-12-31', '275760-09-12');
+      const midnights = days => globalThis.__probe.run('clock.midnights', days.join(' ')).split(' ');
+      const core = midnights(days);
+      const differ = [], begins = new Set();
+      days.forEach((day, i) => {
+        const at = globalThis.__classic.dateOf(day);
+        if (String(at.getTime()) !== core[i]) differ.push([day, String(at.getTime()), core[i]]);
+        if (i < recent) begins.add(at.getHours() * 60 + at.getMinutes());
+      });
+      // A year below 100 is that year here, where the classic app's text of a day means one of the last century.
+      const [ancient] = midnights(['50-5-6']).map(Number);
+      return {
+        compared: days.length, differ: differ.slice(0, 5), begins: [...begins].sort((a, b) => a - b),
+        ancient: [ancient - 1, ancient].map(at => globalThis.__probe.run('clock.day', String(at))),
+      };
+    });
+    expect(found.differ, `in ${timezoneId}, every day begins when the classic app has it begin`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(9800);
+    expect(found.ancient, 'the year 50').toEqual(['50-05-05', '50-05-06']);
+    // Where the clocks go forward at midnight, a day begins at one o'clock.
+    if (/Sao_Paulo|Santiago|Cairo/.test(timezoneId)) expect(found.begins, `${timezoneId} has days without a midnight`).toEqual([0, 60]);
+    await context.close();
+  }
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+test('the clock: a time of day is written as the classic app writes it, in any time zone and on the days when the clocks turn', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  // Zones that are off by a half and by three quarters of an hour among them, and clocks that turn at midnight and by half an hour.
+  for (const timezoneId of ['America/Sao_Paulo', 'America/New_York', 'Europe/Lisbon', 'Africa/Cairo', 'Asia/Kathmandu', 'Asia/Kolkata', 'Australia/Lord_Howe', 'Pacific/Kiritimati']) {
+    const { context, page } = await another(browser, { timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      // Every hour and a half and a little of two years, so that every minute of an hour comes up, and the ends of the calendar.
+      const moments = [0, -1, 59999, 60000, -86400000 * 365 * 100, 8.64e15, -8.64e15];
+      for (let t = Date.UTC(2026, 0, 1); t < Date.UTC(2028, 0, 1); t += 91 * 60000) moments.push(t);
+      const core = globalThis.__probe.run('clock.times', moments.join(' ')).split(' ');
+      const classic = moments.map(globalThis.__classic.clockOf);
+      const differ = moments.map((t, i) => [t, classic[i], core[i]]).filter(([, a, b]) => a !== b);
+      return { compared: moments.length, differ: differ.slice(0, 5), times: new Set(core).size, early: core.find(t => t.startsWith('0:0')) };
+    });
+    expect(found.differ, `in ${timezoneId}, every time of day reads as the classic app's clockOf`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(11000);
+    expect(found.times, 'every minute of a day came up').toBe(1440);
+    expect(found.early, 'the hour has one digit where it needs no more, and the minutes always two').toMatch(/^0:0\d$/);
+    await context.close();
+  }
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+// ————— the language —————
+
+test('the language: days and numbers are written as the classic app writes them, in the browser\'s own language and any time zone', async ({ browser, server }) => {
+  const errors = [];
+  const words = classicHistoryWords();
+  const samples = {};
+  // Languages with other letters, other digits and other calendars among them, and time zones at both ends of the date line.
+  const places = [['en-US', 'America/Sao_Paulo'], ['pt-BR', 'America/Santiago'], ['en-GB', 'Pacific/Kiritimati'], ['es-ES', 'Pacific/Pago_Pago'], ['fr-FR', 'Europe/Lisbon'],
+    ['de-DE', 'Asia/Kathmandu'], ['ja-JP', 'Asia/Tokyo'], ['ar-EG', 'Africa/Cairo'], ['th-TH', 'Asia/Bangkok']];
+  for (const [locale, timezoneId] of places) {
+    const { context, page } = await another(browser, { locale, timezoneId }, errors);
+    await open(page, server);
+    await page.evaluate(words);
+    const found = await page.evaluate(() => {
+      const two = n => String(n).padStart(2, '0');
+      const days = [];
+      for (let t = Date.UTC(2025, 0, 1); t < Date.UTC(2028, 0, 1); t += 86400000) {
+        const d = new Date(t);
+        days.push(`${d.getUTCFullYear()}-${two(d.getUTCMonth() + 1)}-${two(d.getUTCDate())}`);
+      }
+      days.push('1999-12-31', '2031-05-05', '100-01-01', '9999-12-31');
+      const ways = ['weekdayAndDay', 'month', 'monthAndYear', 'wholeMonthAndYear', 'date'];
+      const core = globalThis.__probe.run('language.days', days.join(' ')).split('\n').map(line => line.split('\t'));
+      const differ = [];
+      days.forEach((day, i) => ways.forEach((way, k) => {
+        const classic = globalThis.__classic[way](day);
+        if (classic !== core[i][k]) differ.push([day, way, classic, core[i][k]]);
+      }));
+      // The month before the year 100 is in the year 99. The core works that out, and the browser must not take that year for 1999.
+      globalThis.__probe.run('language.days', '99-12-5').split('\t').forEach((says, k) => {
+        const classic = globalThis.__classic[ways[k]]('100-00-05');
+        if (classic !== says) differ.push(['100-00-05', ways[k], classic, says]);
+      });
+      const numbers = [0, 7, 999, 1000, 2700, 12345, 1234567, 0.5, 42.5, 1234.5678, 0.0005, 0.00049, -3, -0, 1e21, 123456789012, 1.005, NaN, Infinity, -Infinity];
+      for (const n of numbers) {
+        const classic = globalThis.__classic.number(n), says = globalThis.__probe.run('language.number', String(Object.is(n, -0) ? '-0.0' : n));
+        if (classic !== says) differ.push([n, classic, says]);
+      }
+      return { compared: days.length, differ: differ.slice(0, 5), refusal: globalThis.__probe.run('language.refusal'), sample: [...core[358], globalThis.__probe.run('language.number', '2700.5')] };
+    });
+    expect(found.differ, `in ${locale}, every day and every number reads as in the classic app`).toEqual([]);
+    expect(found.compared).toBeGreaterThan(1000);
+    expect(found.refusal).toBe('');
+    samples[locale] = found.sample;
+    await context.close();
+  }
+  // The browser really wrote in nine languages: 25 December 2025 in some of them.
+  expect(samples['en-US']).toEqual(['Thu, Dec 25', 'Dec', 'Dec 2025', 'December 2025', '12/25/2025', '2,700.5']);
+  expect(samples['pt-BR'][3]).toBe('dezembro de 2025');
+  expect(samples['ja-JP'][3]).toBe('2025年12月');
+  expect(samples['de-DE'][4]).toBe('25.12.2025');
+  expect(new Set(Object.values(samples).map(s => s.join('|'))).size, JSON.stringify(samples)).toBe(places.length);
+  expect(errors, 'no page errors').toEqual([]);
+});
+
+test('the language: a browser that refuses to write days leaves the app with English, and says why', async ({ page, server, seen }) => {
+  await page.addInitScript(() => { Intl.DateTimeFormat = function () { throw new RangeError('Incorrect locale information provided'); }; });
+  await open(page, server);
+  expect(await run(page, 'language.days', '2025-12-25 2026-01-01')).toBe('Thu, Dec 25\tDec\tDec 2025\tDecember 2025\t12/25/2025\nThu, Jan 1\tJan\tJan 2026\tJanuary 2026\t1/1/2026');
+  expect(await run(page, 'language.number', '1234567.891')).toBe('1,234,567.891');
+  expect(await run(page, 'language.refusal')).toBe('RangeError: Incorrect locale information provided');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
 test('time passes in steps until it is told to stop', async ({ page, server, seen }) => {
@@ -434,13 +584,10 @@ test('the page: a key pressed on a link, a button or a field is theirs, and they
 // made is another matter, and the last test of this part looks at it.
 
 // One call into the probe, made by the page itself at a real tap on its button.
-async function atATap(page, what, a = '') {
-  await page.evaluate(([what, a]) => {
-    const button = document.getElementById('tap');
-    if (!button.asks) button.addEventListener('click', () => { button.answer = globalThis.__probe.run(...button.asks); });
-    button.asks = [what, a];
-    button.answer = undefined;
-  }, [what, String(a)]);
+async function atATap(page, what, a = '', b = '') {
+  await page.evaluate(([what, a, b]) => {
+    document.getElementById('tap').onclick = e => { e.target.answer = globalThis.__probe.run(what, a, b); };
+  }, [what, String(a), String(b)]);
   await page.click('#tap');
   return page.evaluate(() => document.getElementById('tap').answer);
 }
@@ -1474,6 +1621,315 @@ test('files: one that is not there, is refused or cannot be reached is counted, 
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— the user's own files, and the clipboard —————
+//
+// A browser opens its list of files, lets a page hand one out and lets it
+// write on the clipboard only while it answers a touch of the user's. So all
+// of it is asked for here at a real tap on the page's button (atATap), and so
+// is what the classic app does.
+
+// How the classic app hands out a backup and how it copies a text, as they
+// stand in its source: a program that puts both on the page as `__classic`,
+// with the parts of the app that they ask replaced by what the test says.
+function classicFilesAndClipboard() {
+  const source = fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8');
+  const find = (what, pattern) => {
+    const found = pattern.exec(source);
+    if (!found) throw new Error(`js/app.js ${what} another way now: read how, and bring platform/ and this test in step`);
+    return found[1];
+  };
+  return `globalThis.__classic = {
+    said: [],
+    export(name, text) {
+      const store = { exportData: () => text, localDate: () => name.replace(/^exercises-backup-|\\.json$/g, '') }, toast = words => { globalThis.__classic.said.push(words); };
+      ${find('tells the Mac app\'s window', /^export (const NATIVE = .*;)$/m)}
+      ${find('calls the native side', /^(function invoke\(cmd, args\) \{\n[\s\S]*?\n\})$/m)}
+      ${find('exports a backup', /^(async function doExport\(\) \{\n[\s\S]*?\n\})$/m)}
+      return doExport();
+    },
+    copy: (${find('copies a text', /^(async function copyText\(text\) \{\n[\s\S]*?\n\})$/m)}),
+  };`;
+}
+
+// One of those, at a real tap, and what it came to.
+async function classicAtATap(page, what, ...args) {
+  await page.evaluate(([what, args]) => {
+    document.getElementById('tap').onclick = e => { e.target.answer = globalThis.__classic[what](...args); };
+  }, [what, args]);
+  await page.click('#tap');
+  return page.evaluate(async () => document.getElementById('tap').answer);
+}
+
+// What an export could hold: a figure outside the basic plane, both line separators, quotes, and a size of a few years.
+const BACKUP = JSON.stringify({ app: 'exercises', note: 'Elevação · 🏋️ · \u2028 · "x"', log: Array.from({ length: 20000 }, (_, i) => ({ t: 1.7e12 + i, ex: 'calf-press', v: 30 })) }, null, 2) + '\n';
+
+test('a backup goes out as a download, under its name and to the character, as the classic app hands it out', async ({ page, server, seen }) => {
+  await page.clock.install();
+  await open(page, server);
+  await page.evaluate(classicFilesAndClipboard());
+  // What the browser is handed, and when it is taken back.
+  await page.evaluate(() => {
+    const { createObjectURL, revokeObjectURL } = URL;
+    globalThis.__blobs = [];
+    URL.createObjectURL = blob => {
+      const url = createObjectURL.call(URL, blob);
+      globalThis.__blobs.push({ url, type: blob.type, size: blob.size, taken: null });
+      return url;
+    };
+    URL.revokeObjectURL = url => {
+      revokeObjectURL.call(URL, url);
+      globalThis.__blobs.find(blob => blob.url === url).taken = Date.now();
+    };
+  });
+  const name = 'exercises-backup-2026-12-25.json';
+  const out = async (way, ...args) => {
+    const [download] = await Promise.all([page.waitForEvent('download'), way(page, ...args)]);
+    return { name: download.suggestedFilename(), text: fs.readFileSync(await download.path(), 'utf8') };
+  };
+  const classic = await out(classicAtATap, 'export', name, BACKUP);
+  const ours = await out(atATap, 'backup.save', name, BACKUP);
+  expect(await toldSoon(page), 'it is out, and no place is named: a browser says none').toBe('saved');
+  expect(ours.name).toBe(name);
+  expect(ours.text === BACKUP, 'every character').toBe(true);
+  expect({ ...ours, text: ours.text.length }, 'the same file as the classic app\'s').toEqual({ ...classic, text: classic.text.length });
+  expect(ours.text === classic.text).toBe(true);
+  expect(await page.evaluate(() => globalThis.__classic.said)).toEqual(['Backup downloaded']);
+
+  // The classic app takes the text back from under the link at once. The browser may still be reading it: v2 leaves it there for a minute.
+  const blobs = () => page.evaluate(() => globalThis.__blobs.map(({ type, size, taken }) => ({ type, size, taken: taken !== null })));
+  const size = Buffer.byteLength(BACKUP);
+  expect(await blobs()).toEqual([{ type: 'application/json', size, taken: true }, { type: 'application/json', size, taken: false }]);
+  await page.clock.fastForward(61000);
+  expect((await blobs())[1].taken, 'and no longer').toBe(true);
+  expect(await run(page, 'told'), 'nothing more is said of it').toBe('');
+
+  // A browser that makes no file of it.
+  await page.evaluate(() => { URL.createObjectURL = () => { throw new TypeError('no room for it'); }; });
+  await atATap(page, 'backup.save', name, '{}');
+  expect(await toldSoon(page)).toBe('not saved: no room for it');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('a backup in the window of the Mac app is written by its native side, as for the classic app, and nothing is downloaded', async ({ page, server, seen }) => {
+  await open(page, server);
+  await page.evaluate(classicFilesAndClipboard());
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  // The native side as Tauri puts it on the page: a call by name that ends in a value, or in the text of a refusal.
+  await page.evaluate(() => {
+    globalThis.__asked = [];
+    globalThis.__answer = () => '/Users/one/Downloads/exercises-backup-2026-12-25.json';
+    const invoke = by => async (command, args) => { globalThis.__asked.push([by, command, args]); return globalThis.__answer(); };
+    globalThis.__TAURI_INTERNALS__ = { invoke: invoke('internals') };
+    globalThis.__both = () => { globalThis.__TAURI__ = { core: { invoke: invoke('core') } }; };
+  });
+  const name = 'exercises-backup-2026-12-25.json', text = '{"log":[]}\n';
+  const both = async () => {
+    await classicAtATap(page, 'export', name, text);
+    await atATap(page, 'backup.save', name, text);
+    const ours = await toldSoon(page);
+    const [asked, said] = await page.evaluate(() => [globalThis.__asked.splice(0), globalThis.__classic.said.splice(0)]);
+    expect(asked.length, 'each asks once').toBe(2);
+    expect(asked[1], 'and both ask the same').toEqual(asked[0]);
+    return { ours, asked: asked[1], classic: said };
+  };
+  expect(await both()).toEqual({ ours: 'saved as /Users/one/Downloads/' + name, asked: ['internals', 'save_backup', { name, contents: text }], classic: ['Saved to Downloads/' + name] });
+
+  // A refusal comes as a text from the native side, and as an error from what stands in between.
+  await page.evaluate(() => { globalThis.__answer = () => { throw 'could not write the file: No space left on device'; }; });
+  expect(await both()).toMatchObject({ ours: 'not saved: could not write the file: No space left on device', classic: ['Export failed: could not write the file: No space left on device'] });
+  await page.evaluate(() => { globalThis.__answer = () => { throw new Error('the window is closing'); }; });
+  expect(await both()).toMatchObject({ ours: 'not saved: the window is closing', classic: ['Export failed: the window is closing'] });
+
+  // Where the window offers its other way to call, that one is asked.
+  await page.evaluate(() => { globalThis.__both(); globalThis.__answer = () => '/a/b/c.json'; });
+  expect(await both()).toMatchObject({ ours: 'saved as /a/b/c.json', asked: ['core', 'save_backup', { name, contents: text }] });
+
+  // A window with nobody to call.
+  await page.evaluate(() => { delete globalThis.__TAURI__; globalThis.__TAURI_INTERNALS__ = {}; });
+  await classicAtATap(page, 'export', name, text);
+  await atATap(page, 'backup.save', name, text);
+  expect(await toldSoon(page)).toBe('not saved: desktop bridge unavailable');
+  expect(await page.evaluate(() => globalThis.__classic.said)).toEqual(['Export failed: desktop bridge unavailable']);
+  expect(downloads, 'no download anywhere').toBe(0);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('a backup that is chosen comes in to the character, and a list of files that is closed again says so', async ({ page, context, server, seen, browserName }) => {
+  await open(page, server);
+  const ask = async () => (await Promise.all([page.waitForEvent('filechooser'), atATap(page, 'backup.choose')]))[0];
+  const fields = () => page.evaluate(() => [...document.querySelectorAll('input[type=file]')].map(field => [field.accept, field.multiple, field.checkVisibility()]));
+
+  const chooser = await ask();
+  expect(chooser.isMultiple()).toBe(false);
+  expect(await fields(), 'the classic app\'s own asking: one file, a JSON one, and nothing of it to be seen').toEqual([['application/json', false, false]]);
+  expect(fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8')).toContain('<input type="file" id="importFile" accept="application/json" hidden>');
+  await chooser.setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(BACKUP) });
+  expect(await toldSoon(page) === 'chosen: ' + BACKUP, 'every character').toBe(true);
+  expect(await fields(), 'nothing is left on the page').toEqual([]);
+
+  // The same file once more, one that is empty, and one that is no text: what a browser makes of it, as `file.text()` in the classic app does.
+  for (const bytes of [Buffer.from(BACKUP), Buffer.alloc(0), Buffer.from([0xef, 0xbb, 0xbf, 0x7b, 0xff, 0x7d])]) {
+    await (await ask()).setFiles({ name: 'backup.json', mimeType: 'application/json', buffer: bytes });
+    expect(await toldSoon(page) === 'chosen: ' + new TextDecoder().decode(bytes), `${bytes.length} bytes`).toBe(true);
+  }
+
+  // The list is closed and nothing chosen. Chromium can be told to close it. For WebKit the page says what a browser says then.
+  if (browserName === 'chromium') {
+    const session = await context.newCDPSession(page);
+    await session.send('Page.setInterceptFileChooserDialog', { enabled: true, cancel: true });
+    await atATap(page, 'backup.choose');
+    expect(await toldSoon(page)).toBe('none chosen');
+    await session.send('Page.setInterceptFileChooserDialog', { enabled: true });
+    await session.detach();
+  } else {
+    await ask();
+    await page.evaluate(() => { document.querySelector('input[type=file]').dispatchEvent(new Event('cancel', { bubbles: true })); });
+    expect(await toldSoon(page)).toBe('none chosen');
+  }
+  expect(await fields()).toEqual([]);
+  // And one that says it with an empty list.
+  await (await ask()).setFiles([]);
+  const emptied = await page.evaluate(() => {
+    const field = document.querySelector('input[type=file]');
+    if (field) field.dispatchEvent(new Event('change', { bubbles: true }));
+    return field !== null;
+  });
+  expect(await toldSoon(page), `the browser ${emptied ? 'said nothing by itself' : 'said it'}`).toBe('none chosen');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('a backup that cannot be read says why, and of two askings only the last one counts', async ({ page, server, seen }) => {
+  await open(page, server);
+  const ask = async () => (await Promise.all([page.waitForEvent('filechooser'), atATap(page, 'backup.choose')]))[0];
+  const file = text => ({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(text) });
+  // The browser reads a file when the test lets it.
+  await page.evaluate(() => {
+    const read = Blob.prototype.text;
+    globalThis.__reads = [];
+    Blob.prototype.text = function () {
+      return new Promise((done, failed) => {
+        globalThis.__reads.push({ read: () => read.call(this).then(done, failed), fail: () => failed(new DOMException('The requested file could not be read.', 'NotReadableError')) });
+      });
+    };
+  });
+  const then = (k, how) => page.evaluate(([k, how]) => { globalThis.__reads[k][how](); }, [k, how]);
+
+  await (await ask()).setFiles(file('one'));
+  await then(0, 'fail');
+  expect(await toldSoon(page)).toBe('not read: The requested file could not be read.');
+
+  // A file that takes its time, and another asking meanwhile: the first one is no longer waited for.
+  await (await ask()).setFiles(file('two'));
+  const later = await ask();
+  await then(1, 'read');
+  await later.setFiles(file('three'));
+  await then(2, 'read');
+  expect(await toldSoon(page)).toBe('chosen: three');
+  // The same with one that failed, and with a list that was left open: its field goes with the next asking.
+  await (await ask()).setFiles(file('four'));
+  await ask();
+  await then(3, 'fail');
+  const last = await ask();
+  expect(await page.evaluate(() => document.querySelectorAll('input[type=file]').length)).toBe(1);
+  await last.setFiles(file('five'));
+  await then(4, 'read');
+  expect(await toldSoon(page)).toBe('chosen: five');
+  // And with a list that is closed only after the next asking: what the browser says of it then, it says to a field that has gone.
+  await ask();
+  await page.evaluate(() => { globalThis.__before = document.querySelector('input[type=file]'); });
+  const next = await ask();
+  await page.evaluate(() => { globalThis.__before.dispatchEvent(new Event('cancel')); });
+  expect(await run(page, 'told')).toBe('');
+  await next.setFiles(file('six'));
+  await then(5, 'read');
+  expect(await toldSoon(page)).toBe('chosen: six');
+  expect(await run(page, 'told')).toBe('');
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the clipboard: a text is copied as the classic app copies it, also where the browser has only the old way', async ({ page, context, server, seen, browserName }) => {
+  await open(page, server);
+  await page.evaluate(classicFilesAndClipboard());
+  const code = 'exsync1:' + Buffer.from(JSON.stringify({ token: 'x'.repeat(93), gist: 'aa5a315d61ae9438b18d' })).toString('base64');
+  // Every text that is copied by selection, as the browser is about to copy it, and what the page then holds.
+  await page.evaluate(() => {
+    globalThis.__copied = [];
+    addEventListener('copy', () => {
+      const field = document.activeElement;
+      globalThis.__copied.push([field.localName, field.value.slice(field.selectionStart, field.selectionEnd), field.readOnly]);
+    });
+    globalThis.__left = () => document.querySelectorAll('textarea').length;
+  });
+  const both = async text => {
+    const classic = await classicAtATap(page, 'copy', text);
+    await atATap(page, 'clipboard.copy', text);
+    const told = await toldSoon(page);
+    expect(told, 'both say the same of it').toBe(classic ? 'copied' : 'not copied');
+    const copied = await page.evaluate(() => globalThis.__copied.splice(0));
+    expect(copied[1], 'and copied the same way').toEqual(copied[0]);
+    expect(await page.evaluate(() => globalThis.__left()), 'nothing is left on the page').toBe(0);
+    return { told, by: copied.length ? 'selection' : 'the browser', field: copied[1] };
+  };
+
+  // As this browser is, with nothing stood in.
+  if (browserName === 'chromium') {
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    expect(await both(code)).toEqual({ told: 'copied', by: 'the browser', field: undefined });
+    await classicAtATap(page, 'copy', 'something else');
+    await atATap(page, 'clipboard.copy', code);
+    expect(await toldSoon(page)).toBe('copied');
+    expect(await page.evaluate(() => navigator.clipboard.readText()), 'it is on the clipboard').toBe(code);
+  } else {
+    const found = await both(code);
+    console.log(`[${browserName}] a text that is copied at a tap, with nothing stood in: ${found.told}, by ${found.by}`);
+  }
+
+  // The browser's clipboard, asked and answering.
+  await page.evaluate(() => {
+    globalThis.__written = [];
+    globalThis.__write = async text => { globalThis.__written.push(text); };
+    Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, get: () => globalThis.__write && { writeText: text => globalThis.__write(text) } });
+  });
+  expect(await both(code)).toEqual({ told: 'copied', by: 'the browser', field: undefined });
+  expect(await page.evaluate(() => globalThis.__written.splice(0))).toEqual([code, code]);
+
+  // It says no, or there is none on this page: the text is selected in a field and copied from there.
+  const text = code + '\nand a second line · 🏋️';
+  for (const without of ['refuses', 'none']) {
+    await page.evaluate(without => { globalThis.__write = without === 'none' ? null : async () => { throw new DOMException('Write permission denied.', 'NotAllowedError'); }; }, without);
+    expect(await both(text), without).toEqual({ told: 'copied', by: 'selection', field: ['textarea', text, true] });
+  }
+
+  // Nor can that be done.
+  for (const how of ['says no', 'throws']) {
+    await page.evaluate(how => { Document.prototype.execCommand = () => { if (how === 'throws') throw new Error('not allowed'); return false; }; }, how);
+    expect(await both(text), how).toEqual({ told: 'not copied', by: 'the browser', field: undefined });
+  }
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
+test('the clipboard: copying by selection gives the keyboard back to what had it, also inside a shadow root', async ({ page, server, seen }) => {
+  await open(page, server);
+  // The app's canvas stands in a shadow root, and what has the keyboard there is not the document's to name.
+  await page.evaluate(() => {
+    Object.defineProperty(Navigator.prototype, 'clipboard', { configurable: true, get: () => undefined });
+    const host = document.createElement('div');
+    host.id = 'host';
+    host.attachShadow({ mode: 'open' }).innerHTML = '<p id="inner" tabindex="0">Copy</p>';
+    document.body.append(host);
+    host.shadowRoot.getElementById('inner').onclick = () => { globalThis.__probe.run('clipboard.copy', 'a text'); };
+  });
+  await page.click('#inner');
+  expect(await toldSoon(page)).toBe('copied');
+  expect(await page.evaluate(() => [document.activeElement.id, document.activeElement.shadowRoot?.activeElement?.id])).toEqual(['host', 'inner']);
+  // Where nothing had it, nothing gets it.
+  await page.evaluate(() => { document.activeElement.shadowRoot.activeElement.blur(); globalThis.__probe.run('clipboard.copy', 'a text'); });
+  await toldSoon(page);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 // ————— the edge of the screen, and keys on their way —————
 
 // The classic app's function that measures what a device keeps of the bottom
@@ -1815,6 +2271,72 @@ test('the routine: a bar is filled as far as the core says, and full where the b
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
+// ————— the chips of a day —————
+
+// The classic app's own `fitChips`, as it stands in its source: a program that puts it on the page,
+// working on what lies in the element with this id.
+function classicFitChips(id) {
+  const found = /^function fitChips\(\) \{\n[\s\S]*?\n\}$/m.exec(fs.readFileSync(path.join(REPO, 'js', 'app.js'), 'utf8'));
+  if (!found) throw new Error('js/app.js fits the chips of a day another way now: read how, and bring Chips in core/ and this test in step');
+  return `globalThis.__fitChips = (view => { ${found[0]}\nreturn fitChips; })(document.getElementById('${id}'))`;
+}
+
+test('the chips of a day: as many show as the classic app shows, whatever the width', async ({ page, server, seen }) => {
+  await open(page, server);
+  await page.evaluate(async () => {
+    const sheet = document.createElement('link');
+    sheet.rel = 'stylesheet';
+    sheet.href = '../../css/style.css';
+    await new Promise((done, failed) => { sheet.onload = done; sheet.onerror = () => failed(new Error('the classic app\'s stylesheet did not load')); document.head.appendChild(sheet); });
+    // Days that touched nothing, one thing, and more than any row has room for.
+    const days = [[], ['Core'], ['Séries E · F'], ['Série G', 'Stretching'], ['Séries A · B · C', 'Chest opening', 'Hips'], ['Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core', 'Core'],
+      ['Séries A · B · C · D · E · F · G', 'Calisthenics', 'Spine & back', 'Hamstrings', 'Hips', 'Shoulders & chest', 'Neck'], ['I', 'I', 'I'], ['A chip that is wider than a phone has room for in one row of the list', 'Core']];
+    const row = chips => `<div class="swipe"><div class="swipe-body"><button class="d-row">
+        <span class="d-main"><b>Yesterday</b><small>12 sets · 144 reps · 2,700 kg</small></span>
+        <span class="d-chips">${chips.map(c => `<span class="d-chip">${c}</span>`).join('')}<span class="d-chip d-more" hidden>…</span></span>
+        <i class="d-chev"><svg viewBox="0 0 24 24"></svg></i>
+      </button></div></div>`;
+    const at = document.createElement('div');
+    at.id = 'days';
+    at.innerHTML = days.map(row).join('');
+    document.body.appendChild(at);
+  });
+  await page.evaluate(classicFitChips('days'));
+  const found = await page.evaluate(() => {
+    const at = document.getElementById('days');
+    const differ = [], counts = {};
+    let compared = 0;
+    for (let width = 180; width <= 1000; width += 7) {
+      at.style.width = width + 'px';
+      globalThis.__fitChips();
+      for (const box of at.querySelectorAll('.d-chips')) {
+        const chips = [...box.querySelectorAll('.d-chip:not(.d-more)')], more = box.querySelector('.d-more');
+        const classic = chips.filter(c => !c.hidden).length, says = !more.hidden;
+        // The numbers that the classic app measured: everything laid out for the chips, and the row without the chip that says "…".
+        for (const c of chips) c.hidden = false;
+        more.hidden = false;
+        const widths = chips.map(c => c.offsetWidth), moreWidth = more.offsetWidth;
+        more.hidden = true;
+        const core = chips.length ? Number(globalThis.__probe.run('chips.shown', widths.join(' '), `${moreWidth} ${box.clientWidth}`)) : 0;
+        if (core !== classic || says !== (core < chips.length)) differ.push({ width, chips: widths, moreWidth, room: box.clientWidth, classic, says, core });
+        compared++;
+        const kind = classic === chips.length ? 'all' : classic ? 'some' : 'only the one that says there are more';
+        counts[kind] = (counts[kind] ?? 0) + 1;
+      }
+    }
+    // A row that is not laid out has no width, and there nothing is dropped.
+    at.style.display = 'none';
+    globalThis.__fitChips();
+    const hidden = [...at.querySelectorAll('.d-chip')].filter(c => c.hidden).every(c => c.classList.contains('d-more'));
+    return { differ: differ.slice(0, 5), compared, counts, hidden, core: globalThis.__probe.run('chips.shown', '40 50 60', '20 0') };
+  });
+  expect(found.differ, 'the core shows as many chips as the classic app').toEqual([]);
+  expect(found.compared).toBeGreaterThan(1000);
+  for (const kind of ['all', 'some', 'only the one that says there are more']) expect(found.counts[kind] ?? 0, `rows that show ${kind}: ${JSON.stringify(found.counts)}`).toBeGreaterThan(20);
+  expect([found.hidden, found.core], 'a row that is not laid out').toEqual([true, '3']);
+  expect.soft(seen.errors, 'no page errors').toEqual([]);
+});
+
 test('what is put off until typed keys are in their field runs after the frames asked for before it', async ({ page, server, seen }) => {
   await open(page, server);
   const order = await page.evaluate(() => new Promise(done => {
@@ -1938,21 +2460,6 @@ test('the shell: what the app says reaches it as said, what it offers can be ask
   expect.soft(seen.errors, 'no page errors').toEqual([]);
 });
 
-// The probe as the app of a real release: its files as Gradle built them,
-// behind a start module of the name the shell loads. The label is written
-// into that module, so that one such build is not the other.
-function probeApp(tmp, label) {
-  const app = path.join(tmp, 'probe-app-' + label);
-  if (!fs.existsSync(app)) {
-    fs.cpSync(path.dirname(PROBE), app, { recursive: true });
-    fs.writeFileSync(path.join(app, 'app.mjs'), `import "./probe.mjs";\nglobalThis.__probe.label = ${JSON.stringify(label)};\n`);
-  }
-  return app;
-}
-// A window in which the shell has loaded that app, and the app has not yet said that it has drawn.
-async function loaded(page, label) {
-  await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
-}
 const splashShows = page => page.evaluate(() => !document.getElementById('splash').hidden);
 
 test('in a real release: the app reads from the shell what the build holds, and says when it has drawn', async ({ page, context, server, seen, browserName }) => {

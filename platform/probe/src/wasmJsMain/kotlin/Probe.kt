@@ -2,21 +2,42 @@
 
 package exercises.platform.probe
 
+import exercises.core.App
+import exercises.core.CalendarDay
+import exercises.core.Chips
 import exercises.core.Drawn
+import exercises.core.GistSync
 import exercises.core.Layer
 import exercises.core.Note
+import exercises.core.Request
+import exercises.core.Screens
+import exercises.core.SettingsPage
 import exercises.core.StorageException
 import exercises.core.Store
+import exercises.core.SyncResult
+import exercises.core.SyncSetup
+import exercises.core.SyncStatus
 import exercises.core.WayBack
 import exercises.core.json.Json
+import exercises.core.json.JsonArray
 import exercises.core.json.JsonObject
+import exercises.core.json.JsonString
+import exercises.core.json.JsonValue
+import exercises.platform.BrowserClipboard
 import exercises.platform.BrowserClock
 import exercises.platform.BrowserDevice
 import exercises.platform.BrowserEffects
+import exercises.platform.BrowserField
 import exercises.platform.BrowserHistory
+import exercises.platform.BrowserHost
+import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
+import exercises.platform.BrowserText
+import exercises.platform.BrowserUserFiles
 import exercises.platform.Files
+import exercises.platform.OverTheCanvas
 import exercises.platform.Shell
 import exercises.platform.afterPendingInput
 import exercises.platform.every
@@ -67,6 +88,27 @@ private fun number(text: String): Double = when (text) {
     else -> text.toDouble()
 }
 
+/** "2026-12-25 2027-1-1": days, each as its year, month and day. */
+private fun days(text: String): List<CalendarDay> = text.split(' ').map { day ->
+    val (year, month, of) = day.split('-').map(String::toInt)
+    CalendarDay(year, month, of)
+}
+
+/** `{ "method", "address", "headers": [[name, value], …], "body" }`: a request, where the last two may be missing. */
+private fun request(text: String): Request {
+    val asked = Json.parse(text) as JsonObject
+    fun words(value: JsonValue?): String = (value as JsonString).value
+    return Request(
+        words(asked["method"]),
+        words(asked["address"]),
+        (asked["headers"] as? JsonArray)?.items.orEmpty().map { header -> (header as JsonArray).items.let { (name, value) -> words(name) to words(value) } },
+        asked["body"]?.let(::words),
+    )
+}
+
+/** How the letters look in the elements that a test lays over the page. */
+private const val STYLE = "padding:9px 12px;font-size:16px;line-height:1.5"
+
 /** What a page took of a number: the number, or "none". */
 private fun taken(text: String): Double? = if (text == "none") null else number(text)
 
@@ -105,6 +147,25 @@ fun main() {
     // Files that were asked for, by the number each asking was given: nothing
     // yet, "=" with size and fingerprint, or "!" with what went wrong.
     val files = ArrayList<String?>()
+    // What became of what is answered later (the user's own files, the clipboard, the network, a sync), in order.
+    val told = ArrayList<String>()
+    // The core's own sync over this browser's network, and the app without its screens, once a test has asked for them.
+    var sync: GistSync? = null
+    var app: App? = null
+    // How often the shell has said that something may have become otherwise.
+    var heard = 0
+    // The element that a test has laid over the page last, by the name it gave, and what the fields among them have said, in order.
+    val laid = HashMap<String, OverTheCanvas>()
+    val fieldsSaid = ArrayList<String>()
+    fun came(of: SyncResult) {
+        told.add(
+            when (of) {
+                is SyncResult.Done -> "synced, ${of.pulled} came in"
+                is SyncResult.Failed -> "failed: ${of.why}"
+                SyncResult.Dropped -> "nothing came of it"
+            },
+        )
+    }
     val scope = CoroutineScope(Dispatchers.Default)
 
     jsExpose { what, a, b ->
@@ -119,6 +180,18 @@ fun main() {
 
                 "clock.now" -> clock.nowMs().toString()
                 "clock.day" -> clock.localDay(a.toLong())
+                // The time of day at each of the moments in `a`.
+                "clock.times" -> a.split(' ').joinToString(" ") { clock.localTime(it.toLong()) }
+                // The moment at which each of the days in `a` begins.
+                "clock.midnights" -> days(a).joinToString(" ") { clock.midnight(it).toString() }
+
+                // Each of the days in `a` in the browser's words, on a line of its own: the five ways to write one, with tabs between them.
+                "language.days" -> days(a).joinToString("\n") { day ->
+                    with(BrowserLanguage) { listOf(weekdayAndDay(day), month(day), monthAndYear(day), wholeMonthAndYear(day), date(day)).joinToString("\t") }
+                }
+                "language.number" -> BrowserLanguage.number(number(a))
+                "language.refusal" -> BrowserLanguage.refusal() ?: ""
+
                 "device.id" -> device.newId()
                 "device.name" -> device.guessName()
 
@@ -199,6 +272,29 @@ fun main() {
                 "shell.look" -> { Shell.look(a); "" }
                 "shell.since" -> Shell.sinceStartMs().toString()
 
+                // What the app runs in, as its Settings ask it: which build this is, what is known of a newer one, the ways out.
+                "host.version" -> BrowserHost.version
+                "host.build" -> BrowserHost.build
+                "host.looked" -> BrowserHost.looked()?.name ?: "none"
+                "host.lookedAt" -> BrowserHost.lookedAt()?.toString() ?: "none"
+                "host.coming" -> BrowserHost.coming() ?: "none"
+                "host.ready" -> BrowserHost.ready() ?: "none"
+                // What comes of a look is told. With `a`, whoever is told breaks with these words.
+                "host.look" -> {
+                    BrowserHost.look {
+                        told.add("the look: ${it.name}")
+                        if (a.isNotEmpty()) throw IllegalStateException(a)
+                    }
+                    ""
+                }
+                "host.start" -> { BrowserHost.startReady(); "" }
+                "host.classic" -> { BrowserHost.openClassic(); "" }
+                "host.diagnostics" -> { BrowserHost.openDiagnostics(); "" }
+                "host.first" -> BrowserHost.opensFirst.toString()
+                "host.first.set" -> { BrowserHost.opensFirst = a == "true"; "" }
+                "host.listen" -> { BrowserHost.listen { heard++ }; "" }
+                "host.heard" -> heard.toString()
+
                 // A file's bytes. The answer is a number to ask "files.result" with.
                 "files.fetch" -> {
                     val ticket = files.size
@@ -212,9 +308,48 @@ fun main() {
                 "files.result" -> files[a.toInt()] ?: ""
                 "files.failed" -> Files.failed.toString()
 
+                // The user's own files: the text in `b` goes out under the name in `a`, and one is chosen.
+                "backup.save" -> {
+                    BrowserUserFiles.save(a, b, { told.add(if (it == null) "saved" else "saved as $it") }, { told.add("not saved: $it") })
+                    ""
+                }
+                "backup.choose" -> {
+                    BrowserUserFiles.choose({ told.add("chosen: $it") }, { told.add("none chosen") }, { told.add("not read: $it") })
+                    ""
+                }
+                "clipboard.copy" -> { BrowserClipboard.copy(a) { told.add(if (it) "copied" else "not copied") }; "" }
+                // The request in `a` goes out: what is told of it is the status and the text as JSON, or "no answer". With `b`, whoever is told breaks with these words.
+                "network.send" -> {
+                    BrowserNetwork.send(request(a)) {
+                        told.add(if (it == null) "no answer" else "${it.status} ${Json.stringify(JsonString(it.text))}")
+                        if (b.isNotEmpty()) throw IllegalStateException(b)
+                    }
+                    ""
+                }
+                // Whether the page's policy names the address in `a`.
+                "network.mayAsk" -> BrowserNetwork.mayAsk(a).toString()
+                // What became of them, each on a line of its own.
+                "told" -> told.joinToString("\n").also { told.clear() }
+
                 "tick.start" -> { stopTicking?.invoke(); ticks = 0; stopTicking = every(a.toInt()) { ticks++ }; "" }
                 "tick.stop" -> { stopTicking?.invoke(); stopTicking = null; "" }
                 "tick.count" -> ticks.toString()
+
+                // An element over what the app draws, in the element of the page that `b` names: a field, one for a secret, or the text behind that name.
+                "over.field" -> { laid[a] = BrowserField(b, "The name of $a", secret = false, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
+                "over.secret" -> { laid[a] = BrowserField(b, "The name of $a", secret = true, STYLE, { fieldsSaid.add("$a: text") }) { fieldsSaid.add("$a: " + if (it) "keyboard" else "no keyboard") }; "" }
+                "over.text" -> { laid[a] = BrowserText(b.substringBefore(' '), b.substringAfter(' '), STYLE); "" }
+                // `b` holds four numbers, left, top, width and height, and then four for each thing that lies over it, left, top, right and bottom.
+                "over.place" -> {
+                    val at = b.split(' ').map(::number).chunked(4)
+                    at[0].let { (left, top, width, height) -> laid[a]!!.place(left, top, width, height, at.drop(1).map { OverTheCanvas.Cover(it[0], it[1], it[2], it[3]) }) }
+                    ""
+                }
+                "over.hide" -> { laid[a]!!.hide(); "" }
+                "over.remove" -> { laid.remove(a)!!.remove(); "" }
+                "over.holds" -> (laid[a] as BrowserField).text
+                "over.height" -> (laid[a] as BrowserText).heightAt(number(b)).toString()
+                "over.said" -> fieldsSaid.joinToString("\n").also { fieldsSaid.clear() }
 
                 // The core's own store on this browser's storage, clock and
                 // device, under the prefix in `a`. What it writes can then be
@@ -225,6 +360,44 @@ fun main() {
                     Store(storage, clock, device, a).logSets(Json.parse(b.substringAfter(' ')) as JsonObject, sets)
                     ""
                 }
+                // The core's own sync on the store under the prefix in `a`. What comes of a sync is told.
+                "sync.start" -> { sync = GistSync(Store(storage, clock, device, a), clock, BrowserNetwork); "" }
+                "sync.connect" -> { sync!!.connect(a, ::came); "" }
+                "sync.now" -> { sync!!.syncNow(::came); "" }
+                "sync.code" -> sync!!.setupCode() ?: ""
+                "sync.off" -> { sync!!.disconnect(); "" }
+                // The app starts on this browser, beside whatever the classic app has stored, and opens Settings.
+                "app.start" -> {
+                    app = App(storage, clock, device, player, routine, network = BrowserNetwork, host = BrowserHost).also {
+                        it.screens.show(Screens.HISTORY)
+                        it.history.openSettings()
+                    }
+                    ""
+                }
+                // What Settings say of sync: whether they offer the classic app's gist, or who syncs.
+                "app.sync" -> when (val card = (app!!.history.page.value as? SettingsPage)?.sync) {
+                    is SyncSetup -> if (card.classicSyncs) "the classic app's is offered" else "nothing is offered"
+                    is SyncStatus -> card.devices.joinToString(", ") { it.name }
+                    else -> card.toString()
+                }
+                "app.join" -> { app!!.settings.join(); "" }
+                // What is asked there, and the button that answers it: "yes", "other" or "no".
+                "app.asks" -> app!!.settings.questions.state.value?.paragraphs?.joinToString("\n") ?: ""
+                "app.answer" -> { app!!.settings.questions.run { when (a) { "yes" -> yes(); "other" -> other(); else -> no() } }; "" }
+                // So many sets of the exercise in `a`, as a tap on a tile logs them, and all of them deleted, as the History screen does.
+                "app.log" -> { app!!.store.logSets(Json.parse("""{"ex":"$a","mode":"reps","v":12}""") as JsonObject, b.toDouble()); "" }
+                "app.delete" -> app!!.store.deleteEntries { ((it as JsonObject)["ex"] as? JsonString)?.value == a }.size.toString()
+                "app.message" -> app!!.toast.state.value?.text ?: ""
+                // What stands under About there: a line for each thing.
+                "app.about" -> app!!.settings.about.value.let {
+                    listOf(it.version, it.says, if (it.ready) "ready" else "nothing ready", if (it.looking) "looking" else "not looking", if (it.opensFirst) "v2 first" else "classic first").joinToString("\n")
+                }
+                "app.check" -> { app!!.settings.check(); "" }
+                // An exercise is opened, so that something is going on, and closed.
+                "app.train" -> { app!!.screens.show(Screens.EXERCISES); app!!.player.open(listOf("push-up"), 0); "" }
+                "app.rest" -> { app!!.player.close(); app!!.screens.show(Screens.HISTORY); app!!.history.openSettings(); "" }
+                // Every set of the exercise in `b` is deleted, as the History screen deletes them.
+                "store.delete" -> Store(storage, clock, device, a).deleteEntries { ((it as JsonObject)["ex"] as? JsonString)?.value == b }.size.toString()
                 "store.device" -> Json.stringify(Store(storage, clock, device, a).device())
                 "store.today" -> Store(storage, clock, device, a).today()
                 "store.failed" -> {
@@ -238,6 +411,8 @@ fun main() {
                 // drawn: the share of a bar that is filled, and the part of the ring that is lit, as two
                 // shares of the circle.
                 "drawn.width" -> Drawn.width(number(a))?.toString() ?: "none"
+                // How many chips of a day's row show: `a` holds how wide each is, `b` how wide the one is that says there are more, and the room for all.
+                "chips.shown" -> b.split(' ').map(::number).let { (more, room) -> Chips.shown(a.split(' ').map(::number), more, room).toString() }
                 "drawn.ring" -> Drawn.ring(number(a))?.toString() ?: "none"
                 "drawn.filled" -> Drawn.filled(taken(a)).toString()
                 "drawn.arc" -> Drawn.arc(taken(a)).let { "${it.from} ${it.to}" }

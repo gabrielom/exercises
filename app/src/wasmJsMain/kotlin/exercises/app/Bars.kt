@@ -72,6 +72,7 @@ internal fun BottomBar(bar: Bar, session: Session, look: Look, shadow: Boolean, 
             .lined(c.card, c.line, 1.dp, sizes.tabsRadius)
             // What is under the bar gets none of the taps that land on it.
             .pointerInput(Unit) { }
+            .scrollsThePage(session.page)
             .padding(sizes.tabsPadding + 1.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

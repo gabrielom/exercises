@@ -114,6 +114,7 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
         SettingsScreen(session, page, look, safeBottom) { history.closeSettings() }
         return
     }
+    Scrolls(session.page, place)
     val swipe = history.swipe
     val aside = swipe.state.collectAsState()
     val lines = remember(page) { linesOf(page) }

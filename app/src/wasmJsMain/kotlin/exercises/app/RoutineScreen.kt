@@ -73,6 +73,7 @@ internal fun RoutineScreen(session: Session, showing: State<RoutinePage?>, look:
     val page = showing.value ?: return
     // The bar at the foot floats over the page, which ends that much higher.
     val under = look.sizes.underContent + safeBottom
+    Scrolls(session.page, session.routinePlace)
     // One place for the three pages, as the classic app's window has one: a page
     // that is lower than the one before it pulls the place up with it.
     Column(Modifier.fillMaxSize().verticalScroll(session.routinePlace), horizontalAlignment = Alignment.CenterHorizontally) {

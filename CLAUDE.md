@@ -890,9 +890,12 @@ Forty-seven more, learned in milestone 5:
   (`throwsShadow` in `Kept.kt`) and never handed to Compose as it is: the two
   mean other things by them. Its radius is a whole number of pixels. Any other
   is one more kind of drawing, which shows only on a page that is made larger.
-- Compose keeps what was tapped last in sight when the window becomes lower. A
-  test that changes the window pushes both pages to their top before it
-  compares them.
+- On the web Compose gives the keyboard to whatever is pressed, and scrolls
+  until that stands there whole: at a finger on a tile at the edge, at a tap on
+  a word at the edge, and when the window becomes lower. A browser does none of
+  this, and since milestone 7 the app does not either (`Sight` in
+  `Scrolling.kt`). What the app has to bring into sight it asks for there
+  (`session.sight.bring`): Compose's own word for it does nothing by itself.
 - What a test finds too small to be missed is measured, and a limit is set
   between what the two renderers come to by themselves and what the smallest
   planted mistake does (`LIMIT` in `tests/v2/pictures.cjs`). A new limit is
@@ -954,7 +957,7 @@ Five more, learned in milestone 6:
   nothing: the store hands out a parsed value for as long as its text is the
   same.
 
-Nineteen more, learned in milestone 7:
+Twenty more, learned in milestone 7:
 
 - What is v2's own and has nothing to be held to in the classic app (Today,
   the keyboard, the palette, links, the weeks in a row) is held by plain
@@ -1041,6 +1044,11 @@ Nineteen more, learned in milestone 7:
   `app/`): the body of the page wears those of what lies under the mouse. What
   they say is the core's. A test rests the mouse on both pages and compares
   the title that a browser would find there (`wordsAt` in `tests/v2/app.cjs`).
+- In the classic app the bars are part of the page, so a finger or the wheel
+  that begins on one scrolls it. On a canvas a bar keeps what lands on it. So
+  each bar of v2 hands it on (`scrollsThePage` in `Scrolling.kt`), and each
+  screen says what it is scrolled by (`Scrolls`). A new bar and a new screen do
+  the same, and get their line in `tests/v2/scrolling.spec.cjs`.
 - A page that is loaded again while the test's clock stands still never
   starts. `context.clock.resume()` comes before the reload.
 
@@ -1098,9 +1106,9 @@ Where Compose can be built, the app is looked at before it is pushed:
 at `/exercises/v2/` beside the classic app. `v2/` itself is committed by the
 workflow and by nothing else. To run the tests of the screens
 (`real`, `routine`, `history`, `settings`, `sync`, `today`, `palette`, `links`,
-`motion` and `keys.spec.cjs` in `tests/v2/`) on a
-change before it is pushed, assemble into `v2/`, run the tests, and put the
-folder back before committing (`git checkout -- v2 && git clean -fdq v2`).
+`motion`, `keys` and `scrolling.spec.cjs` in `tests/v2/`) on a change before it
+is pushed, assemble into `v2/`, run the tests, and put the folder back before
+committing (`git checkout -- v2 && git clean -fdq v2`).
 
 A release, from a checkout with nothing changed in it and with its whole
 history (`docs/rewrite/M8.md`):
@@ -1166,11 +1174,11 @@ playwright test -c tests --project=chromium platform network host fields weeks
 ```
 
 The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`,
-`today`, `palette`, `links`, `motion` and `keys.spec.cjs` in `tests/v2/`),
-`numbers.spec.cjs` and `release.spec.cjs` run the built app committed in
-`v2/`, in Chromium only.
-`tests/fixtures/m0/` is the shell as milestone 0 shipped it: the tests install
-it and then update to today's. Do not change it.
+`today`, `palette`, `links`, `motion`, `keys` and `scrolling.spec.cjs` in
+`tests/v2/`), `numbers.spec.cjs` and `release.spec.cjs` run the built app
+committed in `v2/`, in Chromium only. `tests/fixtures/m0/` is the shell as
+milestone 0 shipped it: the tests install it and then update to today's. Do not
+change it.
 
 What a release is made with, without a browser (Node, git and Python 3):
 

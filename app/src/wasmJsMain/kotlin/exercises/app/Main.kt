@@ -101,6 +101,6 @@ fun main() {
             fontFallbackUrl = null
         },
     ) {
-        Root(session)
+        ScrolledFor(session.sight) { Root(session) }
     }
 }

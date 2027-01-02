@@ -48,6 +48,12 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     /** The mark of the exercise that was ticked last, while it grows into its place. */
     val growing = Growing()
 
+    /** The scroll of whichever screen shows, for the bars above it and over it. */
+    val page = PageScroll()
+
+    /** What a page is scrolled for with no finger on it. */
+    val sight = Sight()
+
     /** The first filter bar, sideways. */
     val categoryBar = ScrollState(0)
 

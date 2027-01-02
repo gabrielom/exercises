@@ -108,6 +108,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
     val grid = remember(view) { session.scroll.position.let { LazyGridState(it.index, it.offset) } }
     SideEffect { session.grid = grid }
     DisposableEffect(grid) { onDispose { if (session.grid === grid) session.grid = null } }
+    Scrolls(session.page, grid)
     // When something comes in above the first tile, a grid holds on to that
     // tile. One that stands at its top is to stand there with the card as well.
     val stoodThere = remember(grid) { BooleanArray(1) { today != null } }
@@ -129,7 +130,7 @@ internal fun ExercisesScreen(session: Session, where: ScreensState, asked: Any, 
         val moved by remember(grid, four) {
             derivedStateOf { grid.firstVisibleItemIndex > 0 || grid.firstVisibleItemScrollOffset > four }
         }
-        Column(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().scrollsThePage(session.page)) {
             Row(Modifier.fillMaxWidth().padding(start = sizes.side), verticalAlignment = Alignment.Top) {
                 ChipRow(
                     categories, session.categoryBar, look.type.chip, look.type.chipOn, look.c.accent,

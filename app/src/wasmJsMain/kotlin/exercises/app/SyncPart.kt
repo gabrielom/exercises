@@ -175,7 +175,7 @@ private class Token(private val session: Session, private val scope: CoroutineSc
         empty = field.text.isEmpty()
         session.typing = !empty
         // One can go on typing when the page has been scrolled on. A browser shows its own page there then, and knows nothing of this one.
-        scope.launch { place.bringIntoView(around) }
+        scope.launch { session.sight.bring(place, around) }
     }
 }
 

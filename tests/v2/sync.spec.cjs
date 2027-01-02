@@ -474,7 +474,7 @@ test('the field lies in the page as if it were drawn there: the wheel and a fing
   await field.fill('');
   await field.blur();
   await resize(390, Math.round(middle(await boxOf())[1] + foot) + appTop);
-  // In a window that has become lower the app keeps the row in sight that a mouse pressed last.
+  // Both pages from their top on.
   await push(-3000, [195, 60]);
   await standsAsTheirs('in another window as well');
   // The shadow around the bar falls on lines that stand a little higher here and there, and is left out.

@@ -62,6 +62,7 @@ internal fun SettingsScreen(session: Session, page: SettingsPage, look: Look, sa
     val about by settings.about.collectAsState()
     // It opens at its top each time.
     val place = remember { ScrollState(0) }
+    Scrolls(session.page, place)
     val foot = look.sizes.underContent + safeBottom
     Box(Modifier.fillMaxSize().verticalScroll(place), contentAlignment = Alignment.TopCenter) {
         val edge = look.sizes.edge

@@ -356,7 +356,7 @@ test.describe('on other devices', () => {
         dark = darkNow;
       }
       await resize(width, height, strip);
-      // In a window that has become lower the app keeps the row in sight that a mouse pressed last.
+      // Both pages from their top on.
       await push(-5000, [8, 200]);
       await alike(`${where} the page`);
       await push(5000, [8, 200]);

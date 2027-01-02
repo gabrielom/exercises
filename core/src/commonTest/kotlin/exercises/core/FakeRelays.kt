@@ -159,6 +159,20 @@ internal class FakeRelay(val address: String, private val clock: FakeClock) {
         return tooMuch()
     }
 
+    /**
+     * It hands out so many letters within a minute, whoever asks, and closes
+     * the next question. What it says then begins with a word of its own. So
+     * does the same one of the big ones.
+     */
+    var lettersAMinute = Int.MAX_VALUE
+    private val handedOut = ArrayDeque<Pair<Long, Int>>()
+
+    /** How many letters it has handed out within the last minute. */
+    fun lettersLately(): Int {
+        handedOut.removeAll { clock.nowMs() - it.first >= 60_000 }
+        return handedOut.sumOf { it.second }
+    }
+
     /** Why it does not take a message, or null: it does. */
     var against: (JsonObject) -> String? = { null }
 
@@ -279,6 +293,11 @@ internal class FakeRelay(val address: String, private val clock: FakeClock) {
             if (repeatsItself) last?.let { say("""["EOSE","$it"]""") }
             last = question
             val authors = (wants["authors"] as JsonArray).items.map(Js::str)
+            if (lettersLately() >= lettersAMinute) {
+                open -= question
+                say("""["CLOSED","$question","ERROR: rate-limited: read bandwidth budget exhausted ($lettersAMinute bytes/min per IP) (retry in 3315ms)"]""")
+                return
+            }
             if (strangersOut && who !in authors) {
                 open -= question
                 say("""["CLOSED","$question","auth-required: only for those we know"]""")
@@ -288,7 +307,11 @@ internal class FakeRelay(val address: String, private val clock: FakeClock) {
                 (handsOutAnything || Js.str(e["pubkey"]) in authors && (wants["kinds"] as JsonArray).items.any { Js.strictEquals(it, e["kind"]) }) &&
                     (wants["since"]?.let { number(e["created_at"]) >= number(it) } ?: true) && (wants["until"]?.takeUnless { knowsNoUntil }?.let { number(e["created_at"]) <= number(it) } ?: true)
             }.sortedWith { a, b -> if (newer(a, b) != oldestFirst) -1 else 1 }
-            for (e in found.take(minOf(atMost, number(wants["limit"]).toInt()))) say(Json.stringify(JsonArray(listOf(JsonString("EVENT"), JsonString(question), e))))
+            for (e in found.take(minOf(atMost, number(wants["limit"]).toInt()))) {
+                val text = Json.stringify(JsonArray(listOf(JsonString("EVENT"), JsonString(question), e)))
+                handedOut += clock.nowMs() to text.length
+                say(text)
+            }
             say("""["EOSE","$question"]""")
         }
     }

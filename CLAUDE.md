@@ -986,6 +986,8 @@ Eleven more, learned in milestone 10:
   a code into its field, and joining takes a tap.
 - A text with `exsync2:` in it never goes to GitHub, whichever field it comes
   in and whether or not the build has a way to relays (`RelaySettings.takes`).
+  And what is pasted into the relays' field and is no code for them goes to
+  nobody (`RelaySettings.join`).
 - A visit to a relay waits in one place (`wait` in `RelaySync.kt`), which asks
   before and after whether the line is still there and the connection still the
   same one. Whatever a visit comes to wait for goes through it. Nothing in it

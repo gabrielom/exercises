@@ -512,6 +512,30 @@ class RelaySettingsTest {
         assertEquals(listOf("Clearing…", "Cleared here, but the gist did not update: no connection to GitHub"), said)
     }
 
+    @Test fun whatIsPastedIntoTheWrongFieldGoesToNobody() {
+        val gitHub = FakeGitHub()
+        val mac = Device()
+        mac.rig.network = gitHub
+        mac.app = mac.rig.start()
+        val said = ArrayList<String>()
+        mac.app.toast.heard = { said += it.text }
+        mac.inSettings()
+        mac.app.store.logSet(set("push-up"))
+        for (text in listOf("ghp_notARealToken", "exsync1:eyJnIjoiMSIsInQiOiJnaHBfbm90QVJlYWxUb2tlbiJ9", " exsync1:\n", "")) mac.on.join(text)
+        assertEquals(
+            listOf("Sync failed: that is no setup code", "Sync failed: that setup code is for GitHub, not for relays", "Sync failed: that setup code is for GitHub, not for relays", "Sync failed: that is no setup code"),
+            said,
+        )
+        assertNull(mac.app.settings.questions.state.value, "nothing is asked about what goes nowhere")
+        assertEquals(0, gitHub.waiting)
+        assertEquals(0, net.lines.size)
+        // And the other way round: a code for relays never goes to GitHub.
+        said.clear()
+        mac.app.settings.connect("exsync2:damaged")
+        assertEquals(listOf("Sync failed: that setup code is damaged — copy it again"), said)
+        assertEquals(0, gitHub.waiting)
+    }
+
     @Test fun afterAllDataAreDeletedTheDeviceSyncsNoMore() {
         val mac = Device().begun()
         mac.on.toggleCode()

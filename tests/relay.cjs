@@ -27,6 +27,7 @@
 //   aMinute  how many events it takes within a minute, from everybody together (any number). Then it asks for a
 //            pause, and whoever goes on a third time it turns away for an hour, as one of the big ones does.
 //            relay.pass(ms) has its clock go on by so much.
+//   callsAMinute  how many lines it opens within a minute (any number). To one more it answers 429 and opens none.
 //
 // startLines is the same without the relay: a server for lines, whose other
 // end is the test's own.
@@ -87,13 +88,15 @@ function signedBy(key, message, sig) {
 /**
  * A server for lines. `serve(line)` is called for each that is opened and gives back what is done with it:
  * `text(message)` for each message that comes, and `closed()` once the line is over. Either can be left out.
+ * `turnsDown()` is asked at each call: true, and no line is opened.
  */
-async function startLines(serve) {
+async function startLines(serve, turnsDown = () => false) {
   const lines = new Set();
   let server;
   const listen = port => new Promise((done, failed) => {
     server = http.createServer((req, res) => { res.writeHead(426); res.end('this wants a line'); });
     server.on('upgrade', (req, socket) => {
+      if (turnsDown()) { socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nContent-Length: 14\r\nConnection: close\r\n\r\ntoo many lines'); return; }
       const accept = crypto.createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
       socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
       let does = {};
@@ -180,8 +183,15 @@ const fits = (e, f) => (!f.ids || f.ids.includes(e.id)) && (!f.authors || f.auth
   && (f.since === undefined || e.created_at >= f.since) && (f.until === undefined || e.created_at <= f.until)
   && Object.entries(f).every(([key, among]) => key[0] !== '#' || e.tags.some(tag => tag[0] === key.slice(1) && among.includes(tag[1])));
 
-async function startRelay({ signIn = false, most = 500, largest = 65_536, takes = () => null, aMinute = Infinity } = {}) {
-  let ahead = 0, taken = [], tooMuch = [], away = 0;
+async function startRelay({ signIn = false, most = 500, largest = 65_536, takes = () => null, aMinute = Infinity, callsAMinute = Infinity } = {}) {
+  let ahead = 0, taken = [], tooMuch = [], away = 0, calls = [];
+  function called() {
+    const now = Date.now() + ahead;
+    calls = calls.filter(t => now - t < 60_000);
+    if (calls.length >= relay.callsAMinute) return true;
+    calls.push(now);
+    return false;
+  }
   function inAHurry() {
     const now = Date.now() + ahead;
     if (now < away) return 'banned: too many rate-limit violations, try again later';
@@ -239,8 +249,8 @@ async function startRelay({ signIn = false, most = 500, largest = 65_536, takes 
         // CLOSE needs no answer: nothing is sent to a question that was answered already.
       },
     };
-  });
-  return Object.assign(relay, { events: [], heard: [], signIn, most, largest, takes, aMinute, pass: ms => { ahead += ms; } });
+  }, called);
+  return Object.assign(relay, { events: [], heard: [], signIn, most, largest, takes, aMinute, callsAMinute, pass: ms => { ahead += ms; } });
 }
 
 module.exports = { startRelay, startLines, signedBy };

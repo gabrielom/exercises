@@ -273,6 +273,34 @@ class RelayPaceTest : RelayRig() {
         assertEquals(6, offered(b).first, "nobody has said that it takes only a few messages")
     }
 
+    @Test fun aRelayThatHandsOutOnlySoMuchAMinuteIsAskedAgainLater() {
+        val mac = Device().trained(6).begun()
+        live(minute)
+        mac.synced()
+        val once = net[b].lettersLately()
+        live(minute)
+        // Whoever taps "Sync now" reads all there is. The third time is one too many.
+        net[b].lettersAMinute = 2 * once
+        repeat(2) {
+            mac.synced()
+            assertEquals(RelayReport.State.THROUGH, mac.state(b))
+        }
+        mac.log("push-up")
+        mac.synced()
+        assertEquals("Wants a pause", mac.says(b), "that is no failure, whatever it puts in front of its words")
+        assertEquals(RelayReport.State.THROUGH, mac.state(a))
+        offered(b)
+        live(minute)
+        assertEquals(1, offered(b).first, "what was logged meanwhile, and nobody has said that it takes only a few messages")
+        assertEquals(RelayReport.State.THROUGH, mac.state(b))
+        assertEquals(mac.logged.toSet(), setsAt(b, mac))
+        // The same words in front of what it says against a message.
+        net[b].against = { "ERROR: rate-limited: slow down" }
+        mac.log("squat")
+        mac.synced()
+        assertEquals("Takes a few at a time, 1 to go", mac.says(b))
+    }
+
     @Test fun whereThereIsNoOtherRelayTheDevicesAreConnectedAllTheSame() {
         net[b].aMinute = 3
         val mac = Device().trained(9).begun(listOf(b))

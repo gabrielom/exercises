@@ -71,7 +71,7 @@ data object NoRelays : RelayCard {
     override val work: RelayWork? get() = null
 }
 
-/** This device does not sync through relays: how to begin, and a field for another device's setup code ([Settings.connect]). */
+/** This device does not sync through relays: how to begin, and a field for another device's setup code ([RelaySettings.join]). */
 class RelaySetup(
     /** Where it would begin. They can be changed before it does. While it does, how it goes with each. */
     val relays: List<RelayRow>,
@@ -238,8 +238,13 @@ class RelaySettings internal constructor(
      */
     internal fun takes(text: String): Boolean = RelayCode.BEGINS in text
 
-    /** "Join", with another device's setup code, or with the link that carries it. */
-    internal fun join(text: String) {
+    /**
+     * "Join", with what stands in this card's field: another device's setup
+     * code, or the link that carries it. Nobody is asked about anything else,
+     * so a token that was pasted here by mistake stays on this device, where
+     * [Settings.connect] would show it to GitHub.
+     */
+    fun join(text: String) {
         if (reached() && working == null) {
             if (!sync.possible) toast.say(NOT_HERE) else if (sync.connected) toast.say(ALREADY)
         }

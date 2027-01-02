@@ -162,6 +162,9 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         internal const val DAMAGED = "that setup code is damaged — copy it again"
         internal const val NO_CODE = "that is no setup code"
 
+        /** One of the first kind was pasted into the field for one of these. */
+        internal const val FOR_GITHUB = "that setup code is for GitHub, not for relays"
+
         /** What a relay says of itself, short and with nothing in it that the app cannot write. */
         internal fun words(said: String?): String = said.orEmpty().filter { it in ' '..'~' }.trim().let { if (it.length > 80) it.take(79) + "…" else it }
 
@@ -419,7 +422,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
     /** Why this is refused before a relay is asked, or null: it is a setup code. */
     internal fun refuses(code: String): String? = try {
-        if (RelayCode.read(code) == null) NO_CODE else null
+        if (RelayCode.read(code) != null) null else if (Sync.PAIR in code) FOR_GITHUB else NO_CODE
     } catch (e: RelayCode.DamagedException) {
         DAMAGED
     }
@@ -800,7 +803,9 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         private suspend fun signed(event: RelayEvent): JsonObject =
             event.signed(wait<ByteArray?>(ANSWER_MS) { secrets.sign(event.hash, round.keys.signing, it) } ?: throw Trouble(CANNOT))
 
-        /** What a relay says before the colon is one of a few words that say what is the matter. */
+        /** Why a relay says no: one of a few words that say what is the matter, a colon, and the rest. One of them puts another word in front of it. */
+        private fun reason(said: String?): String = said.orEmpty().removePrefix("ERROR: ")
+
         private fun refusal(said: String): Exception = Trouble(words(said).ifEmpty { REFUSED })
 
         private fun wantsAPause(said: String) = said.startsWith("rate-limited:") || said.startsWith(TURNED_AWAY)
@@ -841,7 +846,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
                             return got
                         }
                         "CLOSED" -> {
-                            val why = word(said, 2).orEmpty()
+                            val why = reason(word(said, 2))
                             if (wantsAPause(why)) {
                                 tooMuch(address, why, message = false)
                                 throw Paused(0)
@@ -968,7 +973,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
                 say(JsonString("EVENT"), signed)
                 var said: List<JsonValue>
                 do said = next() while (word(said, 0) != "OK" || word(said, 1) != event.id)
-                val why = word(said, 3).orEmpty()
+                val why = reason(word(said, 3))
                 if (said.getOrNull(2) === JsonBool.TRUE || why.startsWith("duplicate:")) return null
                 if (!why.startsWith("auth-required:") || signedInFor) return why
                 signedInFor = true

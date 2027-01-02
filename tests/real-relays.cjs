@@ -7,8 +7,10 @@
 //   node tests/real-relays.cjs --really --after exsync2:…          what is left of an earlier run
 //   node tests/real-relays.cjs --really --after exsync2:… --clear  the same, and asks them to delete it
 //
-// With it: --months 8 for a shorter log than one of two years, and --single
-// nos.lol,… for which of them single messages go to as well ("none": to none).
+// With it: --months 8 for a shorter log than one of two years, --single
+// nos.lol,… for which of them single messages go to as well ("none": to none),
+// and --calls nos.lol,… for which of them are called twelve times in a minute,
+// to see whether they open every line and what they say where they open none.
 //
 // WITH --really IT PUBLISHES. All of it is made up here: a log of two years
 // that a generator writes, under a secret that is drawn for the run. Nobody's
@@ -26,6 +28,8 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pathToFileURL } = require('node:url');
@@ -35,11 +39,11 @@ const REPO = path.join(__dirname, '..');
 // The files of the two apps are modules, and Node remarks that nothing beside them says so.
 process.removeAllListeners('warning');
 const args = process.argv.slice(2);
-const TAKE = ['--after', '--months', '--single'], given = name => args.includes(name) ? args[args.indexOf(name) + 1] || '' : null;
+const TAKE = ['--after', '--months', '--single', '--calls'], given = name => args.includes(name) ? args[args.indexOf(name) + 1] || '' : null;
 const really = args.includes('--really'), clear = args.includes('--clear');
-const after = given('--after'), months = Number(given('--months') ?? 24), single = given('--single')?.split(',') ?? null;
+const after = given('--after'), months = Number(given('--months') ?? 24), single = given('--single')?.split(',') ?? null, called = given('--calls')?.split(',') ?? [];
 if (args.some((arg, i) => !['--really', '--clear', ...TAKE].includes(arg) && !TAKE.includes(args[i - 1])) || after === '' || clear && !after || !(months >= 1)) {
-  console.error('usage: node tests/real-relays.cjs [--really] [--months <number>] [--single <relay>,…] [--after <setup code> [--clear]]');
+  console.error('usage: node tests/real-relays.cjs [--really] [--months <number>] [--single <relay>,…] [--calls <relay>,…] [--after <setup code> [--clear]]');
   process.exit(2);
 }
 // One that was met here takes six messages from an address in the network, asks for a pause, and turns away for a long time whoever goes on. Single messages go there slowly.
@@ -106,6 +110,63 @@ function open(address, secret, ms = 15_000) {
     socket.addEventListener('close', ({ code, reason }) => { clearTimeout(late); reject(new Error(`no line (${code} ${reason})`.replace(' )', ')'))); });
   });
 }
+/** The same for a relay that does not open every line: up to six times, ten seconds apart. */
+async function openAtLast(address, secret) {
+  for (let missed = 0; ; missed++) {
+    try {
+      const line = await open(address, secret);
+      if (missed) say(`    (No line was opened ${missed === 1 ? 'the first time' : `the first ${missed} times`}.)`);
+      return line;
+    } catch (e) {
+      if (missed === 5) throw e;
+      await sleep(10_000);
+    }
+  }
+}
+/** Calls a relay as a browser does, and says what it answers when it opens no line, which no page is told. */
+function byHand(address) {
+  const from = Date.now(), url = new URL(address.replace(/^ws/, 'http'));
+  return new Promise(resolve => {
+    let who = '';
+    const done = what => resolve(`${what} after ${Date.now() - from} ms${who && `, from ${who}`}`);
+    const call = (url.protocol === 'https:' ? https : http).request(url, {
+      headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': crypto.randomBytes(16).toString('base64') }, timeout: 10_000,
+    });
+    call.on('socket', socket => socket.on('connect', () => { who = socket.remoteAddress; }));
+    call.on('upgrade', (answered, socket) => { socket.destroy(); done('open'); });
+    call.on('response', answered => {
+      let body = '';
+      answered.setEncoding('utf8').on('data', some => { body += some; }).on('end', () => {
+        const more = ['server', 'retry-after'].filter(name => answered.headers[name]).map(name => `${name} ${quoted(answered.headers[name])}`);
+        done([`${answered.statusCode} ${quoted(answered.statusMessage)}`, quoted(body.trim()), ...more].join(', '));
+      });
+    });
+    call.on('timeout', () => call.destroy(new Error('silence')));
+    call.on('error', e => done('no line (' + quoted(e.code || e.message) + ')'));
+    call.end();
+  });
+}
+/** Twelve calls, one every five seconds, by turns from the browser and from here. */
+async function calls(address, browser, origin) {
+  say(`\n### ${nameOf(address)}, called every five seconds, by turns from the browser and by hand\n`);
+  const context = await browser.newContext({ serviceWorkers: 'block' }), page = await context.newPage();
+  let error = null;
+  page.on('websocket', ws => ws.on('socketerror', e => { error = String(e); }));
+  await page.goto(origin + '/exercises/tests/platform/');
+  for (let i = 0; i < 12; i++) {
+    if (i) await sleep(5000);
+    error = null;
+    if (i % 2) { say(`    by hand: ${await byHand(address)}`); continue; }
+    const went = await page.evaluate(address => new Promise(resolve => {
+      const from = performance.now(), ws = new WebSocket(address), done = what => resolve(`${what} after ${Math.round(performance.now() - from)} ms`);
+      ws.onopen = () => { done('open'); ws.close(); };
+      ws.onclose = e => done(`no line (${e.code})`);
+      setTimeout(() => { done('silence'); ws.close(); }, 10_000);
+    }), address);
+    say(`    the browser: ${went}${error ? ': ' + quoted(error) : ''}`);
+  }
+  await context.close();
+}
 /** Says who asks, where the relay goes on only with those it knows (NIP-42). Whether there is any use in asking again. */
 async function known(line, said) {
   if (!/^auth-required:/.test(said || '') || !line.riddle) return false;
@@ -150,6 +211,7 @@ function listen(ws) {
   ws.on('framesent', note('app'));
   ws.on('framereceived', note('relay'));
   ws.on('close', () => { line.ended = true; });
+  ws.on('socketerror', error => { line.error = String(error); });
   return line;
 }
 /** What a visit to a relay was, in one line. */
@@ -165,7 +227,7 @@ function visit(line) {
   const asked = line.all.filter(m => m.who === 'app' && m.said[0] === 'REQ').length, came = line.all.filter(m => m.who === 'relay' && m.said[0] === 'EVENT');
   const first = line.all.find(m => m.who === 'app');
   return [
-    first ? `line open after ${first.at} ms` : 'no line',
+    first ? `line open after ${first.at} ms` : 'no line' + (line.error ? ` (${quoted(line.error)})` : ''),
     `${count(asked, 'question')}, ${count(came.length, 'part')} came` + (came.length ? ` (largest ${most(came.map(m => m.size))} characters)` : ''),
     `${count(sent.length, 'part')} sent` + (sent.length ? ` (largest ${most(sent.map(m => m.size))} characters, each answered after ${middle(took)} ms, ${most(took)} at most)` : ''),
     ...said.length ? ['it said ' + times(said)] : [],
@@ -347,7 +409,7 @@ async function singles(address) {
   const word = () => hex(crypto.randomBytes(16));
   // What the app has left there a moment ago counts as well.
   if (slowly) await sleep(70_000);
-  let line = await open(address, secret);
+  let line = await openAtLast(address, secret);
   const put = async event => { if (slowly) await sleep(15_000); return leave(line, event); };
   say(`    The line is open after ${line.opened} ms.`);
   const unasked = [];
@@ -362,7 +424,7 @@ async function singles(address) {
     if (said?.taken) continue;
     const notices = line.heard.splice(0).map(words => quoted(words.join(' ')));
     say(`      ${notices.length ? 'it said ' + times(notices) + ', and ' : ''}${line.ended === null ? 'the line is still open' : 'the line has ended: ' + quoted(line.ended)}`);
-    if (line.ended !== null) line = await open(address, secret);
+    if (line.ended !== null) line = await openAtLast(address, secret);
     break;
   }
 
@@ -434,23 +496,29 @@ async function forget(line, secret, indent) {
       await asks.context.close();
     } else {
       const { startRelay } = require('./relay.cjs');
-      own.push(await startRelay({ aMinute: 6 }), await startRelay({ largest: 300_000 }), await startRelay({ signIn: true, largest: 100_000 }));
+      own.push(await startRelay({ aMinute: 6, callsAMinute: 9 }), await startRelay({ largest: 300_000 }), await startRelay({ signIn: true, largest: 100_000 }));
       SLOW.push(own[0].address);
       addresses = own.map(relay => relay.address);
       await fetch(origin + '/__connect?to=' + encodeURIComponent(addresses.join(' ')));
     }
     say(`# ${really ? 'Real relays' : 'Relays of the tests\' own'}, ${new Date().toISOString().slice(0, 16).replace('T', ' ')} UTC`);
     say(`\n${addresses.map(nameOf).join(', ')}`);
+    // Of the tests' own the first one stands in for that one, and is called whatever name is given.
+    const callThem = async () => { for (const address of addresses) if (called.length && (called.includes(nameOf(address)) || address === own[0]?.address)) await calls(address, browsers[0], origin); };
 
     if (after) {
       const code = after.replace(/^.*#/, ''), key = signingKey(code), author = hex(schnorr.getPublicKey(key));
       await alone(browsers[0], origin, addresses.map(a => really ? nameOf(a) : a), code, null);
       for (const address of addresses) {
-        const line = await open(address, key), { events, end } = await ask(line, { kinds: [KIND], authors: [author], limit: 500 }), at = events.map(e => e.created_at);
-        say(`\n${nameOf(address)} holds ${events.length} parts (${end}), made between ${at.length ? [Math.min(...at), Math.max(...at)].map(t => new Date(t * 1000).toISOString().slice(0, 16)).join(' and ') : '-'}.`);
-        if (clear) await forget(line, key, '');
-        line.close();
+        say();
+        try {
+          const line = await openAtLast(address, key), { events, end } = await ask(line, { kinds: [KIND], authors: [author], limit: 500 }), at = events.map(e => e.created_at);
+          say(`${nameOf(address)} holds ${events.length} parts (${end}), made between ${at.length ? [Math.min(...at), Math.max(...at)].map(t => new Date(t * 1000).toISOString().slice(0, 16)).join(' and ') : '-'}.`);
+          if (clear) await forget(line, key, '');
+          line.close();
+        } catch (e) { say(`${nameOf(address)}: ${quoted(e.message)}`); }
       }
+      await callThem();
       return;
     }
     for (const address of addresses) await itself(address);
@@ -460,6 +528,7 @@ async function forget(line, secret, indent) {
       if (single && !single.includes(nameOf(address))) continue;
       try { await singles(address); } catch (e) { say(`    It ends here: ${quoted(e.message)}`); }
     }
+    await callThem();
     if (code) say(`\nThis log is left there. To look at it again: --after ${code}`);
   } finally {
     for (const browser of browsers) await browser.close();

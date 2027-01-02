@@ -7,6 +7,9 @@
 //   node tests/real-relays.cjs --really --after exsync2:…          what is left of an earlier run
 //   node tests/real-relays.cjs --really --after exsync2:… --clear  the same, and asks them to delete it
 //
+// With it: --months 8 for a shorter log than one of two years, and --single
+// nos.lol,… for which of them single messages go to as well ("none": to none).
+//
 // WITH --really IT PUBLISHES. All of it is made up here: a log of two years
 // that a generator writes, under a secret that is drawn for the run. Nobody's
 // data goes into it, and nothing that says who asks. The report ends with the
@@ -32,12 +35,15 @@ const REPO = path.join(__dirname, '..');
 // The files of the two apps are modules, and Node remarks that nothing beside them says so.
 process.removeAllListeners('warning');
 const args = process.argv.slice(2);
+const TAKE = ['--after', '--months', '--single'], given = name => args.includes(name) ? args[args.indexOf(name) + 1] || '' : null;
 const really = args.includes('--really'), clear = args.includes('--clear');
-const after = args.includes('--after') ? args[args.indexOf('--after') + 1] || '' : null;
-if (args.some((arg, i) => !['--really', '--clear', '--after'].includes(arg) && args[i - 1] !== '--after') || after === '' || clear && !after) {
-  console.error('usage: node tests/real-relays.cjs [--really] [--after <setup code> [--clear]]');
+const after = given('--after'), months = Number(given('--months') ?? 24), single = given('--single')?.split(',') ?? null;
+if (args.some((arg, i) => !['--really', '--clear', ...TAKE].includes(arg) && !TAKE.includes(args[i - 1])) || after === '' || clear && !after || !(months >= 1)) {
+  console.error('usage: node tests/real-relays.cjs [--really] [--months <number>] [--single <relay>,…] [--after <setup code> [--clear]]');
   process.exit(2);
 }
+// One that was met here takes six messages from an address in the network, asks for a pause, and turns away for a long time whoever goes on. Single messages go there slowly.
+const SLOW = ['wss://relay.damus.io'];
 
 const DAY = 86_400_000;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -45,7 +51,7 @@ const middle = list => list.length ? list.slice().sort((a, b) => a - b)[Math.flo
 const most = list => list.length ? Math.max(...list) : null;
 const times = list => { const all = new Map(); for (const one of list) all.set(one, (all.get(one) || 0) + 1); return [...all].map(([one, n]) => n > 1 ? `${one} (${n} times)` : one).join(', '); };
 // What a relay says is a stranger's text: one line of it, short, and nothing but plain letters.
-const quoted = said => JSON.stringify(String(said ?? '').replace(/[^ -~]/g, '?').slice(0, 160));
+const quoted = (said, most = 160) => JSON.stringify(String(said ?? '').replace(/[^ -~]/g, '?').slice(0, most));
 const say = (text = '') => console.log(text);
 const count = (n, what) => `${n} ${what}${n === 1 ? '' : 's'}`;
 const nameOf = address => address.replace(/^wss?:\/\//, '');
@@ -195,6 +201,21 @@ async function device(browser, origin, { stored = {}, only = null } = {}) {
       const ms = Date.now() - from, rows = (await card()).slice(3);
       return { ms, says: await run('app.message'), rows, visits: lines.map(line => `${nameOf(line.address)}: ${visit(line)}`) };
     },
+    /**
+     * Waits until every relay has everything, which one that takes a few messages at a time has only after some minutes, and not for one that
+     * wants to be left alone for longer. What was said on the way.
+     */
+    filled: async () => {
+      lines.length = 0;
+      const from = Date.now(), said = [];
+      for (;;) {
+        const rows = (await card()).slice(3);
+        if (rows.every(row => !/ to go$|a pause$|^\S+ Asking/.test(row) || / a longer pause/.test(row)) || Date.now() - from > 20 * 60_000) break;
+        for (const row of rows) if (/ to go$|pause$/.test(row) && said.at(-1) !== row) said.push(row);
+        await sleep(200);
+      }
+      return { ms: Date.now() - from, said, rows: (await card()).slice(3), visits: lines.map(line => `${nameOf(line.address)}: ${visit(line)}`) };
+    },
     /** What goes over the lines once something was done, with no tap on anything that syncs. */
     byItself: async (relays, what) => {
       lines.length = 0;
@@ -212,15 +233,15 @@ function tell(what, went) {
   for (const visit of went.visits) say('      ' + visit);
 }
 
-/** Two years of a made-up log: 150 sets in most months, and one month with 4,000, which is more than anybody logs. */
+/** A made-up log: 150 sets in most months, and where it is one of more than a year one month with 4,000, which is more than anybody logs. */
 async function madeUp(now) {
   const { EXERCISES } = await import(pathToFileURL(path.join(REPO, 'js', 'data.js')));
   let seed = 20270101;
   const chance = n => { seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff; return (seed >>> 8) % n; };
   const one = () => EXERCISES[chance(EXERCISES.length)].id, day = t => new Date(t).toISOString().slice(0, 10);
   const log = [], wlog = new Map(), prefs = {};
-  for (let month = 24; month >= 1; month--) {
-    const sets = month === 12 ? 4000 : 150;
+  for (let month = months; month >= 1; month--) {
+    const sets = month === 12 && months > 12 ? 4000 : 150;
     for (let i = 0; i < sets; i++) {
       const t = now - month * 30 * DAY + Math.floor(i * 29 * DAY / sets) + chance(1000);
       log.push({ t, d: day(t), ex: one(), mode: 'reps', v: 5 + chance(20), ...chance(2) ? { w: 2.5 * (1 + chance(40)) } : {} });
@@ -247,6 +268,16 @@ async function theApp(browsers, origin, addresses) {
   await phone.run('relays.code');
   const [code] = (await phone.run('relays.invite')).split('\n');
 
+  const fill = async () => {
+    const { ms, said, rows, visits } = await phone.filled();
+    if (!said.length) return;
+    say(`\nThe rest goes out by itself, and that takes ${Math.round(ms / 1000)} seconds:`);
+    for (const row of said) say('    ' + row);
+    for (const visit of visits) say('      ' + visit);
+    for (const row of rows) say('    ' + row);
+  };
+  await fill();
+
   const mac = await device(other, origin);
   tell('\nThe second one joins', await mac.through('relays.join', code));
   say(`    it holds ${await mac.sets()} sets, and ${JSON.stringify(await mac.stored()) === JSON.stringify(await phone.stored()) ? 'the same to the character' : 'NOT THE SAME'}`);
@@ -269,6 +300,7 @@ async function theApp(browsers, origin, addresses) {
   say(`    ${middle(took)} ms in the middle, ${most(took)} at most. ${times(rows)}`);
 
   const sets = await phone.sets();
+  await fill();
   await alone(chrome, origin, relays, code, sets);
   for (const { name, errors } of [{ name: 'first', errors: phone.errors }, { name: 'second', errors: mac.errors }]) if (errors.length) say(`The ${name} page reported ${quoted(errors.join(' | '))}`);
   await phone.context.close();
@@ -297,7 +329,7 @@ async function itself(address) {
     const answered = await fetch(address.replace(/^ws/, 'http'), { headers: { accept: 'application/nostr+json' }, signal: AbortSignal.timeout(10_000) });
     const of = await answered.json();
     for (const key of ['name', 'software', 'version', 'supported_nips', 'limitation', 'retention', 'fees', 'payments_url', 'posting_policy', 'terms_of_service']) {
-      if (of[key] !== undefined && of[key] !== '') say(`    ${key}: ${quoted(JSON.stringify(of[key])).slice(1, -1).replace(/\\"/g, '"')}`);
+      if (of[key] !== undefined && of[key] !== '') say(`    ${key}: ${quoted(JSON.stringify(of[key]), 900).slice(1, -1).replace(/\\"/g, '"')}`);
     }
   } catch (e) {
     say(`    nothing (${quoted(e.cause?.code || e.message)})`);
@@ -305,14 +337,18 @@ async function itself(address) {
 }
 
 const KIND = 30078;
-async function single(address) {
-  say(`\n### ${nameOf(address)}, one message at a time\n`);
+async function singles(address) {
+  const slowly = SLOW.includes(address);
+  say(`\n### ${nameOf(address)}, one message at a time${slowly ? ', each fifteen seconds after the one before' : ''}\n`);
   const secret = new Uint8Array(crypto.randomBytes(32)), author = hex(schnorr.getPublicKey(secret));
   // A relay that heeds it (NIP-40) drops what is left of this by itself after a week.
   const now = Math.floor(Date.now() / 1000), gone = ['expiration', String(now + 7 * 86_400)];
   const made = (name, at, letters, kind = KIND) => signed(secret, { at, kind, tags: [['d', name], gone], content: crypto.randomBytes(Math.ceil(letters * 3 / 4)).toString('base64').slice(0, letters) });
   const word = () => hex(crypto.randomBytes(16));
+  // What the app has left there a moment ago counts as well.
+  if (slowly) await sleep(70_000);
   let line = await open(address, secret);
+  const put = async event => { if (slowly) await sleep(15_000); return leave(line, event); };
   say(`    The line is open after ${line.opened} ms.`);
   const unasked = [];
   for (let said; (said = await line.hear(() => true, 1500));) unasked.push(`${quoted(said[0]).slice(1, -1)} ${quoted(said[1])}`);
@@ -321,8 +357,8 @@ async function single(address) {
   // Larger and larger, always under the same name, so that it keeps one of them.
   const large = word();
   for (const [i, letters] of [16_000, 60_000, 68_000, 131_000, 262_000].entries()) {
-    const from = Date.now(), said = await leave(line, await made(large, now - 100 + i, letters));
-    say(`    ${letters} characters: ${answer(said)} after ${Date.now() - from} ms`);
+    const said = await put(await made(large, now - 100 + i, letters));
+    say(`    ${letters} characters: ${answer(said)}`);
     if (said?.taken) continue;
     const notices = line.heard.splice(0).map(words => quoted(words.join(' ')));
     say(`      ${notices.length ? 'it said ' + times(notices) + ', and ' : ''}${line.ended === null ? 'the line is still open' : 'the line has ended: ' + quoted(line.ended)}`);
@@ -332,22 +368,27 @@ async function single(address) {
 
   // Two under one name.
   const name = word(), [first, second] = [await made(name, now - 50, 100), await made(name, now - 40, 100)];
-  say(`    The newer of two: ${answer(await leave(line, second))}, and then the older: ${answer(await leave(line, first))}`);
-  say(`    The same once more: ${answer(await leave(line, second))}`);
+  say(`    The newer of two: ${answer(await put(second))}, and then the older: ${answer(await put(first))}`);
+  say(`    The same once more: ${answer(await put(second))}`);
   const held = async what => { const { events, end } = await ask(line, { kinds: [KIND], authors: [author], ...what }); return { events, end }; };
   say(`    It hands out ${(await held({ '#d': [name] })).events.map(e => e.id === second.id ? 'the newer' : e.id === first.id ? 'the older' : 'something else').join(' and ') || 'neither'}.`);
   const twins = (await Promise.all([1, 2].map(() => made(word(), now - 30, 100)))).slice(0, 1);
   const twin = await signed(secret, { at: now - 30, kind: KIND, tags: twins[0].tags, content: 'another' });
-  const both = [answer(await leave(line, twins[0])), answer(await leave(line, twin))], [kept] = (await held({ '#d': [twin.tags[0][1]] })).events;
+  const both = [answer(await put(twins[0])), answer(await put(twin))], [kept] = (await held({ '#d': [twin.tags[0][1]] })).events;
   say(`    Two of one second: ${both.join(', then ')}. It keeps the one with the ${!kept ? '(neither)' : kept.id === [twins[0].id, twin.id].sort()[0] ? 'smaller' : 'larger'} id, which came ${kept?.id === twin.id ? 'second' : 'first'}.`);
 
   // Thirty at once.
-  const many = await Promise.all(Array.from({ length: 30 }, (_, i) => made(word(), now - 29 + i, 200)));
-  const from = Date.now();
-  for (const event of many) line.say('EVENT', event);
-  const said = [];
-  for (const event of many) { const ok = await line.hear(words => words[0] === 'OK' && words[1] === event.id); said.push(answer(ok && { taken: ok[2] === true, why: String(ok[3] ?? '') })); }
-  say(`    30 at once: ${times(said)}, after ${Date.now() - from} ms`);
+  if (!slowly) {
+    const many = await Promise.all(Array.from({ length: 30 }, (_, i) => made(word(), now - 29 + i, 200)));
+    const from = Date.now();
+    for (const event of many) line.say('EVENT', event);
+    const said = [];
+    for (const event of many) {
+      const ok = await line.hear(words => words[0] === 'OK' && words[1] === event.id, Math.max(100, from + 15_000 - Date.now()));
+      said.push(answer(ok && { taken: ok[2] === true, why: String(ok[3] ?? '') }));
+    }
+    say(`    30 at once: ${times(said)}, after ${Date.now() - from} ms`);
+  }
 
   // What it hands out, and how much at a time.
   await sleep(500);
@@ -393,7 +434,8 @@ async function forget(line, secret, indent) {
       await asks.context.close();
     } else {
       const { startRelay } = require('./relay.cjs');
-      own.push(await startRelay(), await startRelay({ largest: 300_000 }), await startRelay({ signIn: true, largest: 100_000 }));
+      own.push(await startRelay({ aMinute: 6 }), await startRelay({ largest: 300_000 }), await startRelay({ signIn: true, largest: 100_000 }));
+      SLOW.push(own[0].address);
       addresses = own.map(relay => relay.address);
       await fetch(origin + '/__connect?to=' + encodeURIComponent(addresses.join(' ')));
     }
@@ -413,9 +455,10 @@ async function forget(line, secret, indent) {
     }
     for (const address of addresses) await itself(address);
     const code = await theApp(browsers, origin, addresses);
-    say('\n## One message at a time');
+    if (single?.[0] !== 'none') say('\n## One message at a time');
     for (const address of addresses) {
-      try { await single(address); } catch (e) { say(`    It ends here: ${quoted(e.message)}`); }
+      if (single && !single.includes(nameOf(address))) continue;
+      try { await singles(address); } catch (e) { say(`    It ends here: ${quoted(e.message)}`); }
     }
     if (code) say(`\nThis log is left there. To look at it again: --after ${code}`);
   } finally {

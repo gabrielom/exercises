@@ -133,6 +133,32 @@ internal class FakeRelay(val address: String, private val clock: FakeClock) {
     /** After so many messages it asks for a pause, for as long as the test likes. */
     var patience = Int.MAX_VALUE
 
+    /**
+     * It takes so many messages within a minute, whoever they come from, and
+     * asks for a pause then. Whoever goes on a third time it turns away for
+     * an hour, with everybody else at that address. So does one of the big
+     * ones (docs/rewrite/M10.md, "What the three relays did").
+     */
+    var aMinute = Int.MAX_VALUE
+    private val takenAt = ArrayDeque<Long>()
+    private val tooMuchAt = ArrayDeque<Long>()
+    private var awayUntil = 0L
+
+    private fun tooMuch(): String? {
+        val now = clock.nowMs()
+        if (now < awayUntil) return "banned: too many rate-limit violations, try again later"
+        takenAt.removeAll { now - it >= 60_000 }
+        tooMuchAt.removeAll { now - it >= 600_000 }
+        if (takenAt.size < aMinute) {
+            takenAt += now
+            return null
+        }
+        tooMuchAt += now
+        if (tooMuchAt.size < 3) return "rate-limited: you are noting too much"
+        awayUntil = now + 3_600_000
+        return tooMuch()
+    }
+
     /** Why it does not take a message, or null: it does. */
     var against: (JsonObject) -> String? = { null }
 
@@ -230,6 +256,7 @@ internal class FakeRelay(val address: String, private val clock: FakeClock) {
             val who = this.who
             val name = "${Js.str(e["kind"])} ${Js.str(e["pubkey"])} " + (e["tags"] as JsonArray).items.map { (it as JsonArray).items }.first { Js.strictEquals(it[0], "d") }[1].let(Js::str)
             val there = held[name]
+            tooMuch()?.let { return ok(e, false, it) }
             when {
                 --patience < 0 -> ok(e, false, "rate-limited: slow down")
                 (strangersOut || writersKnown) && who != Js.str(e["pubkey"]) -> {

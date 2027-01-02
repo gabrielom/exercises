@@ -24,6 +24,9 @@
 //   most     how many events it hands out for one question (500)
 //   largest  how many characters an event's content may have (65,536)
 //   takes    a function that is asked about each event and gives back what is said against it, or nothing
+//   aMinute  how many events it takes within a minute, from everybody together (any number). Then it asks for a
+//            pause, and whoever goes on a third time it turns away for an hour, as one of the big ones does.
+//            relay.pass(ms) has its clock go on by so much.
 //
 // startLines is the same without the relay: a server for lines, whose other
 // end is the test's own.
@@ -177,9 +180,20 @@ const fits = (e, f) => (!f.ids || f.ids.includes(e.id)) && (!f.authors || f.auth
   && (f.since === undefined || e.created_at >= f.since) && (f.until === undefined || e.created_at <= f.until)
   && Object.entries(f).every(([key, among]) => key[0] !== '#' || e.tags.some(tag => tag[0] === key.slice(1) && among.includes(tag[1])));
 
-async function startRelay({ signIn = false, most = 500, largest = 65_536, takes = () => null } = {}) {
+async function startRelay({ signIn = false, most = 500, largest = 65_536, takes = () => null, aMinute = Infinity } = {}) {
+  let ahead = 0, taken = [], tooMuch = [], away = 0;
+  function inAHurry() {
+    const now = Date.now() + ahead;
+    if (now < away) return 'banned: too many rate-limit violations, try again later';
+    taken = taken.filter(t => now - t < 60_000);
+    tooMuch = tooMuch.filter(t => now - t < 600_000);
+    if (taken.length < relay.aMinute) { taken.push(now); return null; }
+    if (tooMuch.push(now) < 3) return 'rate-limited: you are noting too much';
+    away = now + 3_600_000;
+    return inAHurry();
+  }
   function take(event) {
-    const against = wrong(event);
+    const against = inAHurry() || wrong(event);
     if (against) return against;
     if (relay.events.some(e => e.id === event.id)) return { ok: true, why: 'duplicate: have this event' };
     if (event.content.length > relay.largest) return 'invalid: content is larger than ' + relay.largest;
@@ -226,7 +240,7 @@ async function startRelay({ signIn = false, most = 500, largest = 65_536, takes 
       },
     };
   });
-  return Object.assign(relay, { events: [], heard: [], signIn, most, largest, takes });
+  return Object.assign(relay, { events: [], heard: [], signIn, most, largest, takes, aMinute, pass: ms => { ahead += ms; } });
 }
 
 module.exports = { startRelay, startLines, signedBy };

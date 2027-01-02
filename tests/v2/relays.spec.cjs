@@ -124,7 +124,8 @@ test('a line: nobody there, an address that the page may not call and one that i
 test('whether relays can be called at all is the page\'s policy to say', async ({ page, server }) => {
   await open(page, server);
   expect(await run(page, 'sockets.may'), 'today\'s page names none').toBe('false');
-  // What the module reads is the policy as the page has it written down. The browser goes on with the one that the page came with.
+  // What the module reads is the policy as the page has it written down. What the browser goes by is the one that the page came with, and may be
+  // the changed one as well.
   for (const [policy, may] of [
     ["default-src 'self'; connect-src 'self' https://api.github.com wss: ws://127.0.0.1:9; object-src 'none'", 'true'], ['connect-src wss:', 'true'],
     ["connect-src 'self' ws://127.0.0.1:9; img-src wss:", 'false'], ["connect-src 'self' wss://relay.example.org", 'false'], ["default-src 'self' wss:", 'false'], ['', 'false'],
@@ -239,13 +240,15 @@ test('where the browser has no encryption or the page no shell, each question is
 
 // ————— two devices —————
 
-// The app on a device of its own, with its Settings open. What it says goes over the relays that `meet` names, in place of those it proposes.
-async function device(browser, server, errors, { clock = false } = {}) {
+// The app on a device of its own, with its Settings open, beside what the classic app has stored there. What it says goes over the relays that
+// `meet` names, in place of those it proposes.
+async function device(browser, server, errors, { clock = false, stored = {} } = {}) {
   const context = await browser.newContext({ serviceWorkers: 'block' }), page = await context.newPage();
   page.on('pageerror', e => errors.push(String(e)));
   if (clock) await page.clock.install();
   await open(page, server);
   await withSigning(page);
+  await page.evaluate(stored => { for (const [key, value] of Object.entries(stored)) localStorage.setItem(key, JSON.stringify(value)); }, stored);
   await run(page, 'app.relays');
   return withWords({ context, page });
 }
@@ -283,6 +286,7 @@ function withWords(device) {
   });
 }
 const EVERYTHING = 'Has everything';
+const placeOf = event => event.tags[0][1];
 
 test('two devices sync through three relays with no account anywhere, and the relays learn sizes and times and nothing else', async ({ browser, server, relays }) => {
   const errors = [], three = await relays(3), addresses = three.map(relay => relay.address);
@@ -424,6 +428,37 @@ test('by itself: a change goes out a moment later, and comes in when the other d
   await expect.poll(() => two.sets('plank')).toBe(2);
   expect(errors, 'no page errors').toEqual([]);
   await Promise.all([one, two].map(d => d.context.close()));
+});
+
+test('a relay that takes only so much a minute gets it a few parts at a time, by itself, and has everything in the end', async ({ browser, server, relays }) => {
+  const errors = [], [quick] = await relays(1), [slow] = await relays(1, { aMinute: 6 });
+  await mayAsk(server, quick.address, slow.address);
+  // A set in each of fourteen months. Each month is a part, and who syncs is one more.
+  const log = Array.from({ length: 14 }, (_, i) => Date.now() - (13 - i) * 31 * 86_400_000).map(t => ({ t, d: new Date(t).toISOString().slice(0, 10), ex: 'squat', mode: 'reps', v: 12 }));
+  const one = await device(browser, server, errors, { clock: true, stored: { 'exercises.v': 1, 'exercises.log': log } });
+  await one.meet([quick.address, slow.address]);
+  expect(await one.said('relays.start')).toBe('Sync connected');
+  const lacking = count => ({ [quick.address]: EVERYTHING, [slow.address]: count ? `Takes a few at a time, ${count} to go` : EVERYTHING });
+  expect(quick.events.length).toBe(15);
+  expect(slow.events.length).toBe(6);
+  expect(await one.with()).toEqual(lacking(9));
+  // From here on time is the test's, for the device and for the relay.
+  await one.page.clock.pauseAt(Date.now() + 1000);
+  const asked = quick.heard.length;
+  for (const there of [9, 12, 15]) {
+    const due = Number(await run(one.page, 'relays.due'));
+    expect(due).toBeGreaterThan(60_000);
+    slow.pass(due);
+    await one.page.clock.runFor(due + 50);
+    await expect.poll(() => slow.events.length).toBe(there);
+    await expect.poll(one.with).toEqual(lacking(15 - there));
+  }
+  expect(await run(one.page, 'relays.due')).toBe('never');
+  expect(slow.events.map(placeOf).sort()).toEqual(quick.events.map(placeOf).sort());
+  expect(slow.heard.filter(text => text.startsWith('["EVENT"')).length, 'it had to ask for a pause once').toBe(16);
+  expect(quick.heard.length, 'nobody else is asked for it').toBe(asked);
+  expect(errors, 'no page errors').toEqual([]);
+  await one.context.close();
 });
 
 // ————— a real release —————

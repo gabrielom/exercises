@@ -268,34 +268,6 @@ class RelaySyncTest : RelayRig() {
         assertEquals(RelayReport.State.THROUGH, mac.state(c))
     }
 
-    @Test fun aRelayThatAsksForAPauseGetsOne() {
-        val mac = Device()
-        val day = Calendar.DAY_MS
-        mac.app.store.set("log", JsonArray((1..9).map { i ->
-            JsonObject.build { put("t", clock.nowMs() - (9L - i) * 31 * day); put("d", "x"); put("ex", "ex-$i"); put("mode", "reps"); put("v", 5) }
-        }))
-        net[b].patience = 4
-        mac.begun()
-        assertEquals(RelayReport.State.FAILED, mac.state(b))
-        assertEquals("rate-limited: slow down", mac.why(b))
-        assertEquals(4, net[b].held.size)
-        assertEquals(5, net[b].words().count { it == "EVENT" }, "nothing more is sent to it after that")
-        assertEquals(10, net[a].held.size)
-        // A minute later it goes on where it had stopped, by itself.
-        for (relay in all) net[relay].words()
-        net[b].patience = 4
-        passAll(59_999)
-        assertEquals(emptyList(), net[b].words())
-        passAll(1)
-        assertEquals(8, net[b].held.size)
-        net[b].patience = 100
-        passAll(60_000)
-        assertEquals(10, net[b].held.size)
-        assertEquals(RelayReport.State.THROUGH, mac.state(b))
-        assertEquals(0, net[a].words().count { it == "EVENT" })
-        assertNull(mac.relays.dueAt.value, "and then it is quiet")
-    }
-
     @Test fun whatARelayDoesNotTakeIsSaidAndTheRestGoesThere() {
         val mac = Device()
         val day = Calendar.DAY_MS
@@ -467,18 +439,6 @@ class RelaySyncTest : RelayRig() {
         mac.synced()
         assertEquals(setOf("push-up"), setsAt(a, mac))
         assertNull(mac.relays.dueAt.value)
-    }
-
-    @Test fun aChangeDoesNotWaitForTheEndOfAPause() {
-        val mac = Device().log("push-up").begun()
-        net[b].held.clear()
-        net[b].patience = 0
-        mac.relays.syncNow { mac.came += it }
-        repeat(4) { net.arrive() }
-        mac.log("dip")
-        net.arriveAll()
-        assertEquals("rate-limited: slow down", mac.why(b))
-        assertEquals(clock.nowMs() + 6000, mac.relays.dueAt.value)
     }
 
     @Test fun whatEachOfThemBringsIsCounted() {

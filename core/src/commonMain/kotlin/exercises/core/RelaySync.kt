@@ -22,6 +22,10 @@ class RelayReport(
     val state: State,
     /** Why it did not go through, in a few words: the relay's own, if it said any. */
     val why: String? = null,
+    /** How many parts of what this device has it still lacks, where it takes only a few at a time ([State.PAUSED]). 0: that is not known. */
+    val lacks: Int = 0,
+    /** It will be a while until it takes more, and not a minute or two. */
+    val long: Boolean = false,
 ) {
     enum class State {
         /** It has not been asked yet. */
@@ -32,6 +36,9 @@ class RelayReport(
 
         /** It holds all that this device has. */
         THROUGH,
+
+        /** It takes only a few messages at a time. What it lacks it gets later, by itself. */
+        PAUSED,
 
         /** It could not be reached, was silent, or did not take what it was sent. */
         FAILED,
@@ -64,7 +71,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
     companion object {
         /**
          * The key that holds what this device needs to sync through relays:
-         * `{ secret, relays, relaysAt, lastSync, leaving, known }`. No
+         * `{ secret, relays, relaysAt, lastSync, leaving, known, pace }`. No
          * backup carries it, and it goes when all data are deleted.
          *
          * "relays" is the list, and "relaysAt" when it was last changed on
@@ -73,7 +80,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
          * moment. "known" says of each relay "at", when the newest was made
          * that it held, in seconds, "full", when all of it was read last, and
          * "holds", the mark of each part as this device had it when the relay
-         * was seen to hold it ([RelayContent.mark]).
+         * was seen to hold it ([RelayContent.mark]). "pace" says how much a
+         * relay takes, of those that have asked for a pause ([Pace]).
          */
         const val KEY = "relays"
 
@@ -95,8 +103,31 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         /** All that a relay holds is read again after this time, in case it has lost something. */
         const val FULL_AFTER_MS = 7 * Calendar.DAY_MS
 
-        /** A relay that asks for a pause gets this one. */
-        const val SLOWED_MS = 60_000L
+        /**
+         * A relay that asks for a pause gets this one, and is then not sent
+         * more within any such time than half of what it took before it asked:
+         * two devices at home are one address to it. Relays count by the
+         * minute. The rest is for two clocks that do not run alike.
+         */
+        const val PAUSE_MS = 70_000L
+
+        /** One that turns the device away altogether gets this one. */
+        const val LONG_PAUSE_MS = 3_600_000L
+
+        /** Each time that it asks again in a row the pause is twice as long, up to this. */
+        const val LONGEST_PAUSE_MS = Calendar.DAY_MS
+
+        /** A pause of which more than this is left is called a long one. */
+        private const val A_WHILE_MS = 600_000L
+
+        /**
+         * How many messages within [PAUSE_MS] a relay gets from one device
+         * though it has not asked for a pause yet, of those that are proposed.
+         * That one took six from an address in the network, asked for a pause,
+         * and turned away whoever went on (docs/rewrite/M10.md, "What the
+         * three relays did").
+         */
+        private val AT_MOST = mapOf("wss://relay.damus.io" to 3)
 
         /** A relay that was taken off the list and cannot be told is forgotten after this time. */
         const val LEAVING_MS = 30 * Calendar.DAY_MS
@@ -124,6 +155,10 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         private const val NOT_READ = "the data could not be read"
         private const val CANNOT = "this browser cannot encrypt or sign"
         private const val REFUSED = "it refused"
+        private const val PAUSE = "the relay wants a pause"
+        /** What a relay that turns somebody away says first. The word is not among those of the papers, and one of them says it. */
+        private const val TURNED_AWAY = "banned:"
+
         internal const val DAMAGED = "that setup code is damaged — copy it again"
         internal const val NO_CODE = "that is no setup code"
 
@@ -136,8 +171,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
     /** It did not go through, with what is said of it. */
     private class Trouble(message: String) : Exception(message)
 
-    /** The relay asks for a pause. */
-    private class Slowed(message: String) : Exception(message)
+    /** The relay gets no more for now, and still lacks so many parts. */
+    private class Paused(val lacks: Int) : Exception()
 
     /** What has come cannot be taken in on this device. That is not the relay's fault, and the sync has failed however many others are through. */
     private class NotTaken(message: String) : Exception(message)
@@ -283,6 +318,83 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         keep(c.with("known", all))
     }
 
+    // ————— how much a relay takes —————
+    // A relay that is for everybody takes only so much from each. Some count by the minute, ask for a pause when it is too much, and turn away
+    // for a long time whoever goes on. So such a relay is left alone until the pause is over, and is then sent less at a time than it has taken.
+
+    /** What a relay has said of how much it takes. */
+    private class Pace(
+        /** How many messages it gets within [PAUSE_MS], or 0: that is not known. */
+        val most: Int,
+        /** How often in a row it has asked for one. */
+        val times: Int,
+        /** When it last did. */
+        val asked: Double,
+        /** When it gets more, because it still lacks something, or 0: it lacks nothing that it will not get anyway. */
+        val until: Long,
+    )
+
+    private fun pace(address: String): Pace? = ((stored()?.get("pace") as? JsonObject)?.get(address) as? JsonObject)?.let { p ->
+        Pace(number(p["most"]).toInt(), number(p["times"]).toInt(), number(p["asked"]), number(p["until"]).toLong())
+    }
+
+    private fun keepPace(address: String, pace: Pace) {
+        val c = stored() ?: return
+        val visited = addresses(c["relays"]) + leaving(c).keys
+        keep(c.with("pace", (c["pace"] as? JsonObject ?: JsonObject.EMPTY).edit {
+            for (other in (c["pace"] as? JsonObject)?.keys.orEmpty()) if (other !in visited) remove(other)
+            if (address in visited) {
+                put(address, JsonObject.build {
+                    put("most", pace.most)
+                    put("times", pace.times)
+                    put("asked", pace.asked)
+                    put("until", pace.until)
+                })
+            }
+        }))
+    }
+
+    /** When something was sent to a relay last. What is older than [PAUSE_MS] is dropped by whoever looks. */
+    private val sent = HashMap<String, ArrayDeque<Long>>()
+
+    private fun sentLately(address: String): ArrayDeque<Long> = sent.getOrPut(address) { ArrayDeque() }.also { all ->
+        val now = clock.nowMs()
+        all.removeAll { now - it !in 0 until PAUSE_MS }
+    }
+
+    /** The moment of which a pause speaks, if it is still to come. One that is further away than any pause was noted by a clock that went wrong. */
+    private fun Pace.ahead(now: Long): Long? = until.takeIf { it - now in 1..LONGEST_PAUSE_MS }
+
+    /** From when on a relay takes another message from this device, or null: it does now. */
+    private fun from(address: String): Long? {
+        val now = clock.nowMs()
+        val pace = pace(address)
+        pace?.ahead(now)?.let { return it }
+        // What it once said counts for as long as what was seen there.
+        val most = pace?.most?.takeIf { it > 0 && now - pace.asked in 0.0..FULL_AFTER_MS.toDouble() } ?: AT_MOST[address] ?: return null
+        val lately = sentLately(address)
+        return if (lately.size < most) null else lately[lately.size - most] + PAUSE_MS
+    }
+
+    /** It was too much for a relay: the last message that it was sent, or a question, which says nothing of how many messages it takes. */
+    private fun tooMuch(address: String, said: String, message: Boolean) {
+        val now = clock.nowMs()
+        val was = pace(address)
+        // All of the last messages but the last one were taken.
+        val most = if (message) maxOf(1, (sentLately(address).size - 1) / 2) else was?.most ?: 0
+        val times = (was?.times ?: 0) + 1
+        val first = if (said.startsWith(TURNED_AWAY)) LONG_PAUSE_MS else PAUSE_MS
+        val pause = minOf(LONGEST_PAUSE_MS, first shl minOf(times - 1, 12))
+        keepPace(address, Pace(most, times, now.toDouble(), now + pause))
+    }
+
+    /** The relays that still lack something and are left alone until they take it, with the moment. */
+    private fun pausing(): Map<String, Long> {
+        val c = stored() ?: return emptyMap()
+        if (c["pace"] == null) return emptyMap()
+        return (addresses(c["relays"]) + leaving(c).keys).mapNotNull { address -> pace(address)?.until?.takeIf { it > 0 }?.let { address to it } }.toMap()
+    }
+
     // ————— beginning and ending —————
 
     /**
@@ -363,20 +475,21 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
      */
     fun syncNow(done: (SyncResult) -> Unit) {
         val now = current()
-        if (now != null) now.asked += done else round(thorough = true, done)
+        if (now != null) now.asked += done else round(thorough = true, done = done)
     }
 
-    private fun round(thorough: Boolean, done: (SyncResult) -> Unit) {
+    /** @param only these relays and no others, for as long as they have nothing new. */
+    private fun round(thorough: Boolean, only: Set<String>? = null, done: (SyncResult) -> Unit) {
         val c = stored() ?: return done(SyncResult.Dropped)
-        next = null
-        val round = Round(secretOf(c)!!, thorough)
+        if (only == null) next = null
+        val round = Round(secretOf(c)!!, thorough, only)
         round.asked += done
         under = round
         round.begin()
         tell()
     }
 
-    private inner class Round(val secret: String, val thorough: Boolean) {
+    private inner class Round(val secret: String, val thorough: Boolean, private var only: Set<String>?) {
         val keys = RelayKeys(RelayCode.secret(secret)!!)
         val seal = RelaySeal(secrets, keys)
         val visits = ArrayList<Visit>()
@@ -393,27 +506,37 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
         /** How many more sets there are here than there were. */
         private var pulled = 0
-        private var new = !synced
+        private val first = !synced
+        private var new = first
 
         fun begin() {
             sync.present()
             visitAll()
+            check()
         }
 
         /** What is stored here is about to meet what a relay holds. */
         fun meet() {
             if (!new) return
             val had = sets()
-            if (!first()) throw NotTaken(NOT_STORED)
+            if (!this@RelaySync.first()) throw NotTaken(NOT_STORED)
             new = false
             pulled += sets() - had
         }
 
-        /** Every relay on the list is asked, and one that was taken off it is told. Those that were asked already are left alone. */
+        /**
+         * Every relay on the list is asked, and one that was taken off it is
+         * told. Those that were asked already are left alone. One that has
+         * asked for a pause is asked only if somebody has tapped for it, and
+         * gets nothing before its time even then.
+         */
         private fun visitAll() {
             val c = stored() ?: return
             val list = addresses(c["relays"])
-            for (address in list + leaving(c).keys) if (visits.none { it.address == address }) Visit(this, address, leaving = address !in list).also { visits += it }.begin()
+            for (address in list + leaving(c).keys) {
+                if (visits.any { it.address == address } || only.let { it != null && address !in it } || !thorough && pace(address)?.ahead(clock.nowMs()) != null) continue
+                Visit(this, address, leaving = address !in list).also { visits += it }.begin()
+            }
         }
 
         fun parts(): List<RelayPart> = cut.now(toTell(stored() ?: throw Left()))
@@ -434,6 +557,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             pulled += sets() - had
             for (one in news) (one.content[RelayContent.RELAYS] as? JsonObject)?.let(::adopt)
             brought()
+            only = null
             visitAll()
             for (visit in visits) visit.wake(true)
         }
@@ -451,7 +575,6 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             if (under === this) under = null
             val came = result()
             if (came is SyncResult.Done) stored()?.let { keep(it.with("lastSync", JsonNumber(clock.nowMs()))) }
-            if (next == null && visits.any { it.slowed }) soon(SLOWED_MS)
             plan()
             for (done in asked) done(came)
             tell()
@@ -462,7 +585,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             if (!still(secret)) return SyncResult.Dropped
             failed?.let { return SyncResult.Failed(it) }
             val list = visits.filter { !it.leaving }
-            if (list.any { it.through }) return SyncResult.Done(maxOf(0, pulled))
+            // A first sync has nothing to wait for where a relay has handed out all it has and takes the rest a few at a time.
+            if (list.any { it.through || first && it.paused && it.read }) return SyncResult.Done(maxOf(0, pulled))
             // What a relay has said tells more than that others were not there.
             return SyncResult.Failed(list.firstOrNull { it.open }?.why ?: NONE_REACHED)
         }
@@ -483,8 +607,11 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         /** The relay holds all that there was when it was last looked at. */
         var through = false
             private set
-        var slowed = false
+
+        /** It gets no more for now, and lacks so many parts. */
+        var paused = false
             private set
+        private var lacks = 0
         var why: String? = null
             private set
         private var resting: ((Boolean) -> Unit)? = null
@@ -493,6 +620,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         fun begin() {
             // What is known of it from the last round stands until this one is over.
             if (address !in reports) reports[address] = RelayReport(address, RelayReport.State.ASKED)
+            // Its pause is over, and whether there is another one is seen now.
+            pace(address)?.let { if (it.until > 0 && it.ahead(began) == null) keepPace(address, Pace(it.most, it.times, it.asked, 0)) }
             suspend { talk() }.startCoroutine(Continuation(EmptyCoroutineContext) { end ->
                 over = true
                 limit = null
@@ -501,8 +630,11 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
                 end.exceptionOrNull()?.let { why = wordsFor(it) }
                 if (still(round.secret)) {
                     if (leaving) forgotten() else if (read) note(address, Known(newest, full, holds))
-                    if (leaving) reports.remove(address)
-                    else reports[address] = if (through) RelayReport(address, RelayReport.State.THROUGH) else RelayReport(address, RelayReport.State.FAILED, why)
+                    if (leaving) reports.remove(address) else reports[address] = when {
+                        through -> RelayReport(address, RelayReport.State.THROUGH)
+                        paused -> pausedReport(address, lacks)
+                        else -> RelayReport(address, RelayReport.State.FAILED, why)
+                    }
                 }
                 tell()
                 round.check()
@@ -511,7 +643,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
         private fun wordsFor(e: Throwable): String = when (e) {
             is Trouble -> e.message!!
-            is Slowed -> { slowed = true; e.message!! }
+            is Paused -> { paused = true; lacks = e.lacks; PAUSE }
             is NotTaken -> { round.failed = e.message; e.message!! }
             is Left -> ""
             else -> throw e
@@ -519,7 +651,12 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
 
         /** A relay that was taken off the list is told only which relays there are now. Then it is forgotten. */
         private fun forgotten() {
-            if (through) stored()?.let { c -> keep(c.with("leaving", JsonObject.build { for ((other, at) in leaving(c)) if (other != address) put(other, at) })) }
+            if (through) stored()?.let { c ->
+                keep(c.edit {
+                    put("leaving", JsonObject.build { for ((other, at) in leaving(c)) if (other != address) put(other, at) })
+                    (c["pace"] as? JsonObject)?.let { put("pace", it.edit { remove(address) }) }
+                })
+            }
         }
 
         // ————— waiting —————
@@ -664,7 +801,9 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             event.signed(wait<ByteArray?>(ANSWER_MS) { secrets.sign(event.hash, round.keys.signing, it) } ?: throw Trouble(CANNOT))
 
         /** What a relay says before the colon is one of a few words that say what is the matter. */
-        private fun refusal(said: String): Exception = if (said.startsWith("rate-limited:")) Slowed(words(said)) else Trouble(words(said).ifEmpty { REFUSED })
+        private fun refusal(said: String): Exception = Trouble(words(said).ifEmpty { REFUSED })
+
+        private fun wantsAPause(said: String) = said.startsWith("rate-limited:") || said.startsWith(TURNED_AWAY)
 
         // ————— reading —————
 
@@ -703,6 +842,10 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
                         }
                         "CLOSED" -> {
                             val why = word(said, 2).orEmpty()
+                            if (wantsAPause(why)) {
+                                tooMuch(address, why, message = false)
+                                throw Paused(0)
+                            }
                             if (!why.startsWith("auth-required:") || signedInFor) throw refusal(why)
                             signedInFor = true
                             beSignedIn(why)
@@ -713,7 +856,9 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             }
         }
 
-        private var read = false
+        /** All that it has for this device was read. */
+        var read = false
+            private set
         private var newest = 0L
         private var full = 0.0
         private var holds = HashMap<String, String>()
@@ -770,16 +915,24 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         private suspend fun write() {
             var readAgain = false
             while (true) {
-                val lacks = round.parts().filter { holds[it.name] != it.holds.mark && it.holds.mark !in refused && (!leaving || it.name == RelayParts.DEVICES) }
+                // The newest first: a relay that takes only a few at a time then has what another device is most likely to lack.
+                val lacks = round.parts().filter { holds[it.name] != it.holds.mark && it.holds.mark !in refused && (!leaving || it.name == RelayParts.DEVICES) }.asReversed()
                 if (lacks.isEmpty()) break
                 // One second each: a relay that hands out a few at a time is asked for the next ones by when they were made.
                 var at = maxOf(clock.nowMs() / 1000 - lacks.size, newest)
-                for (part in lacks) {
+                for ((i, part) in lacks.withIndex()) {
+                    from(address)?.let { later ->
+                        val pace = pace(address)
+                        if (pace?.until != later) keepPace(address, Pace(pace?.most ?: 0, pace?.times ?: 0, pace?.asked ?: 0.0, later))
+                        throw Paused(lacks.size - i)
+                    }
                     val said = send(part, ++at)
                     when {
                         said == null -> {
                             newest = maxOf(newest, at)
                             holds[part.name] = part.holds.mark
+                            // It takes what it gets again, so the next pause is a short one.
+                            pace(address)?.let { if (it.times > 0) keepPace(address, Pace(it.most, 0, it.asked, it.until)) }
                         }
                         // Another device has left something in the same place a moment ago.
                         said.startsWith("replaced:") || "newer" in said -> {
@@ -788,7 +941,10 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
                             read()
                             break
                         }
-                        said.startsWith("rate-limited:") -> throw refusal(said)
+                        wantsAPause(said) -> {
+                            tooMuch(address, said, message = true)
+                            throw Paused(lacks.size - i)
+                        }
                         else -> {
                             no = refusal(said)
                             refused += part.holds.mark
@@ -808,6 +964,7 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
             val signed = signed(event)
             var signedInFor = false
             while (true) {
+                sentLately(address) += clock.nowMs()
                 say(JsonString("EVENT"), signed)
                 var said: List<JsonValue>
                 do said = next() while (word(said, 0) != "OK" || word(said, 1) != event.id)
@@ -854,7 +1011,10 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
     private val reports = HashMap<String, RelayReport>()
 
     /** How it stands with each relay on the list. */
-    fun reports(): List<RelayReport> = relays.map { reports[it] ?: RelayReport(it, RelayReport.State.UNASKED) }
+    fun reports(): List<RelayReport> = relays.map { reports[it] ?: if (pace(it)?.ahead(clock.nowMs()) != null) pausedReport(it, 0) else RelayReport(it, RelayReport.State.UNASKED) }
+
+    private fun pausedReport(address: String, lacks: Int) =
+        RelayReport(address, RelayReport.State.PAUSED, lacks = lacks, long = pace(address)?.ahead(clock.nowMs()).let { it != null && it - clock.nowMs() > A_WHILE_MS })
 
     /** Called when something of what can be seen here has become otherwise. */
     internal var onChange: () -> Unit = {}
@@ -877,7 +1037,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
     val dueAt: StateFlow<Long?> get() = due
 
     private fun plan() {
-        due.value = (under?.visits.orEmpty().mapNotNull { it.until() } + listOfNotNull(next)).minOrNull()
+        val round = current()
+        due.value = (round?.visits.orEmpty().mapNotNull { it.until() } + listOfNotNull(next) + if (round == null) pausing().values else emptyList()).minOrNull()
     }
 
     /** A tick is wanted by then. One that comes too early finds nothing to do, and plans the next. */
@@ -897,6 +1058,8 @@ class RelaySync(private val store: Store, private val clock: Clock, private val 
         val now = clock.nowMs()
         for (visit in under?.visits?.toList().orEmpty()) visit.tick(now)
         if (next.let { it != null && now >= it }) byItself()
+        // A relay that was given a pause gets the rest, and the others are left alone meanwhile.
+        else if (current() == null) pausing().filterValues { now >= it }.keys.let { if (it.isNotEmpty()) round(thorough = false, only = it) {} }
         plan()
     }
 

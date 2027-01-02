@@ -28,13 +28,14 @@ env:
   # ends with: then it looks what has become of that one. And what else to say
   # with it: --clear asks the relays to delete it afterwards.
   AFTER: ''
-  WITH: ''
+  WITH: '--months 8 --single relay.damus.io'
 
 jobs:
   ask:
     name: What they do with it
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # A relay that takes only a few messages at a time is waited for.
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
 

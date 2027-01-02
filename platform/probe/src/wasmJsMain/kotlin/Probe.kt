@@ -435,6 +435,8 @@ fun main() {
                 // The one field for setup codes, of either kind.
                 "relays.join" -> { app!!.settings.connect(a); "" }
                 "relays.sync" -> { app!!.settings.relays.syncNow(); "" }
+                // How many milliseconds it is until that sync wants its next tick.
+                "relays.due" -> app!!.relays.dueAt.value?.let { (it - clock.nowMs()).toString() } ?: "never"
                 "relays.add" -> app!!.settings.relays.add(a).toString()
                 "relays.remove" -> { app!!.settings.relays.remove(a); "" }
                 // The code that another device needs, the link that carries it, and how many squares wide its picture is.

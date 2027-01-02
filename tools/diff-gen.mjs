@@ -250,7 +250,7 @@ if (fixture) {
 summary.seconds = Math.round((Date.now() - started) / 1000);
 writeFileSync(join(out, 'summary.json'), JSON.stringify(summary, null, 2) + '\n');
 console.log(JSON.stringify(summary));
-if (summary.cut > cases / 200) {
+if (summary.cut > Math.max(1, cases / 2000)) {
   console.error(`${summary.cut} cases were cut short because the classic app broke on them. The generator should stay inside what the classic app can do.`);
   process.exit(1);
 }

@@ -43,6 +43,13 @@ abstract class RelayRig {
 
         fun log(exercise: String) = apply { app.store.logSet(set(exercise)) }
 
+        /** A set in each of so many months, "ex-1" in the first of them. Each month is a part, and the devices are one more. */
+        fun trained(months: Int) = apply {
+            app.store.set("log", JsonArray((1..months).map { i ->
+                JsonObject.build { put("t", clock.nowMs() - (months.toLong() - i) * 31 * Calendar.DAY_MS); put("d", "x"); put("ex", "ex-$i"); put("mode", "reps"); put("v", 5) }
+            }))
+        }
+
         /** The first device of all. */
         fun begun(at: List<String> = all) = apply {
             relays.start(at) { came += it }

@@ -51,6 +51,10 @@ object RelayWords {
     const val UNASKED = "Not asked yet"
     const val ASKED = "Asking…"
     const val THROUGH = "Has everything"
+
+    /** It takes only so much at a time and gets the rest by itself. [lacks] parts are still to go, or 0: that is not known. */
+    fun paused(lacks: Int, long: Boolean): String =
+        (if (long) "Wants a longer pause" else if (lacks > 0) "Takes a few at a time" else "Wants a pause") + if (lacks > 0) ", $lacks to go" else ""
 }
 
 /** What a tap on the card has begun and relays have to answer. */
@@ -202,6 +206,7 @@ class RelaySettings internal constructor(
             RelayReport.State.UNASKED -> RelayWords.UNASKED
             RelayReport.State.ASKED -> RelayWords.ASKED
             RelayReport.State.THROUGH -> RelayWords.THROUGH
+            RelayReport.State.PAUSED -> RelayWords.paused(report.lacks, report.long)
             RelayReport.State.FAILED -> report.why?.replaceFirstChar { it.uppercase() } ?: ""
         },
         failed = report?.state == RelayReport.State.FAILED,

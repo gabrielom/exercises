@@ -265,7 +265,7 @@ class JoinRelaysTest {
             phones.clear()
             for (relay in net.relays.values) relay.held.clear()
             val mac = Phone("Mac", "dev-2")
-            for (address in RelaySync.PROPOSED.drop(relays)) mac.app.settings.relays.remove(address)
+            for (address in RelaySync.PROPOSED.take(3 - relays)) mac.app.settings.relays.remove(address)
             mac.start()
             net.arriveAll()
             mac.app.store.deleteEntries(of("plank"))

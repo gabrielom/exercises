@@ -968,7 +968,7 @@ Ten more, learned in milestone 9:
 - A change to `shell/boot.js` is tried with the platform module's tests as
   well (`host.spec.cjs`): one of them reads a function out of that file.
 
-Ten more, learned in milestone 10:
+Eleven more, learned in milestone 10:
 
 - What lies at a relay is a format (`RelayFormat.kt`, `RelayParts.kt`): the
   three keys, the names, the cut by month and year, the encryption, the setup
@@ -998,6 +998,11 @@ Ten more, learned in milestone 10:
   real one goes into `FakeRelays` as a switch of its own and gets its test in
   `RelayVisitTest`. What a relay says of itself reaches the screen only through
   `words`.
+- A relay that asks for a pause gets one (`Pace` in `RelaySync.kt`), and then
+  half as many messages at a time as it had taken. That is no failure, and the
+  card says how many are to go. No message goes out before `from` was asked,
+  not at a tap either: a real relay turned away whoever went on, with every
+  other device at the same address.
 - What the gist brings goes to the relays and the other way round (`brought`
   in `GistSync` and `RelaySync`). Neither knows the other, and `App` ties them
   together.

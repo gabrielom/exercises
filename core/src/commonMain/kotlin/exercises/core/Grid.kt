@@ -30,6 +30,11 @@ class Tile(
  * them, and what a tap on a tile does. This is the grid of the classic app's
  * js/app.js, without its HTML.
  *
+ * What the classic app does not have is the view of what is to be trained
+ * today, which [today] works out: a chip of its own brings it on
+ * ([todayChip]), and what stands above the tiles there and under "All" is
+ * [Today.entry]. Without one the screen is the classic app's.
+ *
  * Everything is worked out when it is asked for, from what is stored at that
  * moment. A screen asks again when [Screens.state] or [Store.revision]
  * changes, and when the day does, because a tick is about today.
@@ -39,6 +44,7 @@ class Grid(
     private val store: Store,
     private val rules: Rules,
     private val player: PlayerEngine,
+    private val today: Today? = null,
 ) {
     companion object {
         const val ALL_CATEGORIES = "All"
@@ -56,6 +62,13 @@ class Grid(
             Catalog.categories.map { (id, label) -> Chip(id, label, chosen == id) }
     }
 
+    /**
+     * The chip in front of that bar, for the view of what is to be trained
+     * today. A tap on it is [Today.open]. Null where there is no such thing
+     * ([Today.plan]). In that view none of the bar's own chips is lit.
+     */
+    fun todayChip(): Chip? = if (today?.series() == null) null else Chip(Screens.TODAY, TodayWords.TODAY, where.category == Screens.TODAY)
+
     /** The second bar: "All groups", and the sub-groups of the category. Empty for a category that has none. */
     fun groups(): List<Chip> {
         val now = where
@@ -67,6 +80,8 @@ class Grid(
     /** The exercises that show, in the catalog's order. */
     fun list(): List<Exercise> {
         val now = where
+        // With nothing to train today any more, as after the Undo of a very first set, the view shows everything and not nothing.
+        if (now.category == Screens.TODAY) return today?.exercises().orEmpty().ifEmpty { Catalog.exercises }
         val inCategory = if (now.category == Screens.ALL) Catalog.exercises else Catalog.exercises.filter { it.cat == now.category }
         val oneGroup = Catalog.groupsOf(now.category) != null && now.group != Screens.ALL
         return if (oneGroup) inCategory.filter { it.group == now.group } else inCategory
@@ -74,8 +89,9 @@ class Grid(
 
     fun cells(): List<Cell> {
         val now = where
-        // Names stand above the sub-groups only while all of a category's sub-groups show.
-        val names = Catalog.groupsOf(now.category)?.takeIf { now.group == Screens.ALL }
+        // Names stand above the sub-groups only while all of a category's sub-groups show, and above the séries of a day that has more than one.
+        val names = if (now.category == Screens.TODAY) Catalog.gymGroups.takeIf { (today?.series()?.size ?: 0) > 1 }
+        else Catalog.groupsOf(now.category)?.takeIf { now.group == Screens.ALL }
         val done = doneToday()
         val cells = ArrayList<Cell>()
         var last: String? = null

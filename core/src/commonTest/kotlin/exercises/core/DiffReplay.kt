@@ -318,7 +318,7 @@ internal class DiffReplay(line: String) {
         } catch (e: JsonParseException) {
             error = "SyntaxError"
         } catch (e: ImportException) {
-            error = "Error"
+            error = e.message
         }
 
         val wantError = (op["err"] as? JsonString)?.value
@@ -341,8 +341,9 @@ internal class DiffReplay(line: String) {
         if (events != wantEvents) return "$events change events, and the classic app sent $wantEvents"
 
         val effects = fx.take()
-        val wantEffects = (op["fx"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
-        if (effects != wantEffects) return "effects $effects, and the classic app's were $wantEffects"
+        val classicEffects = (op["fx"] as? JsonArray)?.items?.map { (it as JsonString).value } ?: emptyList()
+        val wantEffects = withTheNoteAtDone(classicEffects)
+        if (effects != wantEffects) return "effects $effects, and the classic app's were $classicEffects" + (if (wantEffects == classicEffects) "" else ", which with v2's note at Done makes $wantEffects")
 
         val wantAnswer = (op["ret"] as? JsonString)?.value
         if (answer != wantAnswer) return "the answer is $answer, and the classic app's was $wantAnswer"
@@ -736,7 +737,9 @@ internal class DiffReplay(line: String) {
         if (act == "import") {
             agree(settings.busy) { "a new build could start while a file is chosen" }
             val file = op["file"]
+            val before = LinkedHashMap(storage.map)
             if (file is JsonString) files.choose(file.value) else files.chooseNone()
+            if (said.lastOrNull()?.startsWith("Backup imported") == true) noteTheImport((file as JsonString).value, before)
         }
         if (question != null) if (op["yes"] == JsonBool.TRUE) settings.questions.yes() else settings.questions.no()
         // For as long as GitHub is asked for something that a tap has begun, and no longer. A new build waits for that.
@@ -753,7 +756,10 @@ internal class DiffReplay(line: String) {
     private fun noteWhatCameOfIt(act: String, op: JsonObject) {
         val said = (op["say"] as? JsonArray)?.items?.map { (it as JsonString).value }.orEmpty()
         fun note(what: String, holds: Boolean) { if (holds) reached += what }
-        note("a backup that came in", "Backup imported" in said)
+        note("a backup that brought sets", said.any { it.startsWith("Backup imported") && !it.endsWith("no new sets") })
+        note("a backup that brought one set", "Backup imported · 1 new set" in said)
+        note("a backup that brought no set", "Backup imported · no new sets" in said)
+        note("a damaged backup", "Import failed: This backup file is damaged" in said)
         note("a file that is no backup", "Import failed: Not an Exercises backup file" in said)
         note("a list of files that was closed", act == "import" && op["file"] !is JsonString)
         note("weight changes that were cleared", said.any { it.startsWith("Cleared ") })
@@ -762,6 +768,47 @@ internal class DiffReplay(line: String) {
         note("a question answered no", op["yes"] == JsonBool.FALSE)
         note("a setup code that was copied", said.any { it.startsWith("Setup code copied") })
         note("a setup code that could not be copied", said.any { it.startsWith("Clipboard unavailable") })
+    }
+
+    /**
+     * Which of the rules of an import ([Store.importData]) a file met that
+     * was taken in, for the count of what the cases reach ([reached]).
+     */
+    private fun noteTheImport(file: String, before: Map<String, String>) {
+        fun note(what: String, holds: Boolean) { if (holds) reached += "an import with $what" }
+        val data = Json.parse(file) as JsonObject
+        fun mine(k: String): JsonValue? = before["exercises.$k"]?.let { try { Json.parse(it) } catch (e: JsonParseException) { null } }?.takeIf { it !== JsonNull }
+        fun items(v: JsonValue?): List<JsonValue> = (v as? JsonArray)?.items.orEmpty()
+
+        val here = items(mine("log")).map(Store::logKey).toSet()
+        val there = items(data["log"]).map(Store::logKey).toSet()
+        val goneHere = items(mine("deleted")).map { Js.str(it) }.toSet()
+        val goneThere = items(data["deleted"]).map { Js.str(it) }.toSet()
+        note("a set that both have", here.any { it in there })
+        note("a set that is here and was deleted there", here.any { it in goneThere })
+        note("a set that was deleted here", there.any { it !in here && it in goneHere && it !in goneThere })
+        note("a set that the file itself has deleted", there.any { it !in here && it !in goneHere && it in goneThere })
+        note("a deletion that comes along", goneThere.any { it !in here && it !in goneHere })
+        // Whose file it is.
+        note("a file that was made a while ago", (data["exported"] as? JsonString)?.let { it.value < Calendar.isoString(clock.now - 60_000) } == true)
+        note("a file that shares no set with what is here", here.isNotEmpty() && there.isNotEmpty() && here.none { it in there })
+        note("a file that leaves a part out", listOf("prefs", "log", "routine", "settings", "deleted", "wlog").any { it !in data })
+
+        val changes = items(mine("wlog")).associateBy(Store::weightKey)
+        for (e in items(data["wlog"])) {
+            val ours = changes[Store.weightKey(e)] ?: continue
+            val newer = Js.num(Js.prop(e, "t")).compareTo(Js.num(Js.prop(ours, "t")))
+            fun kind(v: JsonValue) = if (Js.truthy(Js.prop(v, "deleted"))) "deletion" else "weight change"
+            note((if (newer > 0) "a newer " else if (newer < 0) "an older " else "an equally old ") + kind(e) + " for a " + kind(ours), true)
+        }
+        for ((id, p) in Js.entries(data["prefs"]?.takeIf { it !== JsonNull } ?: JsonObject.EMPTY)) {
+            val ours = (mine("prefs") as? JsonObject)?.get(id) ?: continue
+            val newer = Js.num(Js.or(Js.prop(p, "_ts"), JsonNumber(0))).compareTo(Js.num(Js.or(Js.prop(ours, "_ts"), JsonNumber(0))))
+            note((if (newer > 0) "newer" else if (newer < 0) "older" else "equally old") + " preferences", true)
+        }
+        for ((k, what) in listOf("settings" to "a theme", "routine" to "a place in the routine")) {
+            if (data[k] is JsonObject) note(what + if (mine(k) == null) " for a gap" else " that is here already", true)
+        }
     }
 
     /** The same as [noteWhatHistoryShows], for Settings. */
@@ -1018,6 +1065,20 @@ internal class DiffReplay(line: String) {
         return null
     }
 
+    /**
+     * What the classic app did, with the one sound that is v2's own put in
+     * where it belongs: Done was taken and the list goes on. Done is the one
+     * thing in the classic app that vibrates for 30 ms, and after the last
+     * exercise of a list its chime follows at once. So every step of every
+     * case holds the note to sounding there, and nowhere else.
+     */
+    private fun withTheNoteAtDone(classic: List<String>): List<String> {
+        val whole = "chime " + PlayerEngine.LIST_DONE.joinToString(" ")
+        return classic.flatMapIndexed { i, effect ->
+            if (effect == "vibrate 30" && classic.getOrNull(i + 1) != whole) listOf(effect, "chime " + PlayerEngine.DONE.joinToString(" ")) else listOf(effect)
+        }
+    }
+
     private fun ticks(op: JsonObject, list: String) {
         val from = number(op, "t0").toLong()
         for (tick in list.split(',')) {
@@ -1144,7 +1205,10 @@ internal class DiffReplay(line: String) {
             "setPref" -> store.setPref(text(op, "ex"), op["patch"] as JsonObject)
             "device" -> return Json.stringify(store.device())
             "export" -> return DiffText.short(store.exportData())
-            "import" -> store.importData(text(op, "text"))
+            "import" -> {
+                val before = LinkedHashMap(storage.map)
+                return store.importData(text(op, "text")).toString().also { noteTheImport(text(op, "text"), before) }
+            }
             "resetAll" -> store.resetAll()
             "sync" -> {
                 val out = sync.merge((op["remote"] as? JsonString)?.value)

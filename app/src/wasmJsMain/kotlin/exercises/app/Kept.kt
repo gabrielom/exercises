@@ -179,7 +179,11 @@ internal fun Density.whole(points: Dp): Dp = points.roundToPx().toDp()
  */
 internal fun Density.border(width: Dp): Float = floor(width.toPx()).coerceAtLeast(1f)
 
-/** A field with round corners. A radius larger than half the field makes its ends round. */
+/**
+ * A field with round corners. A radius larger than half the field makes its
+ * ends round. No side of a field is under a pixel: its corners then have less
+ * than half of one, for which Skia has a way of drawing of its own.
+ */
 internal fun DrawScope.drawField(color: Color, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
     val round = min(radius, min(size.width, size.height) / 2).coerceAtLeast(0f)
     drawRoundRect(color, topLeft, size, CornerRadius(round))

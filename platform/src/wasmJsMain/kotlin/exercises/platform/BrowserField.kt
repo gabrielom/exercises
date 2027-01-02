@@ -50,22 +50,36 @@ sealed class OverTheCanvas(protected val element: JsAny) {
 /**
  * A field of one line. While it is empty nothing shows in it.
  *
+ * Its letters are the app's own, as those on the canvas are, wherever the
+ * build names a file for them ([Shell.fontUrl]).
+ *
  * @param within the id of the element of the page that it lies in, over what is there
  * @param name what a screen reader calls it
  * @param secret what is typed is not shown, as for a password
  * @param style how its letters look and how far they stand from its edges, as CSS
- * @param onText its text has changed: a key, something pasted, or a password that the device has filled in
+ * @param onText its text has changed: a key, something pasted, or a password that the device has filled in. Not where the app has written it
  * @param onKeyboard what is typed goes into this field from now on (true), or no more (false)
+ * @param onKey asked at every key that is pressed alone in this field, by the browser's name for the key and with whether it was down
+ *   already, before the browser does anything with it. Where the app takes the key, the browser does nothing of its own with it. A key
+ *   that ends a word which is still being put together, as in Japanese, is the field's
  */
-class BrowserField(within: String, name: String, secret: Boolean, style: String, onText: () -> Unit, onKeyboard: (Boolean) -> Unit) :
-    OverTheCanvas(jsLay(within, "input", "appearance:none;outline:none;border-radius:0;font-family:inherit;user-select:text;-webkit-user-select:text;$style")) {
+class BrowserField(
+    within: String, name: String, secret: Boolean, style: String,
+    onText: () -> Unit, onKeyboard: (Boolean) -> Unit, onKey: (key: String, held: Boolean) -> Boolean = { _, _ -> false },
+) : OverTheCanvas(jsLay(within, "input", "appearance:none;outline:none;border-radius:0;font-family:inherit;user-select:text;-webkit-user-select:text;$style")) {
 
     init {
-        jsMakeField(element, name, if (secret) "password" else "text", onText, onKeyboard)
+        jsMakeField(element, name, if (secret) "password" else "text", onText, onKeyboard, onKey)
+        jsWriteIn(element, Shell.fontUrl(400))
     }
 
-    /** What stands in it at this moment. Keys that the browser has delivered are in it. */
-    val text: String get() = jsText(element)
+    /** What stands in it at this moment. Keys that the browser has delivered are in it. Written by the app, whoever types goes on behind it. */
+    var text: String
+        get() = jsText(element)
+        set(value) = jsSetText(element, value)
+
+    /** What is typed goes into this field from now on. It has to be there by then: one that is not to be seen gets no keys. */
+    fun focus(): Unit = jsFocus(element)
 }
 
 /**
@@ -151,17 +165,54 @@ private fun jsHide(element: JsAny): Unit = js("{ element.style.visibility = 'hid
 /** A finger that rests on it then is over for what lies under it. */
 private fun jsRemove(element: JsAny): Unit = js("void element.leave()")
 
-private fun jsMakeField(field: JsAny, name: String, type: String, onText: () -> Unit, onKeyboard: (Boolean) -> Unit): Unit = js(
+/**
+ * Neither a token nor the beginning of a name is a sentence: no device writes
+ * the first letter of one large, or another word in its place.
+ *
+ * The Enter that ends a word which is still being put together comes from
+ * Safari without a word of that, and with the number 229 for its key.
+ */
+private fun jsMakeField(
+    field: JsAny, name: String, type: String, onText: () -> Unit, onKeyboard: (Boolean) -> Unit, onKey: (key: String, held: Boolean) -> Boolean,
+): Unit = js(
     """{
-        Object.assign(field, { type, autocomplete: 'off', spellcheck: false });
+        Object.assign(field, { type, autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+        field.setAttribute('autocorrect', 'off');
         field.setAttribute('aria-label', name);
         field.addEventListener('input', () => { onText(); });
         field.addEventListener('focus', () => { onKeyboard(true); });
         field.addEventListener('blur', () => { onKeyboard(false); });
+        field.addEventListener('keydown', e => {
+            if (!e.key || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+            if (onKey(e.key, e.repeat === true)) e.preventDefault();
+        });
     }"""
 )
 
+/**
+ * The letters of the element are those of the font in this file, and where it
+ * lacks one, those that the page writes with. The page gets the file from the
+ * build, as the canvas does, and asks for it once.
+ */
+private fun jsWriteIn(element: JsAny, file: String): Unit = js(
+    """(() => {
+        const { document, FontFace } = globalThis, family = 'exv2';
+        if (!file || !FontFace) return;
+        if (![...document.fonts].some(font => font.family.replace(/["']/g, '') === family)) {
+            const font = new FontFace(family, 'url("' + file + '")');
+            document.fonts.add(font);
+            font.load().catch(() => {});
+        }
+        element.style.fontFamily = family + ',' + globalThis.getComputedStyle(element.parentElement).fontFamily;
+    })()"""
+)
+
 private fun jsText(field: JsAny): String = js("field.value")
+
+private fun jsSetText(field: JsAny, text: String): Unit = js("{ field.value = text; field.setSelectionRange(text.length, text.length); }")
+
+/** The page does not move for it: the app has its field where it is to be seen. */
+private fun jsFocus(field: JsAny): Unit = js("field.focus({ preventScroll: true })")
 
 private fun jsWrite(element: JsAny, text: String): Unit = js("void (element.textContent = text)")
 

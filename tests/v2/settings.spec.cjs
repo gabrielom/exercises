@@ -58,9 +58,9 @@ test('Settings say and draw what the classic app\'s do, from the top of the page
   await nothingWentWrong(page, seen);
 });
 
-test('Export hands out the file that the classic app hands out, and Import takes one in as the classic app does', async ({ context, page, server, seen, tmp }) => {
+test('Export hands out the file that the classic app hands out, and Import adds one to what is there as the classic app does', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { beside, same, open, go, row, told, message, says, storedAlike, theme } = await bothSettings({ context, page, server, tmp });
+  const { beside, same, open, go, row, told, message, says, storedAlike, theme, classicAsks } = await bothSettings({ context, page, server, tmp });
   await open();
   const handedOut = async () => {
     const taken = [];
@@ -85,30 +85,43 @@ test('Export hands out the file that the classic app hands out, and Import takes
       await chooser.setFiles(files);
     }
   };
-  await takeIn(file('smaller.json', JSON.stringify({ ...backup, log: backup.log.slice(-1), wlog: [], prefs: {} })));
-  await message('Backup imported');
-  expect((await storedAlike('what the file holds takes the place of what was stored, in both')).log.length).toBe(1);
+  // An import adds what is missing here, and takes nothing away.
+  const last = backup.log.at(-1);
+  await takeIn(file('one-more.json', JSON.stringify({ ...backup, log: [last, { ...last, t: last.t + 60000 }], wlog: [], prefs: {} })));
+  await message('Backup imported · 1 new set');
+  expect((await storedAlike('of the two sets in the file one was here, and all that was here still is')).log.length).toBe(1291);
   await go(5000);
-  await same('and one set is what an export would hold now');
+  await same('and one set more is what an export would hold now');
   expect(await quiet(page)).toBe(true);
-  await takeIn(file('no-backup.json', '{"app":"another"}'));
-  await message('Import failed: Not an Exercises backup file');
-  await storedAlike('of a file that is no backup nothing is taken');
+  await takeIn(file('all.json', app.text));
+  await message('Backup imported · no new sets');
+  await storedAlike('the first file has nothing that is not here');
   await go(5000);
+  for (const [name, holds, why] of [
+    ['no-backup.json', '{"app":"another"}', 'Not an Exercises backup file'],
+    ['damaged.json', JSON.stringify({ ...backup, log: [{ ...last, t: last.t + 120000 }, { ex: last.ex }] }), 'This backup file is damaged'],
+  ]) {
+    await takeIn(file(name, holds));
+    await message('Import failed: ' + why);
+    expect((await storedAlike('of such a file nothing is taken')).log.length, name).toBe(1291);
+    await go(5000);
+  }
   // What the browser finds wrong with a file that is no JSON is in its own words. The app has one for all of them.
   await takeIn(file('no-json.json', 'nothing'));
   await says('Import failed: Not an Exercises backup file');
   await storedAlike('nor of one that is no JSON');
   await go(5000);
-  await takeIn(file('all.json', app.text));
-  await message('Backup imported');
-  expect((await storedAlike('and the first file brings all of it back')).log.length).toBe(1290);
-  await go(5000);
-  await same('which the page says');
 
-  // The theme of a file is worn at once. The classic app wears it from its next start on.
+  // Whoever wants just what a file holds resets everything first. Then its theme counts as well, which is worn at once. The classic app wears it from its next start on.
+  await classicAsks('reset', true);
+  await tap(page, row('Reset all data'));
+  await go(600);
+  await tap(page, button(page, 'Delete'));
+  await message('Data reset');
+  await go(5000);
   await takeIn(file('dark.json', JSON.stringify({ ...backup, settings: { theme: 'dark' } })));
-  await message('Backup imported');
+  await message('Backup imported · 1290 new sets');
+  expect((await storedAlike('both hold what the file holds')).log.length).toBe(1290);
   await go(5000);
   expect((await told()).filter(thing => thing.role === 'radio' && thing.chosen === 'true').map(thing => thing.says)).toEqual(['Dark']);
   expect(await page.evaluate(() => localStorage.getItem('exv2.look'))).toBe('dark');
@@ -128,7 +141,7 @@ test('what takes data away asks first, in the classic app\'s words, on a card of
   // ————— no —————
   const before = await storedAlike('nothing was taken away so far');
   const words = await classicAsks('reset-weights', false);
-  expect((await asked('Reset weight changes')).says, 'the classic app\'s own question').toEqual(words);
+  expect((await asked('Reset weight changes')).says, 'the classic app\'s own question, and what a yes means in the preview').toEqual([...words, 'This clears them in the preview only. The classic app keeps its own.']);
   await alike('the question', card);
   expect(await quiet(page), 'while it is open no other build is started').toBe(false);
   for (const [at, answer] of [[0, 'Cancel'], [1, 'Clear']]) {
@@ -226,7 +239,9 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, button(page, 'Check'));
   await says('Up to date · ' + build.release.version);
   await go(5000);
-  // While it looks, for as long as the server takes to answer, the button is pale and takes no tap.
+  await alike('the page once the app has looked for a newer build');
+  // While it looks, for as long as the server takes to answer, the button is pale and takes no tap. What stands below its line stays where it is.
+  const below = await row('Diagnostics').boundingBox();
   await page.evaluate(() => {
     const shell = globalThis.__exv2, look = shell.newer;
     shell.newer = () => new Promise(done => { globalThis.__answers = () => { shell.newer = look; done(look.call(shell)); }; });
@@ -234,7 +249,8 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, button(page, 'Check'));
   await go(5000);
   expect(await itself()).toMatchObject({ says: 'Checking…', pill: 'Check', idle: true });
-  await alike('the page while the app looks for a newer build');
+  expect(await row('Diagnostics').boundingBox()).toEqual(below);
+  await alike('the page while the app looks for one');
   await page.evaluate(() => globalThis.__answers());
   await says('Up to date · ' + build.release.version);
   await go(5000);
@@ -246,8 +262,6 @@ test('under About the app looks for a newer build, starts one that lies ready, t
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
   await go(450);
   expect(await launch(), 'the start page opens v2 from now on').toBe('1');
-  // The page was a line shorter while the app looked, and each of the two makes up for that in its own way.
-  await push(3000);
   await alike('the page with the switch on');
   await tap(page, page.getByRole('switch', { name: /^Open v2/ }));
   await go(450);
@@ -316,35 +330,39 @@ test('a row and the arrow stand on their tint under the mouse until it is let go
 // ————— in other windows —————
 //
 // Here the page may not ask GitHub, and its card on sync is two sentences: so
-// nothing of the page lies right behind the edges of the question. The whole
-// card is compared in such windows by sync.spec.cjs.
+// it can be pushed to where none of its lines lies right behind an edge of the
+// question. An edge is looked for in the middle of its side, and the line that
+// says which build this is has other letters in every build: with that one
+// there, the test fails in one build and passes in the next. The whole card is
+// compared in such windows by sync.spec.cjs.
 test.describe('on other devices', () => {
   const HOME = [1194, 1240];
   test.use({ viewport: { width: HOME[0], height: HOME[1] } });
 
+  // How wide and how high, how much a home bar takes, in the dark or not, and how far the page is pushed on before it asks.
   const WINDOWS = [
-    [1194, 834, 20, true, 'on a tablet that lies on its side'], [834, 1194, 20, false, 'on a tablet that stands'], [1400, 944, 0, false, 'in a wide window'], [700, 900, 0, false, 'in one that is not quite wide'],
-    [844, 390, 21, false, 'on a phone that lies on its side'], [360, 640, 0, true, 'on a small phone'], [320, 560, 0, false, 'on a smaller one'],
+    [1194, 834, 20, true, 110, 'on a tablet that lies on its side'], [834, 1194, 20, false, 0, 'on a tablet that stands'], [1400, 944, 0, false, 0, 'in a wide window'], [700, 900, 0, false, 14, 'in one that is not quite wide'],
+    [844, 390, 21, false, 280, 'on a phone that lies on its side'], [360, 640, 0, true, 100, 'on a small phone'], [320, 560, 0, false, 150, 'on a smaller one'],
   ];
   test('on a tablet, in a window that is wide or not quite, on a phone that lies on its side and on small ones Settings and their question stand as they are to', async ({ context, page, server, seen, tmp }) => {
     test.setTimeout(300_000);
     const { beside, go, alike, same, open, resize, push, row, itself } = await bothSettings({ context, page, server, tmp }, { dark: true, sync: false });
     await open();
     let dark = true;
-    for (const [width, height, strip, darkNow, where] of WINDOWS) {
+    for (const [width, height, strip, darkNow, on, where] of WINDOWS) {
       if (darkNow !== dark) {
         for (const of of [page, beside]) await of.emulateMedia({ colorScheme: darkNow ? 'dark' : 'light' });
         await go(450);
         dark = darkNow;
       }
       await resize(width, height, strip);
-      // In a window that has become lower the app keeps the row in sight that a mouse pressed last.
+      // Both pages from their top on.
       await push(-5000, [8, 200]);
       await alike(`${where} the page`);
       await push(5000, [8, 200]);
       await same(`${where} the page ends where it does in the classic app`);
       await push(-5000, [8, 200]);
-      await push(150, [8, 200]);
+      if (on) await push(on, [8, 200]);
       await tap(page, row('Reset weight changes'));
       await go(600);
       expect((await itself()).asked.answers).toEqual(['Cancel', 'Clear']);

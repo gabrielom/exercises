@@ -216,7 +216,7 @@ private fun Year(bars: List<SheetBar>, look: Look) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         for (bar in bars) {
             Column(
-                Modifier.weight(1f).semantics(mergeDescendants = true) { },
+                Modifier.weight(1f).saysToAMouse { bar.title }.semantics(mergeDescendants = true) { },
                 verticalArrangement = Arrangement.spacedBy(4.dp), horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 BasicText(bar.value, style = if (bar.now) type.sheetBarSaysNow else type.sheetBarSays, maxLines = 1)

@@ -408,26 +408,30 @@ class RoutineEngine(
             cycleOf = " of $all ${w.THIS_CYCLE}",
             cycleLeft = "${Format.left(left)} ${w.LEFT}",
             segments = routine.series.map { Drawn.width(percent(holdsAsStored(it), it)) },
-            cards = routine.series.map { s ->
-                val finished = doneMap[s.id]
-                val saved = Js.truthy(progress[s.id])
-                val done = holdsAsStored(s)
-                SeriesCard(
-                    series = s,
-                    title = title(s),
-                    blocks = s.blocks.joinToString(" · "),
-                    meta = "${s.slots.size} ${w.HOLDS} · ~${Js.str(Js.round(seconds(s) / 60))} ${w.MINUTES}",
-                    finished = Js.truthy(finished),
-                    bar = Drawn.width(percent(done, s)),
-                    status = when {
-                        Js.truthy(finished) -> "${w.COMPLETE} · ${Format.ago(clock.nowMs(), finished)}"
-                        saved -> "${Js.str(done)} of ${s.slots.size} ${w.HOLDS}"
-                        else -> w.NOT_STARTED
-                    },
-                    resumes = !Js.truthy(finished) && saved,
-                    action = if (Js.truthy(finished)) w.REDO else if (saved) w.RESUME else w.START,
-                )
+            cards = routine.series.map(::card),
+        )
+    }
+
+    /** A série's card as the overview draws it, from where the série stands at this moment. */
+    internal fun card(s: Series): SeriesCard {
+        val finished = doneMap[s.id]
+        val saved = Js.truthy(progress[s.id])
+        val done = holdsAsStored(s)
+        val w = RoutineWords
+        return SeriesCard(
+            series = s,
+            title = title(s),
+            blocks = s.blocks.joinToString(" · "),
+            meta = "${s.slots.size} ${w.HOLDS} · ~${Js.str(Js.round(seconds(s) / 60))} ${w.MINUTES}",
+            finished = Js.truthy(finished),
+            bar = Drawn.width(percent(done, s)),
+            status = when {
+                Js.truthy(finished) -> "${w.COMPLETE} · ${Format.ago(clock.nowMs(), finished)}"
+                saved -> "${Js.str(done)} of ${s.slots.size} ${w.HOLDS}"
+                else -> w.NOT_STARTED
             },
+            resumes = !Js.truthy(finished) && saved,
+            action = if (Js.truthy(finished)) w.REDO else if (saved) w.RESUME else w.START,
         )
     }
 

@@ -11,6 +11,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Rect
 import exercises.core.App
 import exercises.core.Clock
+import exercises.core.KeyPress
+import exercises.core.Keys
 import exercises.core.RoutineEngine
 import exercises.core.Screens
 import exercises.core.ScrollMemory
@@ -41,7 +43,16 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
     val figures = Figures()
 
     /** Every finger and every turn of the wheel, before the screen hears of it: the viewer's, and the pinch that is nobody's. */
-    val fingers = Fingers(app.viewer, app.keypad)
+    val fingers = Fingers(app.viewer, app.keypad, ::touched)
+
+    /** The mark of the exercise that was ticked last, while it grows into its place. */
+    val growing = Growing()
+
+    /** The scroll of whichever screen shows, for the bars above it and over it. */
+    val page = PageScroll()
+
+    /** What a page is scrolled for with no finger on it. */
+    val sight = Sight()
 
     /** The first filter bar, sideways. */
     val categoryBar = ScrollState(0)
@@ -74,6 +85,45 @@ internal class Session(val app: App, private val effects: BrowserEffects, privat
         // one that leads to a chime: a countdown that runs out, a list that is done.
         effects.sound.prime()
         app.grid.open(exercise)
+    }
+
+    /** The button on what is to be trained today: the player opens on the first exercise that is still to do. A touch that leads to a chime, like a tap on a tile ([open]). */
+    fun startToday() {
+        if (measuring) return
+        effects.sound.prime()
+        app.today.start()
+    }
+
+    /** The same for the routine's série that is next: its screen comes on, and it begins. */
+    fun startCorpo() {
+        if (measuring) return
+        effects.sound.prime()
+        app.today.startCorpo()
+    }
+
+    /** A tap on a line of the list to find things in. It can lead to an exercise, and so to a chime, like a tap on a tile ([open]). */
+    fun goTo(line: Int) {
+        if (measuring) return
+        effects.sound.prime()
+        app.palette.choose(line)
+    }
+
+    /** A key of a keyboard, which is a touch to a browser as well: the Enter that leads from the list to find things in to an exercise is what [goTo] is. */
+    fun key(press: KeyPress): Boolean {
+        if (measuring) return false
+        if (press.key == Keys.ENTER && app.palette.state.value != null) effects.sound.prime() else soundForThePlayer()
+        return app.keyboard(press)
+    }
+
+    /** A finger has lifted, or a button of the mouse, and what lies under it has had its tap. */
+    private fun touched() {
+        soundForThePlayer()
+        app.touched()
+    }
+
+    /** A link opens the player with no touch at all, and a countdown can run in it. So whatever touch is the first one after that readies the sound that ends it. */
+    private fun soundForThePlayer() {
+        if (app.player.state.value != null) effects.sound.prime()
     }
 
     /** How far the Routine screen is scrolled. Its three pages have one place between them, as in the classic app. */

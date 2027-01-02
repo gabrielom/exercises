@@ -14,6 +14,7 @@ import exercises.platform.BrowserEffects
 import exercises.platform.BrowserHistory
 import exercises.platform.BrowserHost
 import exercises.platform.BrowserLanguage
+import exercises.platform.BrowserLinks
 import exercises.platform.BrowserNetwork
 import exercises.platform.BrowserPage
 import exercises.platform.BrowserStorage
@@ -52,13 +53,18 @@ fun main() {
     // The shell starts a newer build under this one only while this says yes.
     Shell.quiet { session.quiet() }
 
-    // A key of a keyboard, wherever on the page it was pressed. What it is for is the core's to say.
-    BrowserPage.onKeyDown { key, alone -> app.keyboard(key, alone) }
+    // A key of a keyboard, wherever on the page it was pressed. What it is for
+    // is the core's to say.
+    BrowserPage.onKey { press -> session.key(press) }
 
     // The browser's Back, the gesture a phone has for it and the swipe from the
     // edge of a screen: the browser has walked along its trail, and the core
     // takes away what lies on top of the entry it now stands on.
     BrowserHistory.onWent { app.wayBack.went() }
+
+    // A link into the app: the page was opened with one, or is handed one now.
+    // Before the first frame, so that the first thing to be seen is what it leads to.
+    BrowserLinks.onLink { app.places.follow(it) }
 
     // A tick on a tile is about today, and a page can stay open past midnight
     // or come back from the background on another day.
@@ -95,6 +101,6 @@ fun main() {
             fontFallbackUrl = null
         },
     ) {
-        Root(session)
+        ScrolledFor(session.sight) { Root(session) }
     }
 }

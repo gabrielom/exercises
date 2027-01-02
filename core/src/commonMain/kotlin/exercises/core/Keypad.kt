@@ -20,6 +20,21 @@ object KeypadWords {
 }
 
 /**
+ * What the keypad asks for, and so what a number may look like there.
+ *
+ * @param whole at most so many digits in front of the point
+ * @param part at most so many behind it. With none there is no point.
+ * @param unit the word behind the number
+ */
+enum class Asked(val whole: Int, val part: Int, val unit: String) {
+    /** A weight goes up to 999 kg. It is kept to the half kilogram, and the smallest plate is 1.25. */
+    WEIGHT(3, 2, PlayerWords.KG),
+
+    /** A count of reps, up to 99 as with the two buttons beside it. */
+    REPS(2, 0, PlayerWords.COUNTS_REPS),
+}
+
+/**
  * The keypad as it stands: what it asks, and the number as far as it is
  * typed.
  *
@@ -31,13 +46,14 @@ object KeypadWords {
  *   shown as selected, as a browser shows the text its own question starts
  *   from: the next key takes its place, and the key that erases takes all
  *   of it.
+ * @param asked what the number is.
  */
-data class KeypadState(val title: String, val text: String, val whole: Boolean) {
+data class KeypadState(val title: String, val text: String, val whole: Boolean, val asked: Asked = Asked.WEIGHT) {
     /** A digit would be taken, any of the ten: a screen shows them lit. */
-    val takesDigits: Boolean get() = Keypad.after(typed, '0') != null
+    val takesDigits: Boolean get() = Keypad.after(typed, '0', asked) != null
 
     /** The point would be taken. */
-    val takesPoint: Boolean get() = Keypad.after(typed, '.') != null
+    val takesPoint: Boolean get() = Keypad.after(typed, '.', asked) != null
 
     /** There is something to erase. */
     val erases: Boolean get() = text.isNotEmpty()
@@ -50,13 +66,15 @@ data class KeypadState(val title: String, val text: String, val whole: Boolean) 
  * The keypad for a number that is typed in full: v2's own, in place of the
  * question that the classic app has the browser ask (`prompt` in js/app.js).
  * A long press on the player's weight opens it ([PlayerEngine.askForWeight]),
- * and it goes with OK or Cancel and with nothing else.
+ * and it goes with OK or Cancel and with nothing else. A digit of a keyboard
+ * opens it as well, for the count of reps ([PlayerEngine.typeReps]), which
+ * the classic app has no way to type.
  *
  * What it asks, what it starts from and what OK stores are the classic
  * app's: OK hands the text to the player as that question's answer. The keys
  * in between are its own, and they keep the text a number that the app can
- * hold: at most [WHOLE_DIGITS] digits in front of the point and
- * [PART_DIGITS] behind it, no second point, and no 0 in front of another
+ * hold: as many digits in front of the point and behind it as what is
+ * [Asked] can have, no second point, and no 0 in front of another
  * digit. A key that would break that is not taken, and says so
  * ([KeypadState.takesDigits], [KeypadState.takesPoint]).
  *
@@ -64,36 +82,29 @@ data class KeypadState(val title: String, val text: String, val whole: Boolean) 
  * one, as far as the player goes: while it is open the player takes nothing
  * else ([PlayerEngine.keypad]).
  */
-class Keypad internal constructor(
-    private val haptics: Haptics,
-    /** What the player makes of an answer. True if it set a weight. */
-    private val given: (String) -> Boolean,
-) {
+class Keypad internal constructor(private val haptics: Haptics) {
     companion object {
-        /** A weight goes up to 999 kg. */
-        const val WHOLE_DIGITS = 3
-
-        /** A weight is kept to the half kilogram, and the smallest plate is 1.25. */
-        const val PART_DIGITS = 2
+        /** What its keys type. */
+        internal const val TYPES = "0123456789.,"
 
         /**
          * The text after one more key, or null where the key is not taken.
          * [typed] is what the keys made so far: nothing where the next key
          * starts the number.
          */
-        internal fun after(typed: String, key: Char): String? {
+        internal fun after(typed: String, key: Char, asked: Asked = Asked.WEIGHT): String? {
             val point = typed.indexOf('.')
             return when (key) {
                 in '0'..'9' -> when {
-                    point >= 0 -> if (typed.length - point - 1 < PART_DIGITS) typed + key else null
+                    point >= 0 -> if (typed.length - point - 1 < asked.part) typed + key else null
                     // A 0 that stands alone is the whole number or the start of "0.": another digit takes its place.
                     typed == "0" -> key.toString()
-                    typed.length < WHOLE_DIGITS -> typed + key
+                    typed.length < asked.whole -> typed + key
                     else -> null
                 }
                 // A keyboard has one or the other, by its country. The number is written with a point, as everywhere in the app.
                 '.', ',' -> when {
-                    point >= 0 -> null
+                    point >= 0 || asked.part == 0 -> null
                     typed.isEmpty() -> "0."
                     else -> "$typed."
                 }
@@ -132,12 +143,16 @@ class Keypad internal constructor(
     internal var tapped = false
         private set
 
+    /** What the player makes of an answer. True if it set something. */
+    private var given: (String) -> Boolean = { false }
+
     /** Opens it on a question and on the text to start from. */
-    internal fun ask(title: String, text: String) {
+    internal fun ask(title: String, text: String, asked: Asked, given: (String) -> Boolean) {
         keyed = false
         tapped = false
+        this.given = given
         // Nothing stored that could be selected: the keys start from nothing.
-        published.value = KeypadState(title, text, whole = text.isNotEmpty())
+        published.value = KeypadState(title, text, whole = text.isNotEmpty(), asked)
     }
 
     /**
@@ -151,9 +166,9 @@ class Keypad internal constructor(
     fun key(char: Char): Boolean {
         val now = published.value ?: return false
         keyed = true
-        val next = after(now.typed, char) ?: return false
+        val next = after(now.typed, char, now.asked) ?: return false
         haptics.vibrate(listOf(8))
-        published.value = KeypadState(now.title, next, whole = false)
+        published.value = now.copy(text = next, whole = false)
         return true
     }
 
@@ -167,7 +182,7 @@ class Keypad internal constructor(
         keyed = true
         if (!now.erases) return false
         haptics.vibrate(listOf(8))
-        published.value = KeypadState(now.title, now.typed.dropLast(1), whole = false)
+        published.value = now.copy(text = now.typed.dropLast(1), whole = false)
         return true
     }
 
@@ -210,7 +225,7 @@ class Keypad internal constructor(
      * question can be answered in the classic app: " 72,5kg" is a weight
      * there, and "abc" is none. No key of the keypad makes such a text, so
      * this is for the tests that hold the answer to the classic app's. True
-     * if a weight was set.
+     * if something was set.
      */
     internal fun answer(text: String): Boolean {
         if (published.value == null) return false

@@ -43,9 +43,9 @@ const ticks = page => page.getByRole('button', { name: /^(Quick-log|Undo today�
 const tiles = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect();
   return [...grid.querySelectorAll('[role="button"][aria-label]')].map(tick => {
-    const box = tick.getBoundingClientRect();
-    return box.bottom > view.top && box.top < view.bottom
-      ? [tick.getAttribute('aria-label').replace(/^(Quick-log|Undo today’s set of) /, ''), Math.round(box.left), Math.round(box.top)] : null;
+    // The card above the tiles has a button as well.
+    const box = tick.getBoundingClientRect(), [, name] = /^(?:Quick-log|Undo today’s set of) (.*)$/.exec(tick.getAttribute('aria-label')) || [];
+    return name && box.bottom > view.top && box.top < view.bottom ? [name, Math.round(box.left), Math.round(box.top)] : null;
   }).filter(Boolean).sort((a, b) => a[2] - b[2] || a[1] - b[1]);
 });
 // The same answer twice in a row: what the app tells follows what it draws by a moment, and a grid that was pushed runs on for a while.
@@ -80,7 +80,8 @@ async function push(page, by, watched) {
 // outside the grid than a row that is just leaving it.
 const toldBesideTheScreen = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect(), found = [];
-  const told = [...grid.querySelectorAll(':scope > [role]')].map(cell => [(cell.textContent || '').split('\n')[0], cell.getBoundingClientRect()]);
+  // Words that belong to nothing are read out as well.
+  const told = [...grid.children].filter(cell => cell.matches('[role]') || cell.textContent.trim()).map(cell => [(cell.textContent || '').split('\n')[0], cell.getBoundingClientRect()]);
   told.forEach(([name, box], at) => {
     if (box.bottom < view.top - 48 || box.top > view.bottom + 48) found.push(`${name}, far outside the grid`);
     for (const [other, there] of told.slice(at + 1)) {
@@ -97,6 +98,8 @@ const onlyWhatShowsIsTold = (page, when) => expect.poll(() => toldBesideTheScree
 const linesOf = page => page.getByRole('list').evaluate(grid => {
   const view = grid.getBoundingClientRect(), found = [];
   for (const tile of grid.querySelectorAll(':scope > [role="button"]')) {
+    // What is to be trained today stands above the tiles, and is none.
+    if (/^Today\b/.test(tile.textContent)) continue;
     const tick = tile.querySelector('[role="button"][aria-label]');
     if (!tick) throw new Error('a tile without a tick: ' + tile.textContent);
     const at = tick.getBoundingClientRect();
@@ -226,10 +229,22 @@ const awayAndBack = page => page.evaluate(() => {
 // with whether they agree and with what it found, which a failure then shows.
 // Where the steps after it do not build on them, a test can go on with two
 // that do not agree (`soft`), and says all it finds at its end.
-const agree = (read, message, { soft = false } = {}) => expect.configure({ soft }).poll(async () => {
-  const [ok, found] = await read();
-  return ok ? 'they agree' : found;
-}, { message, timeout: 15000 }).toBe('they agree');
+//
+// A reading that is under way when the time is up is waited for. Chromium
+// takes a picture of the window as it is at that moment and puts the window
+// back to that size once it has the picture: a test that had gone on and made
+// it another size would have the old one again.
+const agree = async (read, message, { soft = false } = {}) => {
+  let last;
+  try {
+    await expect.configure({ soft }).poll(async () => {
+      const [ok, found] = await (last = read());
+      return ok ? 'they agree' : found;
+    }, { message, timeout: 15000 }).toBe('they agree');
+  } finally {
+    await Promise.resolve(last).catch(() => {});
+  }
+};
 // Everything the classic app keeps, to the character.
 const classicData = page => page.evaluate(() => JSON.stringify(Object.entries(localStorage).filter(([key]) => key.startsWith('exercises.')).sort()));
 const lengthOf = (page, key) => page.evaluate(key => JSON.parse(localStorage.getItem(key) || '[]').length, key);
@@ -398,7 +413,9 @@ async function fingersOn(context, pages) {
   const down = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchStart', [...fingers]); };
   const move = async (finger, x, y) => { fingers.set(finger, [x, y]); await touch('touchMove', [...fingers]); };
   const lift = async finger => { const at = fingers.get(finger); fingers.delete(finger); await touch('touchEnd', [[finger, at]]); };
-  return { fingers, devtools, down, move, lift };
+  // All of them, as a device does that needs them for something else.
+  const takenAway = async () => { fingers.clear(); await touch('touchCancel', []); };
+  return { fingers, devtools, down, move, lift, takenAway };
 }
 // The classic app's page, written in the font that the app brings along (its
 // two files, and which of them stands for which weight, as the app has it).
@@ -408,17 +425,17 @@ async function fingersOn(context, pages) {
 // app's text has the font's contextual forms (the colon between two figures
 // stands higher), which Chromium leaves out where letters are set apart.
 //
-// On the app's own page this is for the elements that lie over its canvas
-// (`its`): a browser writes them in the font that the page around them has.
-async function inTheAppsFont(page, build, its = null) {
-  const at = await page.evaluate(() => (location.pathname.endsWith('/v2/') ? '' : 'v2/')), file = weight => at + build.release.names[`fonts/Inter-${weight}.otf`];
-  await page.addStyleTag({ content: `
+// What the app has its own browser write over the canvas is in that font by
+// itself (BrowserField in platform/).
+async function inTheAppsFont(beside, build) {
+  const file = weight => `v2/${build.release.names[`fonts/Inter-${weight}.otf`]}`;
+  await beside.addStyleTag({ content: `
     @font-face { font-family: TheApps; font-weight: 100 500; src: url(${file('Regular')}); }
     @font-face { font-family: TheApps; font-weight: 501 900; src: url(${file('SemiBold')}); }
-    ${its ?? ':root, body, button, input'} { font-family: TheApps !important; font-feature-settings: "calt"; }
-    ${its ? '' : '* { transition: none !important; }'}` });
-  const loaded = await page.evaluate(async () => (await Promise.all(['400 12px TheApps', '600 12px TheApps'].map(font => document.fonts.load(font)))).map(faces => faces.length));
-  if (loaded.some(faces => faces !== 1)) throw new Error('the page has not taken the app\'s font: ' + loaded);
+    :root, body, button, input { font-family: TheApps !important; font-feature-settings: "calt"; }
+    * { transition: none !important; }` });
+  const loaded = await beside.evaluate(async () => (await Promise.all(['400 12px TheApps', '600 12px TheApps'].map(font => document.fonts.load(font)))).map(faces => faces.length));
+  if (loaded.some(faces => faces !== 1)) throw new Error('the classic app\'s page has not taken the app\'s font: ' + loaded);
 }
 // Everything the app tells a screen reader, in its order: as what, in which
 // words, what is written there, whether it is chosen or on, and where it
@@ -451,10 +468,62 @@ const classicColour = async (beside, name) => rgb(await beside.evaluate(name => 
   return colour;
 }, name));
 
+// What the page makes sound with, and whether it runs. A browser lets a page
+// start that inside a touch and at no other time, so the app gets it ready at
+// every touch that can lead to a chime.
+const listenForSound = page => page.addInitScript(() => {
+  const Sound = globalThis.AudioContext;
+  globalThis.__sounds = [];
+  globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
+});
+const sounds = page => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
+
+// What a browser brings up beside a mouse that rests on that place of the page:
+// the `title` of what lies there, or of the nearest thing around it that has one.
+const wordsAt = (page, x, y) => page.evaluate(([x, y]) => {
+  let at = document.elementFromPoint(x, y);
+  for (let next; at && at.shadowRoot && (next = at.shadowRoot.elementFromPoint(x, y)) && next !== at;) at = next;
+  // The page itself has a title of another kind.
+  for (; at; at = at.parentNode || at.host) if (at.getAttribute?.('title')) return at.title;
+  return '';
+}, [x, y]);
+
+// The browser's trail as the page sees it: how deep the entry says it is that
+// the page stands on, which entry of the trail that is (Chromium lists them),
+// and each entry the page has made so far, with the event that the browser
+// was handing to the page at that moment.
+const trailOf = page => page.evaluate(() => {
+  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
+  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
+});
+// The page's own code never sees the browser's trail without this: it is on
+// the page before any of it. An event is the one in hand from the moment the
+// window first hears of it until it has passed through the page, or until
+// the page's next turn where something on the way stops it.
+const watchTheTrail = page => page.addInitScript(() => {
+  const trail = globalThis.__trail = { made: [], during: null };
+  const over = event => { if (trail.during === event.type) trail.during = null; };
+  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
+    addEventListener(type, event => {
+      trail.during = event.type;
+      // Put behind whatever else has come to listen for it on the page.
+      removeEventListener(type, over);
+      addEventListener(type, over);
+      setTimeout(over, 0, event);
+    }, true);
+  }
+  const push = History.prototype.pushState;
+  History.prototype.pushState = function (...given) {
+    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
+    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
+    return push.apply(this, given);
+  };
+});
+
 module.exports = {
   realBuild, started, shellOf, quiet, tap, tab, button, said, ticks, tiles, settledTiles, columns, topOf, push,
   toldBesideTheScreen, onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn,
   LIGHT, DARK, near, rgb, pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf,
   classicBeside, inkOf, countKindsOfDrawing, kindsOfDrawing, countPictures, picturesHandedOver, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn,
-  classicColour, inTheAppsFont, everythingTold, stopTheClock,
+  classicColour, inTheAppsFont, everythingTold, stopTheClock, listenForSound, sounds, wordsAt, trailOf, watchTheTrail,
 };

@@ -5,10 +5,12 @@ import exercises.core.fakes.FakeClipboard
 import exercises.core.fakes.FakeClock
 import exercises.core.fakes.FakeDevice
 import exercises.core.fakes.FakeFiles
+import exercises.core.fakes.FakeGitHub
 import exercises.core.fakes.MemoryStorage
 import exercises.core.fakes.RecordingEffects
 import exercises.core.json.Js
 import exercises.core.json.Json
+import exercises.core.json.JsonNumber
 import kotlin.io.encoding.Base64
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,7 +38,8 @@ class SettingsTest {
     /** Settings on a store that a test fills. It is Friday, 15 January 2027, five in the morning. */
     private class Rig {
         val clock = FakeClock(1_800_000_000_000L, offsetMinutes = -180)
-        val store = Store(MemoryStorage(), clock, FakeDevice("Mac", listOf("dev-1")))
+        val storage = MemoryStorage()
+        val store = Store(storage, clock, FakeDevice("Mac", listOf("dev-1")))
         val toast = Toast()
         val files = FakeFiles()
         val clipboard = FakeClipboard()
@@ -101,7 +104,7 @@ class SettingsTest {
 
     // ————— a file comes in —————
 
-    @Test fun aFileThatIsChosenTakesThePlaceOfWhatIsStored() {
+    @Test fun aFileThatIsChosenIsAddedToWhatIsStored() {
         val rig = Rig().log(10, 12).shown()
         val before = rig.page
         rig.settings.import()
@@ -109,10 +112,42 @@ class SettingsTest {
         assertTrue(rig.settings.busy, "a new build would start while the list of files is open, and the file would come to nothing")
         rig.files.choose(backup)
         assertFalse(rig.settings.busy)
-        assertEquals(listOf("Backup imported"), rig.take())
+        assertEquals(listOf("Backup imported · 1 new set"), rig.take())
         assertNotSame(before, rig.page)
-        assertEquals(listOf("1 set", Theme.DARK), listOf(rig.page.sets, rig.page.theme))
-        assertEquals("dark", Js.str(rig.theme.current()))
+        assertEquals(listOf("3 sets", Theme.DARK), listOf(rig.page.sets, rig.page.theme))
+        assertEquals("dark", Js.str(rig.theme.current()), "no theme was chosen here, so the file's is worn, and at once")
+
+        // The theme that is chosen here stays.
+        rig.settings.choose(Theme.LIGHT)
+        rig.settings.import()
+        rig.files.choose(backup)
+        assertEquals(listOf("Backup imported · no new sets"), rig.take())
+        assertEquals(listOf("3 sets", Theme.LIGHT), listOf(rig.page.sets, rig.page.theme))
+        rig.settings.import()
+        rig.files.choose(backup.replace("\"log\":[", """"log":[{"t":2,"d":"2026-01-01","ex":"push-up"},{"t":3,"d":"2026-01-01","ex":"push-up"},"""))
+        assertEquals(listOf("Backup imported · 2 new sets"), rig.take())
+        assertEquals("5 sets", rig.page.sets)
+    }
+
+    @Test fun whereNothingCanBeAddedTheMessageSaysWhy() {
+        val rig = Rig().log(10, 12).shown()
+        val page = rig.page
+        fun choose(text: String) = rig.settings.import().also { rig.files.choose(text) }
+        choose(backup.replace("\"t\":1", "\"t\":null"))
+        assertEquals(listOf("Import failed: This backup file is damaged"), rig.take())
+        rig.storage.quota = 0
+        choose(backup)
+        assertEquals(listOf("Import failed: No room left on this device"), rig.take())
+        rig.storage.quota = null
+        // Something else has written here what is no log.
+        for (text in listOf("{}", "[null]")) {
+            rig.storage.map["exercises.log"] = text
+            choose(backup)
+            assertEquals(listOf("Import failed: What is stored on this device cannot be read"), rig.take(), text)
+            assertEquals(text, rig.storage.map["exercises.log"])
+        }
+        assertFalse(rig.settings.busy)
+        assertSame(page, rig.page, "nothing was added, so nothing is drawn")
     }
 
     @Test fun noFileAndAFileThatIsNoBackupChangeNothing() {
@@ -143,7 +178,7 @@ class SettingsTest {
         rig.settings.import()
         rig.screens.show(Screens.EXERCISES)
         rig.files.choose(backup)
-        assertEquals(listOf("Backup imported"), rig.take())
+        assertEquals(listOf("Backup imported · 1 new set"), rig.take())
         assertEquals(1, rig.store.log().size)
         assertNull(rig.history.page.value)
     }
@@ -414,6 +449,39 @@ class SettingsTest {
         assertEquals(theirs, rig.theirs(), "the classic app's data were touched")
         // The next start is a first one: what the classic app holds, and nothing of what was logged here.
         assertEquals(listOf("push-up"), AppRig.exercises(rig.start().store))
+    }
+
+    @Test fun inThePreviewClearingTheWeightChangesSaysThatTheClassicAppKeepsItsOwn() {
+        val rig = AppRig()
+        Rules(rig.classic, rig.playerFx, Toast()).setWeight(Catalog.byId("pec-deck")!!, JsonNumber(35))
+        val theirs = rig.theirs()
+        val gitHub = FakeGitHub()
+        rig.network = gitHub
+        fun asked(app: App): List<String> {
+            app.screens.show(Screens.HISTORY)
+            app.history.openSettings()
+            app.settings.resetWeights()
+            return app.settings.questions.state.value!!.paragraphs
+        }
+
+        val app = rig.start()
+        assertEquals(1, app.store.liveWeightLog().size, "taken in from the classic app")
+        val words = asked(app)
+        assertEquals(Preview.ON_CLEARING_WEIGHTS, words.last())
+        app.settings.questions.yes()
+        assertEquals(0, app.store.liveWeightLog().size)
+        assertEquals(theirs, rig.theirs(), "the classic app's data were touched")
+        assertEquals(0, rig.start().store.liveWeightLog().size, "and they do not come back from there, as after a reset of everything")
+
+        // With a gist the two share what is cleared, and the classic app's words are right.
+        app.settings.connect("ghp_notARealToken")
+        gitHub.answerAll()
+        assertTrue(app.sync.connected)
+        assertEquals(words.dropLast(1), asked(app))
+        app.settings.questions.no()
+
+        // After the cutover there is no preview to speak of.
+        assertEquals(words.dropLast(1), asked(AppRig().live()))
     }
 
     @Test fun theAppHandsItsFilesAndItsClipboardToSettings() {

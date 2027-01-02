@@ -465,6 +465,57 @@ export function initialState(r, env) {
   return s;
 }
 
+/**
+ * What another device holds that has shared its data with this one, by a sync
+ * or by a file: some of what is here, some of its own, some of it deleted on
+ * either side, and of what both have an older or a newer version.
+ */
+function siblingOf(r, env, mine) {
+  const log = [];
+  for (const e of mine.log) if (r.chance(0.6)) log.push(r.chance(0.05) ? { ...e, v: 99 } : e);
+  // What was deleted here can still be there.
+  for (const k of mine.deleted) {
+    const [t, ex, side] = String(k).split('|');
+    if (!r.chance(0.3) || !Number(t)) continue;
+    log.push({ t: Number(t), d: dayOf(env, Number(t)), ex, mode: 'reps', v: r.between(1, 40), ...(side ? { side } : {}) });
+  }
+  log.push(...someLog(r, env, r.weighted([[3, 0], [5, r.between(1, 4)], [2, r.between(5, 25)]])));
+  log.sort((a, b) => a.t - b.t);
+
+  const prefs = {};
+  for (const [id, p] of Object.entries(mine.prefs)) {
+    if (!r.chance(0.5) || !p || typeof p !== 'object') continue;
+    const theirs = { ...p, ...somePref(r, env) };
+    const ts = r.pick([p._ts, (p._ts || 0) + 1000, (p._ts || 0) - 1000, undefined]);
+    if (ts === undefined) delete theirs._ts; else theirs._ts = ts;
+    prefs[id] = theirs;
+  }
+  Object.assign(prefs, somePrefs(r, env, r.between(0, 3)));
+
+  const deleted = [];
+  for (const e of mine.log) if (r.chance(0.12)) deleted.push(logKey(e));
+  for (const k of mine.deleted) if (r.chance(0.5)) deleted.push(k);
+  deleted.push(...someDeleted(r, env, log));
+
+  const wlog = [];
+  for (const e of mine.wlog) {
+    if (!r.chance(0.6) || !e || typeof e !== 'object') continue;
+    const t = r.pick([e.t, e.t + 5000, e.t - 5000]);
+    // Deleted there, changed there after it was deleted here, the same as here, or another weight.
+    wlog.push(r.chance(0.3) ? { t, d: e.d, ex: e.ex, deleted: true }
+      : e.deleted && r.chance(0.6) ? { t, d: e.d, ex: e.ex, from: 20, to: 22.5 }
+        : r.chance(0.5) ? { ...e, t } : { ...e, t, to: 77 });
+  }
+  wlog.push(...someWeightLog(r, env, r.between(0, 4)));
+  wlog.sort((a, b) => a.t - b.t);
+  return { log, prefs, deleted, wlog };
+}
+
+/** What this device holds of the four that are shared. */
+function sharedOf(local) {
+  return { log: list(local('log')), prefs: local('prefs') ?? {}, deleted: list(local('deleted')), wlog: list(local('wlog')) };
+}
+
 /** The shared file as another device might have left it. */
 function remoteText(r, env, stored) {
   const kind = r.weighted([[68, 'sibling'], [8, 'none'], [5, 'empty'], [6, 'unreadable'], [4, 'foreign'], [9, 'same']]);
@@ -473,7 +524,7 @@ function remoteText(r, env, stored) {
   if (kind === 'foreign') return JSON.stringify({ app: r.pick(['other', 'Exercises', 1, null]), log: someLog(r, env, 2) });
   if (kind === 'empty') return JSON.stringify(r.pick([{ app: 'exercises', v: 1, log: [], prefs: {} }, { app: 'exercises' }]));
   const local = k => { try { return JSON.parse(stored.get(`exercises.${k}`) ?? 'null'); } catch { return null; } };
-  const mine = { log: list(local('log')), prefs: local('prefs') ?? {}, deleted: list(local('deleted')), wlog: list(local('wlog')), devices: local('devices') ?? {} };
+  const mine = { ...sharedOf(local), devices: local('devices') ?? {} };
   if (kind === 'same') {
     // Half the time one part alone differs, so that each reason to write the file back is met by itself.
     const part = r.chance(0.5) ? r.pick(['log', 'prefs', 'deleted', 'wlog', 'devices']) : null;
@@ -487,37 +538,10 @@ function remoteText(r, env, stored) {
   }
 
   const out = { app: 'exercises', v: 1 };
-  const log = [];
-  for (const e of mine.log) if (r.chance(0.6)) log.push(r.chance(0.05) ? { ...e, v: 99 } : e);
-  log.push(...someLog(r, env, r.weighted([[3, 0], [5, r.between(1, 4)], [2, r.between(5, 25)]])));
-  log.sort((a, b) => a.t - b.t);
+  const { log, prefs, deleted, wlog } = siblingOf(r, env, mine);
   if (!r.chance(0.04)) out.log = log;
-
-  const prefs = {};
-  for (const [id, p] of Object.entries(mine.prefs)) {
-    if (!r.chance(0.5) || !p || typeof p !== 'object') continue;
-    const theirs = { ...p, ...somePref(r, env) };
-    const ts = r.pick([p._ts, (p._ts || 0) + 1000, (p._ts || 0) - 1000, undefined]);
-    if (ts === undefined) delete theirs._ts; else theirs._ts = ts;
-    prefs[id] = theirs;
-  }
-  Object.assign(prefs, somePrefs(r, env, r.between(0, 3)));
   if (!r.chance(0.04)) out.prefs = prefs;
-
-  const deleted = [];
-  for (const e of mine.log) if (r.chance(0.12)) deleted.push(logKey(e));
-  for (const k of mine.deleted) if (r.chance(0.5)) deleted.push(k);
-  deleted.push(...someDeleted(r, env, log));
   if (r.chance(0.85)) out.deleted = deleted;
-
-  const wlog = [];
-  for (const e of mine.wlog) {
-    if (!r.chance(0.6) || !e || typeof e !== 'object') continue;
-    const t = r.pick([e.t, e.t + 5000, e.t - 5000]);
-    wlog.push(r.chance(0.3) ? { t, d: e.d, ex: e.ex, deleted: true } : r.chance(0.5) ? { ...e, t } : { ...e, t, to: 77 });
-  }
-  wlog.push(...someWeightLog(r, env, r.between(0, 4)));
-  wlog.sort((a, b) => a.t - b.t);
   if (r.chance(0.85)) out.wlog = wlog;
 
   const me = local('device');
@@ -566,7 +590,9 @@ class Recording {
     this.ops = [];
     this.cut = null;
     this.results = new Map();    // step number -> what a delete returned, for a later undo
+    this.exports = [];           // backups of this device from earlier in the case, for an import
     this.undo = null;
+    this.gone = new Set();       // the sets whose deletion has gone out in a sync, since the page was loaded
     this.case = { id, seed: env.seed, zone: env.zone, offset: env.offset, initial: this.initial };
     // Cases named S are on the data functions alone. Any other case runs the whole app unless it says so.
     if (!app && id[0] !== 'S') this.case.app = false;
@@ -616,7 +642,7 @@ class Recording {
     }
     if (this.app) await this.classic.flush();
     const took = w.take();
-    const expected = op.op === 'import' && err && (err.name === 'SyntaxError' || err.message === 'Not an Exercises backup file');
+    const expected = op.op === 'import' && err && (err.name === 'SyntaxError' || NOT_TAKEN.includes(err.message));
     if ((err && !expected) || took.errors.length) {
       // The classic app itself broke. Nothing to compare from here on.
       const e = err || took.errors[0];
@@ -644,7 +670,7 @@ class Recording {
     if (took.effects.length) x.fx = took.effects;
     // What the app said in its toast, every message of the step in the order it came.
     if (took.said.length) x.say = took.said.map(t => this.text(t));
-    if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : 'Error';
+    if (err) x.err = err.name === 'SyntaxError' ? 'SyntaxError' : err.message;
     if (ret !== undefined && ret !== null) x.ret = ret;
     if (w.network) this.noteTheNetwork(op, took.sent, x);
     if (this.app) {
@@ -691,6 +717,12 @@ class Recording {
     const w = this.w;
     const chain = op.op === 'answer' ? this.answered : { act: op.op === 'h' ? op.act : 'itself' };
     for (const _ of sent) this.chains.push(chain);
+    for (const [, , , body] of sent) {
+      if (body === null) continue;
+      // A device that leaves writes the shared file back as it found it, which can be without a list.
+      const [file] = Object.values(JSON.parse(body).files);
+      for (const key of JSON.parse(file.content).deleted ?? []) this.gone.add(key);
+    }
     if (this.chains.length !== w.held.length) throw new Error(`${w.held.length} requests wait, and ${this.chains.length} are known of`);
     if (sent.length) x.net = this.text(JSON.stringify(sent));
     if (w.held.length) x.held = w.held.length;
@@ -711,11 +743,13 @@ class Recording {
     // Whoever asked GitHub is gone.
     this.chains = [];
     this.tapped = null;
+    this.gone = new Set();
     // The toast of the page before is gone, and its Undo with it.
     this.undo = null;
     this.fingers.clear();
     this.plan = [];
     await this.step({ op: 'load' }, async () => { this.f = await this.w.load({ app: this.app }); });
+    if (!this.exports.length && this.f) this.exports.push(this.store.exportData());
     if (!this.case.deviceName && this.f) this.case.deviceName = this.f.store.inside.guessDeviceName();
   }
 
@@ -910,22 +944,72 @@ function existing(rec, k) {
   return list(rec.stored(k)).filter(e => e && typeof e === 'object');
 }
 
-/** What a file holds that somebody picks for "Import": a backup of another device, whole or in part, this device's own, or something that is none. */
+/** What the classic app says of a file that it does not take, or not all of it. Of one that is no JSON it says what the browser found wrong. */
+export const NOT_TAKEN = ['Not an Exercises backup file', 'This backup file is damaged', 'No room left on this device'];
+
+/**
+ * What a file holds that somebody picks for "Import": a backup of a device
+ * that shares its data with this one, or of one that never did, whole or in
+ * part, this device's own from earlier or from now, a damaged one, or
+ * something that is no backup.
+ */
 function someFile(rec, r, env) {
-  const kind = r.weighted([[60, 'backup'], [12, 'partial'], [10, 'syntax'], [10, 'foreign'], [8, 'own']]);
-  if (kind === 'own') return rec.store.exportData();
+  const own = rec.store.exportData();
+  const earlier = r.pick(rec.exports);
+  rec.exports.push(own);
+  const kind = r.weighted([[36, 'sibling'], [18, 'stranger'], [8, 'partial'], [11, 'earlier'], [4, 'own'], [12, 'damaged'], [6, 'syntax'], [5, 'foreign']]);
+  if (kind === 'own') return own;
+  if (kind === 'earlier') return earlier;
   if (kind === 'syntax') return r.pick(['', '{', 'not a backup', '{"app":"exercises",}', '\u0000']);
   if (kind === 'foreign') return r.pick(['null', '5', '[]', '{}', '{"app":"other"}', '"exercises"', 'false', '{"app":null}']);
-  const other = initialState(r, { ...env, now: env.now - r.int(40 * DAY) });
-  const data = { app: 'exercises', exported: new Date(env.now).toISOString() };
+  const now = rec.w.now;
+  const other = initialState(r, { ...env, now: now - r.int(40 * DAY) });
+  let data = { app: 'exercises', exported: new Date(now).toISOString() };
   for (const k of ['v', 'prefs', 'log', 'routine', 'settings', 'deleted', 'wlog']) {
     let v = null;
     try { v = JSON.parse(other[`exercises.${k}`] ?? 'null'); } catch { /* stays null */ }
     if (kind === 'partial' && r.chance(0.4)) continue;
     data[k] = v;
   }
+  if (kind === 'sibling' || (kind === 'damaged' && r.chance(0.5))) Object.assign(data, siblingOf(r, { ...env, now }, sharedOf(k => rec.stored(k))));
   if (r.chance(0.1)) data.device = { id: 'not-taken-over', name: 'Other phone' };
-  return r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+  let endless = false;
+  if (kind === 'damaged') ({ data, endless } = damaged(r, { ...env, now }, data));
+  const text = r.chance(0.5) ? JSON.stringify(data, null, 2) : JSON.stringify(data);
+  // A number that no JavaScript number can hold is read as one without an end.
+  return endless ? text.replace('"endless"', '1e999') : text;
+}
+
+/** A backup with one thing in it that the app never writes there. */
+function damaged(r, env, data) {
+  const out = { ...data };
+  const part = r.weighted([[5, 'log'], [4, 'wlog'], [2, 'deleted'], [3, 'prefs'], [1, 'routine'], [1, 'settings']]);
+  const noList = [{}, 'none', 5, true, false, 0, '', { length: 1 }];
+  const noObject = [[], 'none', 5, true, false, 0, ''];
+  // In among sound ones, wherever that is.
+  const within = (all, one) => { const at = r.int(all.length + 1); return [...all.slice(0, at), one, ...all.slice(at)]; };
+  let endless = false;
+  if (part === 'log' || part === 'wlog') {
+    if (r.chance(0.2)) out[part] = r.pick(noList);
+    else {
+      const [good] = part === 'log' ? someLog(r, env, 1) : [{ t: env.now, d: dayOf(env, env.now), ex: r.pick(env.favorites), from: 10, to: 12 }];
+      const wrong = r.weighted([
+        [2, () => r.pick([null, 5, 'x', [], [good], true])],
+        [4, () => ({ ...good, t: r.pick([String(good.t), null, 'endless', true, [good.t], undefined]) })],
+        [4, () => ({ ...good, d: r.pick([null, '', good.d.slice(0, 9), `${good.d} `, `${good.d}T10:00`, good.d.replaceAll('-', '/'), good.d.replace('2', '２'), Number(good.d.replaceAll('-', '')), [good.d], undefined]) })],
+        [2, () => ({ ...good, ex: r.pick([null, 5, true, ['x'], undefined]) })],
+      ])();
+      endless = wrong?.t === 'endless';
+      out[part] = within(list(out[part]), wrong);
+    }
+  } else if (part === 'deleted') {
+    out.deleted = r.chance(0.4) ? r.pick(noList) : within(list(out.deleted), r.pick([null, 5, ['a|b|'], {}, true]));
+  } else if (part === 'prefs') {
+    out.prefs = r.chance(0.4) ? r.pick(noObject) : { ...(out.prefs ?? {}), [someId(r, env)]: r.pick([null, 5, 'x', [], true]) };
+  } else {
+    out[part] = r.pick(noObject);
+  }
+  return { data: out, endless };
 }
 
 /** A sync that the step asks for itself, with a file that is made up on the spot. */
@@ -974,6 +1058,14 @@ const ALL_GONE = [0.7, async rec => {
   await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
 }];
 
+/**
+ * A sync has taken along that one of these sets was deleted. An Undo that
+ * comes after it does not hold in the classic app: the next sync takes the
+ * set away again. In v2 it comes back as a new one (Store.restoreEntries), so
+ * no case goes that way, and GistSyncTest and WeeksTest hold what v2 does.
+ */
+const isOut = (rec, entries) => entries.some(e => rec.gone.has(logKey(e)));
+
 const DATA_STEPS = [
   [18, async (rec, r, env) => {
     const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
@@ -995,9 +1087,11 @@ const DATA_STEPS = [
     const kept = [...rec.results].filter(([, v]) => v.kind === 'entries');
     if (kept.length && r.chance(0.7)) {
       const [from, v] = r.pick(kept);
+      if (isOut(rec, v.value)) return;
       await rec.step({ op: 'restoreEntries', from }, () => { rec.store.restoreEntries(v.value); });
     } else if (r.chance(0.5)) {
       const entries = someLog(r, env, r.between(1, 3), rec.w.now);
+      if (isOut(rec, entries)) return;
       await rec.step({ op: 'restoreEntries', list: entries }, () => { rec.store.restoreEntries(rec.w.value(JSON.stringify(entries))); });
     } else {
       const none = r.pick(['null', 'empty']);
@@ -1067,7 +1161,7 @@ const DATA_STEPS = [
   }],
   [3, async (rec, r, env) => {
     const text = someFile(rec, r, env);
-    await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
+    await rec.step({ op: 'import', text }, () => String(rec.store.importData(text)));
   }],
   ALL_GONE,
   A_SYNC,
@@ -3914,10 +4008,12 @@ async function tapSettings(rec, act, outcome) {
       w.page.fire(view, 'change', { type: 'change', target: { id: 'importFile', files: [{ text: async () => outcome.file }] } });
       await rec.classic.flush();
       const wrong = notJson(outcome.file);
+      const said = w.page.said.at(-1);
       if (wrong !== null) {
-        const said = w.page.said.pop();
         if (said !== `Import failed: ${wrong}`) throw new Error(`of a file that is no JSON the classic app says "${said}"`);
-        w.page.said.push(NO_JSON);
+        w.page.said.splice(-1, 1, NO_JSON);
+      } else if (!said?.startsWith('Backup imported') && !NOT_TAKEN.some(why => said === `Import failed: ${why}`)) {
+        throw new Error(`of a file the classic app says "${said}"`);
       }
     }
     w.confirmAnswer = null;
@@ -4173,7 +4269,12 @@ async function syncStep(rec, r, env) {
   if (roll < 0.09 && !(busy && w.syncsAt !== null)) return show('hidden');
   if (roll < 0.27) return syncTime(rec, r, env);
   if (roll < 0.42) return r.weighted(busy ? MEANWHILE : BESIDE_A_SYNC)(rec, r, env);
-  if (i.state.tab !== 'history') return roll < 0.9 ? tab(rec, 'history') : rec.gridShowing() ? gridStep(rec, r, env) : tab(rec, r.pick(['exercises', 'routine']));
+  if (i.state.tab !== 'history') {
+    if (roll < 0.9) return tab(rec, 'history');
+    // Over the grid lies the player that a tile has opened: all that is left there is to let time pass, and here that is syncTime's to do.
+    if (i.player.open) return syncTime(rec, r, env);
+    return rec.gridShowing() ? gridStep(rec, r, env) : tab(rec, r.pick(['exercises', 'routine']));
+  }
   const { acts } = historyButtons(rec);
   if (!acts.includes('h-back')) {
     if (roll < 0.47) return settingsTap(rec, r, env, r.pick(['sync-connect', 'sync-now', 'sync-off']));
@@ -4308,7 +4409,7 @@ async function backupCase(classic, r, env, id, options) {
   rec.w.now = env.now;
   if (options.viewer) anotherWindow(rec, r);
   await rec.load();
-  await rec.step({ op: 'import', text }, () => { rec.store.importData(text); });
+  await rec.step({ op: 'import', text }, () => String(rec.store.importData(text)));
   await rec.step({ op: 'export' }, () => rec.text(rec.store.exportData()));
   for (const what of ['log', 'wlog', 'liveWlog']) {
     await rec.step({ op: 'read', what }, () => {

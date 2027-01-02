@@ -5,7 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
-const { quiet, tap, tab, button, said, agree, drawnFine, fingersOn } = require('./app.cjs');
+const { quiet, tap, tab, button, said, agree, drawnFine, fingersOn, wordsAt } = require('./app.cjs');
 const { bothApps, nothingWentWrong } = require('./beside.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 }, timezoneId: 'America/Sao_Paulo' });
@@ -98,7 +98,8 @@ const historyPage = () => {
   if (one('.heat')) {
     const window = one('.heat-scroll').getBoundingClientRect(), legend = one('.heat-legend');
     field('the calendar', one('.heat'));
-    tell(one('.heat-top > span'), 'text', 'left');
+    // In a narrow window it goes over two lines, and the app's box of them has all the room.
+    tell(one('.heat-top > span'), 'text', 'left', { parts: true, roomy: true });
     // Two words with the four shades between them. A word that is nobody's element is given one, which changes nothing.
     for (const word of [...legend.childNodes].filter(node => node.nodeType === Node.TEXT_NODE)) {
       const range = document.createRange();
@@ -211,6 +212,27 @@ const CHANGES = [
   // One of them is stored as a text, which the classic app takes for another weight than the number and says came to nothing.
   [31, 'rope-pulldown', 22.5, 25], [33, 'leg-press-horizontal', 40, '40'], [62, 'hip-thrust', 70, 80], [90, 'pec-deck', 37.5, 40],
 ];
+// Beside the squares stands in v2 how many weeks in a row something was
+// logged, from Monday to Sunday and up to this one or up to the last. The
+// classic app has no such line. It is written into its page, counted there.
+const weeksInARow = () => {
+  document.head.append(Object.assign(document.createElement('style'), { textContent: '.heat-top { gap: 10px; } .heat-top b { font-weight: 600; color: var(--accent-dark); }' }));
+  const two = n => String(n).padStart(2, '0'), dayOf = at => `${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`;
+  const mondayOf = day => { const at = new Date(day + 'T12:00'); at.setDate(at.getDate() - (at.getDay() + 6) % 7); return at; };
+  const write = () => {
+    const since = document.querySelector('.heat-top > span');
+    if (!since || since.querySelector('b')) return;
+    const weeks = new Set(JSON.parse(localStorage.getItem('exercises.log') || '[]').map(({ d }) => dayOf(mondayOf(d)))), at = mondayOf(dayOf(new Date()));
+    if (!weeks.has(dayOf(at))) at.setDate(at.getDate() - 7);
+    let inARow = 0;
+    for (; weeks.has(dayOf(at)); at.setDate(at.getDate() - 7)) inARow += 1;
+    if (inARow < 2) return;
+    since.firstChild.appendData('\u00a0· ');
+    since.append(Object.assign(document.createElement('b'), { textContent: `${inARow} weeks in a row`.replaceAll(' ', '\u00a0') }));
+  };
+  new MutationObserver(write).observe(document.getElementById('view'), { childList: true, subtree: true });
+  write();
+};
 // Each row of a list is a fifth of a point higher in the app, whose lines are
 // whole pixels high: the fourteen of them on a screen come to three points.
 const LIST = 3.2, listIn = high => Math.max(LIST, high / 59 * 0.23);
@@ -220,6 +242,7 @@ const OnThePage = thing => !thing.foot;
 async function bothHistories(fixtures, { sessions = SESSIONS, changes = CHANGES, ...look } = {}) {
   const both = await bothApps(fixtures, { store: [holdsLog, { sessions, changes, now: NOW }], read: historyPage, now: NOW, long: true, ...look });
   const { page } = fixtures, { beside, onBoth, show } = both;
+  await beside.evaluate(weeksInARow);
   // A tap on both, on something that is on the screen of both: a row by how it begins, and a button by its name.
   const starting = words => page.getByRole('button', { name: new RegExp('^' + words.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' ') });
   const rowOn = words => beside.locator('.d-row, .x-row').filter({ has: beside.locator(`b:text-is("${words}")`) }).first();
@@ -549,6 +572,79 @@ test('the calendar has a scroll of its own, as in the classic app: the wheel ove
   await nothingWentWrong(page, seen);
 });
 
+test('a mouse that rests on a square of the calendar or on a weight\'s bar brings up the words that it brings up there in the classic app, and none beside them', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(240_000);
+  const both = await bothHistories({ context, page, server, tmp }), { beside, history, row, weights, push, go, appTop, placesOf } = both;
+  const OVER_IT = [195, 300], here = (x, y) => wordsAt(page, x, y + appTop), there = (x, y) => wordsAt(beside, x, y);
+  // The mouse rests on one place of both pages. Down the list a row can stand a little higher in the app.
+  const rest = async (x, y, lower = 0) => {
+    await Promise.all([page.mouse.move(x, y + lower + appTop), beside.mouse.move(x, y)]);
+    return Promise.all([here(x, y + lower), there(x, y)]);
+  };
+  // Everything of its kind that shows on the classic app's page has words. The mouse rests on each, to the right of it and above it, so far from its edge.
+  const onEach = async (selector, least, { right, above, lower }) => {
+    const all = await beside.locator(selector).evaluateAll(all => all.flatMap(one => {
+      const { left, top, width, height } = one.getBoundingClientRect(), on = document.elementFromPoint(left + width / 2, top + height / 2);
+      return on && one.contains(on) ? [[left, top, width, height]] : [];
+    }));
+    expect(all.length, `so many of ${selector} show`).toBeGreaterThanOrEqual(least);
+    const said = [];
+    for (const [left, top, width, height] of all) {
+      for (const [x, y] of [[left + width / 2, top + height / 2], ...(right ? [[left + width + right, top + height / 2]] : []), ...(above ? [[left + width / 2, top - above]] : [])]) {
+        const [app, classic] = await rest(x, y, lower);
+        expect(app, `${selector}, ${x} across and ${y} down`).toBe(classic);
+        said.push(app);
+      }
+    }
+    return said;
+  };
+  await history();
+  const days = await onEach('.heat-grid i', 35, { right: 2.5, above: 2.5 });
+  for (const words of ['2026-10-14 · 11 sets', '2026-10-13 · 6 sets', '2026-10-17 · 0 sets', '']) expect(days, 'also of a day that is still to come, and none between two of them').toContain(words);
+  // Another day comes to lie under a mouse that nobody has moved.
+  const [before] = await rest(...OVER_IT);
+  await push(-126, OVER_IT);
+  const now = await there(...OVER_IT);
+  expect(now).not.toBe(before);
+  expect(await here(...OVER_IT)).toBe(now);
+  // What comes to lie over it takes the words away.
+  await page.keyboard.press('/');
+  await go(300);
+  await expect(page.getByRole('dialog')).toHaveCount(1);
+  expect(await here(...OVER_IT)).toBe('');
+  await page.keyboard.press('Escape');
+  await go(300);
+  expect(await rest(...OVER_IT)).toEqual([now, now]);
+  await page.mouse.move(195, 10);
+  expect(await wordsAt(page, 195, 10), 'and so does a mouse that leaves the app').toBe('');
+  const finger = await fingersOn(context, [[page, appTop]]);
+  await finger.down(1, ...OVER_IT);
+  await go(300);
+  expect(await here(...OVER_IT), 'a finger brings up none').toBe('');
+  await finger.lift(1);
+  // None stays when another screen comes on under a mouse that nobody has moved.
+  expect(await rest(...OVER_IT)).toEqual([now, now]);
+  await tab(page, 'Exercises').evaluate(told => told.click());
+  await go(450);
+  await expect(tab(page, 'Exercises')).toHaveAttribute('aria-selected', 'true');
+  expect(await here(...OVER_IT)).toBe('');
+  await history();
+  await weights();
+  const changes = await onEach('.heat-grid i', 35, {});
+  for (const words of [/ 0 changes$/, / 1 change$/, / 2 changes$/]) expect(changes.filter(said => words.test(said)).length, String(words)).toBeGreaterThan(0);
+  await weights();
+
+  // The six small bars of each exercise of a day, and the six of its sheet.
+  await row('Today');
+  const [classics, ours] = await placesOf('Pec Deck Fly');
+  const year = await onEach('.x-bars i', 18, { right: 1.5, above: 2, lower: ours[1] - classics[1] });
+  for (const words of ['Sep–Oct · 45 kg', 'Nov–Dec · no sets', '']) expect(year).toContain(words);
+  await row('Pec Deck Fly');
+  // From one straight to the next, and by way of what is between them.
+  for (const way of [{}, { right: 3 }]) expect(await onEach('.sh-col', 6, way)).toContain('Sep–Oct · 45 kg');
+  await nothingWentWrong(page, seen);
+});
+
 for (const { what, ...holds } of [
   { what: 'where nothing was ever logged', sessions: [], changes: [] },
   { what: 'where only weights were set', sessions: [] },
@@ -806,8 +902,9 @@ test('of the chips of a day as many show as have the room, in windows of every w
     await resize(width, 1240);
     await drawnAnew();
     await push(400, [width / 2, 600]);
-    await same(`in a window ${width} wide each day shows the same chips`, 4);
-    // What the room cuts is cut in the same place, and says so. The page is at its end, which is up to three points further up in the app, so what lies in the days is looked at.
+    // The page is at its end. Fifteen days are 3.3 points higher in the app, and the classic app's page ends at a whole point.
+    await same(`in a window ${width} wide each day shows the same chips`, 4.7);
+    // What the room cuts is cut in the same place, and says so. So much further up as the page is, what lies in the days is looked at.
     if (width < 340) await alike(`in a window ${width} wide the days`, { only: thing => !!thing.within && !thing.name.startsWith('card ') });
     for (const day of await told()) if (/ sets? /.test(day.says)) seenAs.add(day.says.replace(/ · [\d,]+ (reps|kg)/g, ''));
     expect(await beside.evaluate(() => [...document.querySelectorAll('.d-row')].filter(row => row.getBoundingClientRect().bottom < innerHeight - 90).length), 'and all fifteen days are on the screen').toBeGreaterThan(13);
@@ -851,6 +948,33 @@ test('the chips of a day that is open go on to a further line where the classic 
   expect(await beside.evaluate(() => [...document.querySelectorAll('.d-row.head .d-chip')].filter(chip => chip.scrollWidth > chip.clientWidth).length)).toBeGreaterThan(1);
   const ofTheChips = thing => /chip \d/.test(thing.name);
   await drawnAlike('those that are cut are drawn as in the classic app', { only: ofTheChips, measure: ofTheChips });
+  await nothingWentWrong(page, seen);
+});
+
+test('since when something is logged and how many weeks in a row go over to a second line in the windows in which a browser breaks them', async ({ context, page, server, seen, tmp }) => {
+  test.setTimeout(300_000);
+  const { same, alike, told, history, resize, drawnAnew, beside } = await bothHistories({ context, page, server, tmp }, { sessions: SESSIONS.slice(0, 12), changes: [] });
+  await history();
+  // The first width, from the narrowest phone on, at which the classic app's page has room for all of it in one line.
+  const turn = await beside.evaluate(() => {
+    const top = document.querySelector('.heat-top'), high = width => { document.body.style.width = width + 'px'; return top.getBoundingClientRect().height; };
+    let width = 320;
+    for (const two = high(width); high(width) === two; width++);
+    document.body.style.width = '';
+    return width;
+  });
+  expect(turn).toBeGreaterThan(330);
+  expect(turn).toBeLessThan(390);
+  for (const [width, lines] of [[turn - 2, 2], [turn + 1, 1]]) {
+    await resize(width, 900);
+    await drawnAnew();
+    await same(`in a window ${width} wide they stand on as many lines`, LIST, 2);
+    await alike(`in a window ${width} wide the calendar`, { only: thing => /calendar|Since|weeks/.test(thing.name) });
+    // A browser's lines are no whole number of points high, and what stands under them stands there in the app as well.
+    const [since, monday] = (await told()).filter(({ says }) => /^(Since .*|M)$/.test(says)).map(({ box: [, top] }) => top);
+    const should = await beside.evaluate(() => { const [since, monday] = ['.heat-top > span', '.heat-heads span:nth-child(2)'].map(which => document.querySelector(which).getBoundingClientRect().top); return monday - since; });
+    expect(Math.abs(monday - since - should), `under ${lines} of them the days of the week stand ${monday - since} further down, and should stand ${should}`).toBeLessThan(0.6);
+  }
   await nothingWentWrong(page, seen);
 });
 

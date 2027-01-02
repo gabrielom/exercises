@@ -28,12 +28,17 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import exercises.core.HeatDay
 import exercises.core.HeatWeek
 import exercises.core.HistoryWords
 import exercises.core.LogPage
@@ -68,8 +73,8 @@ internal fun CalendarCard(page: LogPage, look: Look, measurer: TextMeasurer, mod
     val c = look.c
     val type = look.type
     Column(modifier.padding(top = 12.dp).lined(c.card, c.line, 1.dp, 14.dp).padding(horizontal = 13.dp, vertical = 12.dp)) {
-        Row(Modifier.fillMaxWidth().height(type.heatSince.line), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            BasicText(page.since?.let { HistoryWords.SINCE + it } ?: HistoryWords.LAST_WEEKS, style = type.heatSince, maxLines = 1)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { BasicText(sinceWhen(page, type), Modifier.eachLineOf(type.heatSince.line), style = type.heatSince) }
             Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
                 BasicText(HistoryWords.LESS, style = type.heatSmall, maxLines = 1)
                 for (level in 0..3) Spacer(Modifier.size(9.dp).field(c.heat(level), 3.dp))
@@ -87,6 +92,19 @@ internal fun CalendarCard(page: LogPage, look: Look, measurer: TextMeasurer, mod
 }
 
 /**
+ * Since when something is logged, and behind it how many weeks in a row it
+ * was by now, which is v2's own. Where there is no room for both beside the
+ * shades, the second goes over to a line of its own.
+ */
+private fun sinceWhen(page: LogPage, type: Type): AnnotatedString = buildAnnotatedString {
+    append(page.since?.let { HistoryWords.SINCE + it } ?: HistoryWords.LAST_WEEKS)
+    page.inARow?.let {
+        append("\u00a0· ")
+        withStyle(type.heatInARow) { append(it.replace(' ', '\u00a0')) }
+    }
+}
+
+/**
  * The squares, in a window of their own that shows five weeks. Every page
  * that the core draws opens it on this week again, as in the classic app,
  * and so does a screen that becomes wider or narrower. The classic app keeps
@@ -95,7 +113,8 @@ internal fun CalendarCard(page: LogPage, look: Look, measurer: TextMeasurer, mod
  *
  * They are one drawing and not a thing each: two years are more than eight
  * hundred. Only the weeks in the window are drawn. A screen reader is told
- * nothing of them, because the list says the same in words.
+ * nothing of them, because the list says the same in words. A mouse that
+ * rests on one is told which day it is and how much was done.
  */
 @Composable
 private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
@@ -109,7 +128,7 @@ private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
         val place = remember(weeks, side) { ScrollState(Int.MAX_VALUE) }
         Box(Modifier.fillMaxWidth().height((step.value * WEEKS - GAP.value).roundToInt().dp).keepsItsScroll().verticalScroll(place)) {
             Spacer(
-                Modifier.fillMaxWidth().height(OVER + step * weeks.size - GAP).drawBehind {
+                Modifier.fillMaxWidth().height(OVER + step * weeks.size - GAP).saysToAMouse { dayAt(it, weeks, side)?.title }.drawBehind {
                     val each = step.toPx()
                     val over = OVER.toPx()
                     val shown = place.viewportSize.toFloat()
@@ -130,6 +149,17 @@ private fun Weeks(weeks: List<HeatWeek>, look: Look, measurer: TextMeasurer) {
             )
         }
     }
+}
+
+/** The day whose square lies there. Between two squares lies none. */
+private fun Density.dayAt(place: Offset, weeks: List<HeatWeek>, side: Dp): HeatDay? {
+    val each = (side + GAP).toPx()
+    val across = place.x - (MONTH + GAP).toPx()
+    val down = place.y - OVER.toPx()
+    val on = floor(across / each).toInt()
+    val at = floor(down / each).toInt()
+    if (across - on * each >= side.toPx() || down - at * each >= side.toPx()) return null
+    return weeks.getOrNull(at)?.days?.getOrNull(on)
 }
 
 private fun DrawScope.drawSquare(color: Color, left: Float, top: Float, side: Dp) {

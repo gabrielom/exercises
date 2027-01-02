@@ -245,6 +245,38 @@ class JoinTest {
         assertEquals(listOf("push-up", "pull-up"), exercises(phone.app.store))
     }
 
+    @Test fun whatHasComeBackByItselfIsNotThereTwiceAfterAnUndo() {
+        val all = listOf("push-up", "plank", "pull-up")
+        // Deleted while the first sync is on its way: what GitHub holds has come, and with it the set is back. Then Undo is tapped.
+        val phone = Phone()
+        phone.join()
+        phone.app.history.delete(HistoryTarget.OneExercise(phone.app.store.today(), "plank"))
+        assertEquals(listOf("push-up", "pull-up"), exercises(phone.app.store))
+        gitHub.answer()
+        assertEquals(all, exercises(phone.app.store))
+        val mine = phone.mine()
+        phone.app.toast.undo()
+        assertEquals(mine, phone.mine())
+        gitHub.answerAll()
+        assertEquals(all, exercises(phone.app.store))
+        assertEquals(all, inTheGist())
+    }
+
+    @Test fun whatWasDeletedAndThenLeftOutIsNotThereTwiceAfterAnUndoEither() {
+        val all = listOf("push-up", "plank", "pull-up")
+        val phone = Phone()
+        phone.app.store.logSet(set("dip"))
+        phone.app.history.delete(HistoryTarget.Day(phone.app.store.today()))
+        assertEquals(emptyList(), exercises(phone.app.store))
+        phone.app.store.logSet(set("sit-up"))
+        phone.join()
+        phone.app.settings.questions.other()
+        assertEquals(all, exercises(phone.app.store))
+        // What was only ever there is gone with all that was left out, and the Undo of its deletion brings it back.
+        phone.app.toast.undo()
+        assertEquals(all + "dip", exercises(phone.app.store))
+    }
+
     @Test fun aPageThatIsClosedBeforeItsFirstSyncHasNotSyncedYet() {
         val phone = Phone()
         phone.app.store.deleteEntries(of("plank"))

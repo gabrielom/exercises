@@ -185,6 +185,26 @@ internal class Type(family: FontFamily, c: Palette) {
     val tileName = base.copy(fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 1.25.em, textAlign = TextAlign.Center)
     val tileMeta = base.copy(color = c.muted, fontSize = 11.5.sp, fontFeatureSettings = "tnum", textAlign = TextAlign.Center)
     val tileWeight = tileMeta.copy(color = c.accent, fontWeight = FontWeight.SemiBold)
+
+    // What to train today, above the tiles, which is v2's own (TodayCard.kt). A line is so many whole points high.
+    val todayLabel = groupHead.copy(lineHeight = 15.sp)
+    val todayLabelLit = todayLabel.copy(color = c.accentDark)
+    val todayName = base.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, lineHeight = 21.sp)
+    val todayStatus = base.copy(color = c.muted2, fontSize = 12.sp, lineHeight = 17.sp, fontFeatureSettings = "tnum")
+    val todayStatusDone = todayStatus.copy(color = c.accentDark)
+    val todayGo = base.copy(color = c.doneInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, lineHeight = 19.sp)
+    val todayGoSoft = todayGo.copy(color = c.accentDark)
+    val upName = base.copy(fontSize = 13.sp, lineHeight = 21.sp)
+    val upChange = upName.copy(color = c.accentDark, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")
+
+    // The list to find things in, which is v2's own as well (PaletteScreen.kt). The field's letters are the browser's, as large as what it asks for.
+    val findAsks = base.copy(color = c.muted, fontSize = 16.sp, lineHeight = 24.sp)
+    val findName = base.copy(fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp)
+    val findAbout = base.copy(color = c.muted2, fontSize = 12.sp, lineHeight = 16.sp)
+    val findNothing = base.copy(color = c.muted2, fontSize = 14.sp, lineHeight = 20.sp)
+    val keyCap = base.copy(color = c.muted2, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, lineHeight = 15.sp)
+    val keySays = base.copy(color = c.muted2, fontSize = 11.5.sp, lineHeight = 17.sp)
+
     val tab = base.copy(color = c.muted2)
     val tabOn = base.copy(fontWeight = FontWeight.SemiBold)
     val toast = base.copy(color = c.toastInk, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -223,6 +243,7 @@ internal class Type(family: FontFamily, c: Palette) {
     val nextName = SpanStyle(color = c.ink, fontWeight = FontWeight.SemiBold)
     val closingTitle = base.copy(fontSize = 30.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em, textAlign = TextAlign.Center)
     val closingLine = base.copy(color = c.muted2, textAlign = TextAlign.Center)
+    val closingSummary = todayStatus.copy(fontSize = 13.sp, lineHeight = 19.sp, textAlign = TextAlign.Center)
 
     // The routine's overview (css/style.css, "routine").
     val routineName = base.copy(fontSize = 21.sp, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.01).em)
@@ -266,6 +287,7 @@ internal class Type(family: FontFamily, c: Palette) {
     val tileNumberLit = tileNumber.copy(color = c.accent)
     val tileSays = base.copy(color = c.muted, fontSize = 10.5.sp, lineHeight = 1.3.em)
     val heatSince = base.copy(color = c.muted2, fontSize = 11.5.sp)
+    val heatInARow = SpanStyle(color = c.accentDark, fontWeight = FontWeight.SemiBold)
     val heatSmall = base.copy(color = c.muted, fontSize = 9.5.sp)
     val heatWeekday = heatSmall.copy(textAlign = TextAlign.Center)
     val heatMonth = base.copy(color = c.muted, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)

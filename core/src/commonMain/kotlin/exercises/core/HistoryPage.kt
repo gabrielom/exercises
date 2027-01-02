@@ -42,6 +42,9 @@ object HistoryWords {
     /** What a screen reader is told for the button that a row shows when it is swiped aside. */
     const val SAY_DELETE = "Delete"
 
+    /** Behind their number, beside the heat map ([LogPage.inARow]). */
+    const val WEEKS_IN_A_ROW = "weeks in a row"
+
     // The sheet of an exercise ([ExerciseSheet]). Its sets stand on a line: "Logged 30 · 30 reps at 40 kg — 9:12, 9:19".
     const val LOGGED = "Logged "
     const val REPS = " reps"
@@ -90,6 +93,15 @@ class LogPage(
      */
     val weeks: List<HeatWeek>,
     val list: HistoryList,
+    /**
+     * "13 weeks in a row", for a place beside the heat map: weeks in which
+     * something was logged, without a gap up to this one or up to the last.
+     * Null for fewer than two, and nothing is ever said of a row that has
+     * ended. The classic app has no such line.
+     */
+    val inARow: String? = null,
+    /** The day that a link has just led to ([HistoryEngine.openAt]), for the screen to be scrolled to. Null on every other drawing. */
+    val goTo: String? = null,
 ) : HistoryPage {
     /** The first tile is on: the heat map counts weight changes, and so does the list. */
     val showsWeights: Boolean get() = list is WeightChanges

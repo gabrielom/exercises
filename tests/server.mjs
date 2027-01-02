@@ -13,6 +13,9 @@
 //   /__tamper?path=<end>   flip one byte in files whose path ends this way ("" to stop)
 //   /__drop?path=<end>     send half of such files and then cut the connection ("" to stop)
 //   /__refuse?path=<end>   answer requests for such files with 503 and nothing else ("" to stop)
+//   /__untyped?on=1        say of the newer kinds of file (.mjs, .wasm, .webmanifest, .webp, .otf) that
+//                          they are rows of bytes, as a host does that has never heard of them, and
+//                          forbid the browser to guess
 //   /__connect?to=<list>   name these addresses, beside its own, in what a page's policy lets it ask
 //                          ("connect-src"). Not in v2/, whose page has to be the one its release lists ("" to stop)
 //   /__log                 the requests since the last call, as JSON
@@ -30,7 +33,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 let root = path.resolve(process.argv[2] || path.join(here, '..'));
 let v2root = '';
 const port = Number(process.argv[3] || 8765);
-let dead = false, slow = 0, tamper = '', drop = '', refuse = '', connect = '';
+let dead = false, slow = 0, tamper = '', drop = '', refuse = '', connect = '', untyped = false;
 const log = [];
 // For a test that failed: what arrived last and when, whoever has read the log since.
 const recent = [];
@@ -44,6 +47,7 @@ const TYPES = {
   '.svg': 'image/svg+xml', '.map': 'application/json', '.txt': 'text/plain; charset=utf-8',
   '.ttf': 'font/ttf', '.otf': 'font/otf', '.woff2': 'font/woff2',
 };
+const NEWER = new Set(['.mjs', '.wasm', '.webmanifest', '.webp', '.otf']);
 const GZIP = new Set(['.html', '.js', '.mjs', '.css', '.json', '.webmanifest', '.wasm', '.svg', '.map', '.txt', '.otf', '.ttf']);
 const gz = new Map();
 
@@ -88,6 +92,7 @@ const server = http.createServer((req, res) => {
   if (u.pathname === '/__tamper') { tamper = q('path'); gz.clear(); res.end(tamper); return; }
   if (u.pathname === '/__drop') { drop = q('path'); res.end(drop); return; }
   if (u.pathname === '/__refuse') { refuse = q('path'); res.end(refuse); return; }
+  if (u.pathname === '/__untyped') { untyped = q('on') === '1'; res.end(String(untyped)); return; }
   if (u.pathname === '/__connect') { connect = q('to'); res.end(connect); return; }
   if (u.pathname === '/__log') { res.setHeader('content-type', 'application/json'); res.end(JSON.stringify(log.splice(0))); return; }
   if (dead) { log.push(seen({ path: u.pathname + u.search, method: req.method, status: 0 })); req.socket.destroy(); return; }
@@ -113,7 +118,8 @@ const server = http.createServer((req, res) => {
     if (err) { res.statusCode = 404; res.setHeader('content-type', 'text/html'); res.end('<h1>404</h1>'); return; }
     if (tamper && u.pathname.endsWith(tamper)) { buf = Buffer.from(buf); buf[buf.length >> 1] ^= 1; }
     const ext = path.extname(file);
-    res.setHeader('content-type', TYPES[ext] || 'application/octet-stream');
+    res.setHeader('content-type', (untyped && NEWER.has(ext) ? '' : TYPES[ext]) || 'application/octet-stream');
+    if (untyped) res.setHeader('x-content-type-options', 'nosniff');
     res.setHeader('cache-control', 'max-age=600');
     if (connect && ext === '.html' && base === root) {
       buf = Buffer.from(buf.toString('utf8').replace("connect-src 'self'", "connect-src 'self' " + connect));

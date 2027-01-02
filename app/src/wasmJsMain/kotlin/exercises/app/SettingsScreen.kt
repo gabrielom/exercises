@@ -62,6 +62,7 @@ internal fun SettingsScreen(session: Session, page: SettingsPage, look: Look, sa
     val about by settings.about.collectAsState()
     // It opens at its top each time.
     val place = remember { ScrollState(0) }
+    Scrolls(session.page, place)
     val foot = look.sizes.underContent + safeBottom
     Box(Modifier.fillMaxSize().verticalScroll(place), contentAlignment = Alignment.TopCenter) {
         val edge = look.sizes.edge
@@ -215,12 +216,19 @@ private fun Themes(chosen: String?, look: Look, onChoose: (String) -> Unit) {
 
 @Composable
 private fun AboutIt(settings: Settings, about: About, look: Look) {
+    // While the app looks for a newer build its line says one word, and keeps
+    // the room that it had: what stands below would go up for that moment
+    // otherwise, and come down again.
+    val lines = remember { intArrayOf(1) }
     Card(look) {
         Line(
             look, Among.FIRST, Modifier, sign = null,
             texts = {
                 BasicText(SettingsWords.VERSION + about.version, style = look.type.settingsVersion)
-                BasicText(about.says, style = look.type.settingsHelp)
+                BasicText(
+                    about.says, style = look.type.settingsHelp, minLines = if (about.looking) lines[0] else 1,
+                    onTextLayout = { if (!about.looking) lines[0] = it.lineCount },
+                )
             },
             end = {
                 Pill(if (about.ready) SettingsWords.UPDATE else SettingsWords.CHECK, look, if (about.ready) PillOn.LIT_LINE else PillOn.LINE, idle = about.looking) { settings.check() }

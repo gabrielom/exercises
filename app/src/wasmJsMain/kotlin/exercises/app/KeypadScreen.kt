@@ -45,7 +45,6 @@ import androidx.compose.ui.unit.dp
 import exercises.core.Keypad
 import exercises.core.KeypadState
 import exercises.core.KeypadWords
-import exercises.core.PlayerWords
 
 // The keypad for a weight that is typed in full: v2's own, where the classic
 // app has the browser ask (`prompt` in js/app.js). What it asks, what its
@@ -167,7 +166,7 @@ private fun Question(title: String, look: Look) {
 @Composable
 private fun Number(state: KeypadState, look: Look) {
     val c = look.c
-    val told = "${state.text} ${PlayerWords.KG}".trim()
+    val told = "${state.text} ${state.asked.unit}".trim()
     Row(
         Modifier
             .fillMaxWidth().height(NUMBER)
@@ -184,7 +183,7 @@ private fun Number(state: KeypadState, look: Look) {
             style = if (state.whole) look.type.keypadNumberWhole else look.type.keypadNumber, maxLines = 1,
         )
         if (!state.whole) Spacer(Modifier.padding(start = 3.dp).size(2.dp, 30.dp).background(c.accent))
-        BasicText(PlayerWords.KG, Modifier.padding(start = 7.dp), style = look.type.keypadUnit, maxLines = 1)
+        BasicText(state.asked.unit, Modifier.padding(start = 7.dp), style = look.type.keypadUnit, maxLines = 1)
     }
 }
 

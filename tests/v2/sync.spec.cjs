@@ -10,7 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { test, expect, REPO } = require('./support.cjs');
-const { quiet, tap, tab, button, ticks, awayAndBack, fingersOn } = require('./app.cjs');
+const { quiet, tap, tab, button, ticks, awayAndBack, fingersOn, wordsAt } = require('./app.cjs');
 const { nothingWentWrong } = require('./beside.cjs');
 const { bothSettings, NOW } = require('./settings.cjs');
 const { GITHUB, FILE, TOKEN, gitHubFor } = require('./github.cjs');
@@ -86,7 +86,7 @@ async function bothSyncing(fixtures, look = {}) {
 
 test('a token in the device\'s own field connects the app, and what comes of an attempt is said and drawn as in the classic app', async ({ context, page, server, seen, tmp }) => {
   test.setTimeout(300_000);
-  const { beside, gists, asked, alike, same, open, go, says, classicSays, field, type, connect, stored, wentWrong, itself, neverMeasured } = await bothSyncing({ context, page, server, seen, tmp });
+  const { beside, gists, asked, alike, same, open, go, says, classicSays, field, type, connect, stored, wentWrong, itself, neverMeasured, appTop } = await bothSyncing({ context, page, server, seen, tmp });
   await open();
   await alike('how to begin');
   await expect(field).toHaveAccessibleName('Setup code or ghp_… token');
@@ -135,6 +135,11 @@ test('a token in the device\'s own field connects the app, and what comes of an 
   await alike('the page of a device that is connected');
   expect((await stored()).map(({ token, gistId }) => [token, gistId]), 'each has kept the token and the name of the gist').toEqual([[TOKEN, GIST], [TOKEN, GIST]]);
   expect((await itself()).devices, 'itself and then the others, the one that was seen last before the rest. The two came at one moment and do not know of each other').toBe('Linux v2 · iPhone · iPad');
+  // When each of them was seen last, a mouse is told that rests on the names.
+  const names = beside.locator('.sync-devices'), seenLast = await names.getAttribute('title'), box = await names.boundingBox(), at = [box.x + box.width / 2, box.y + box.height / 2 + appTop];
+  expect(seenLast.split('\n')).toHaveLength(3);
+  await page.mouse.move(...at);
+  expect(await wordsAt(page, ...at)).toBe(seenLast.replace(/^Linux · /, 'Linux v2 · '));
   expect(neverMeasured().filter(name => /token|stands in|Connect|the dot|Synced|gist|the devices/i.test(name)), 'and everything on the card was measured').toEqual([]);
   await wentWrong('status of 401', 'ERR_INTERNET_DISCONNECTED');
 });
@@ -469,7 +474,7 @@ test('the field lies in the page as if it were drawn there: the wheel and a fing
   await field.fill('');
   await field.blur();
   await resize(390, Math.round(middle(await boxOf())[1] + foot) + appTop);
-  // In a window that has become lower the app keeps the row in sight that a mouse pressed last.
+  // Both pages from their top on.
   await push(-3000, [195, 60]);
   await standsAsTheirs('in another window as well');
   // The shadow around the bar falls on lines that stand a little higher here and there, and is left out.

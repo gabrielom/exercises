@@ -9,6 +9,8 @@ import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.util.fastAny
 
 /** Which things a grid or a list has on the screen, by what they are known by. */
@@ -54,7 +56,9 @@ private class ToldOnScreenNode(var onScreen: OnScreen, var key: String) : Modifi
 
     // What stands after this in the cell's own row of modifiers, and everything inside the cell, is left out while this is true.
     override val shouldClearDescendantSemantics: Boolean get() = !shows
-    override fun SemanticsPropertyReceiver.applySemantics() {}
+
+    // The words of a line that says nothing any more would stay in the page: Compose writes new words over old ones, and leaves the old ones alone where there are none.
+    override fun SemanticsPropertyReceiver.applySemantics() { if (!shows) text = AnnotatedString("") }
     override fun onAttach() = look()
     override fun onObservedReadsChanged() = look()
 

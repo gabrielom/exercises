@@ -117,7 +117,10 @@ const giveWords = () => {
 // All of that is for a screen with two pixels to a point or more. Where a
 // pixel is as large as a point, letters and lines are rounded to it, and the
 // limits are so many times as wide (`loose`).
-const FROM_THE_ONE_BEFORE = 1, AT_ITS_EDGE = 0.5, AT_ITS_MIDDLE = 1, HIGH = 1, WIDE = 1.25, AT_AN_EDGE = 3;
+//
+// What is v2's own is laid out in whole points, and both have it at one place
+// (`exact`).
+const EXACT = 0.6, FROM_THE_ONE_BEFORE = 1, AT_ITS_EDGE = 0.5, AT_ITS_MIDDLE = 1, HIGH = 1, WIDE = 1.25, AT_AN_EDGE = 3;
 function toldOtherwise(model, app, off = 2, high = null, loose = 1) {
   const line = thing => `${thing.role} "${thing.says}"${thing.chosen ? (thing.chosen === 'true' ? ', chosen' : ', not chosen') : ''}`;
   if (high !== null) {
@@ -137,9 +140,9 @@ function toldOtherwise(model, app, off = 2, high = null, loose = 1) {
     const lower = y + high / 2 - top - height / 2;
     if (thing.written !== undefined && thing.written !== app[at].written) wrong.push(`is written "${app[at].written}", in the classic app "${thing.written}"`);
     if (Math.abs(is - should) > most * loose) wrong.push(`its ${where} is ${r(is)} across, in the classic app ${r(should)}`);
-    if (Math.abs(lower) > off) wrong.push(`it stands ${r(y + high / 2)} down, in the classic app ${r(top + height / 2)}`);
+    if (Math.abs(lower) > (thing.exact && loose === 1 ? EXACT : off)) wrong.push(`it stands ${r(y + high / 2)} down, in the classic app ${r(top + height / 2)}`);
     // What floats, or stands at the foot of the screen, stands there by itself. What stands inside a thing is not what the next one follows.
-    if (before !== null && !thing.alone && Math.abs(lower - before) > FROM_THE_ONE_BEFORE * loose) wrong.push(`it stands ${r(Math.abs(lower - before))} too ${lower > before ? 'far from' : 'near to'} what is before it`);
+    if (before !== null && !thing.alone && Math.abs(lower - before) > (thing.exact ? EXACT : FROM_THE_ONE_BEFORE) * loose) wrong.push(`it stands ${r(Math.abs(lower - before))} too ${lower > before ? 'far from' : 'near to'} what is before it`);
     if (!thing.inside) before = lower;
     // Some texts have room of their own around them: one that wraps, and the words under a tile.
     if (!thing.roomy && Math.abs(wide - width) > WIDE * loose) wrong.push(`it is ${r(wide)} wide, in the classic app ${r(width)}`);
@@ -174,7 +177,6 @@ async function bothApps({ context, page, server, tmp }, { store: [store, holds],
   const { beside, appTop } = await classicBeside(context, page, server);
   if (dark) await beside.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await inTheAppsFont(beside, build);
-  await inTheAppsFont(page, build, '#app input');
   await beside.evaluate(giveWords);
   await stopTheClock(context, page);
   const go = ms => context.clock.runFor(ms), classicPage = () => beside.evaluate(read);

@@ -15,11 +15,14 @@ export function get(k, fallback = null) {
   }
 }
 
+// Says whether it went through: storage can be full.
 export function set(k, value) {
   try {
     localStorage.setItem(key(k), JSON.stringify(value));
+    return true;
   } catch (e) {
     console.warn('storage write failed', e);
+    return false;
   }
 }
 
@@ -212,12 +215,77 @@ export function exportData() {
   return JSON.stringify(data, null, 2);
 }
 
+// What a backup's parts look like. A file with a part that does not is refused
+// whole, before anything is written.
+const isObject = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isDay = d => typeof d === 'string' && /^\d{4}-\d\d-\d\d$/.test(d);
+const isRecord = e => isObject(e) && Number.isFinite(e.t) && isDay(e.d) && typeof e.ex === 'string';
+const SHAPES = {
+  prefs: v => isObject(v) && Object.values(v).every(isObject),
+  log: v => Array.isArray(v) && v.every(isRecord),
+  routine: isObject,
+  settings: isObject,
+  deleted: v => Array.isArray(v) && v.every(k => typeof k === 'string'),
+  wlog: v => Array.isArray(v) && v.every(isRecord),
+};
+
+// Adds a backup to what is here and returns how many sets that brought.
+//
+// It takes nothing away. A set that is here stays, also where the file says it
+// was deleted, and a set that was deleted here stays deleted. Of an exercise's
+// preferences, and of one day's weight changes, the newer ones count, as in a
+// sync, except that a deletion in the file leaves a change that is here alone.
+// The theme and the routine's place only fill a gap.
+//
+// To go back to exactly what a file holds, reset all data first.
 export function importData(json) {
   const data = JSON.parse(json);
   if (!data || data.app !== 'exercises') throw new Error('Not an Exercises backup file');
-  for (const k of BACKUP_KEYS) {
-    if (data[k] !== undefined && data[k] !== null) set(k, data[k]);
+  for (const [k, fits] of Object.entries(SHAPES)) {
+    if (data[k] !== undefined && data[k] !== null && !fits(data[k])) throw new Error('This backup file is damaged');
   }
+  const news = {};
+
+  const log = get('log', []), deleted = get('deleted', []);
+  const here = new Set(log.map(logKey)), gone = new Set(deleted), theirGone = new Set(data.deleted || []);
+  const added = [];
+  for (const e of data.log || []) {
+    const k = logKey(e);
+    if (here.has(k) || gone.has(k) || theirGone.has(k)) continue;
+    here.add(k);
+    added.push(e);
+  }
+  if (added.length) news.log = [...log, ...added].sort((a, b) => a.t - b.t);
+  const alsoGone = [...theirGone].filter(k => !gone.has(k) && !here.has(k));
+  if (alsoGone.length) news.deleted = [...deleted, ...alsoGone];
+
+  const changes = new Map(get('wlog', []).map(e => [weightKey(e), e]));
+  let newer = 0;
+  for (const e of data.wlog || []) {
+    const mine = changes.get(weightKey(e));
+    if (mine && !(e.t > (mine.t || 0) && (mine.deleted || !e.deleted))) continue;
+    changes.set(weightKey(e), e);
+    newer++;
+  }
+  if (newer) news.wlog = [...changes.values()].sort((a, b) => a.t - b.t);
+
+  const prefs = new Map(Object.entries(get('prefs', {})));
+  newer = 0;
+  for (const [id, p] of Object.entries(data.prefs || {})) {
+    const mine = prefs.get(id);
+    if (mine && !((p._ts || 0) > (mine._ts || 0))) continue;
+    prefs.set(id, p);
+    newer++;
+  }
+  if (newer) news.prefs = Object.fromEntries(prefs);
+
+  for (const k of ['routine', 'settings']) if (data[k] && get(k) === null) news[k] = data[k];
+
+  // Each is written even if one before it did not fit: another try adds what is still missing.
+  const stored = Object.entries(news).map(([k, v]) => set(k, v));
+  if (stored.length) dispatchEvent(new CustomEvent('exercises:changed'));
+  if (stored.includes(false)) throw new Error('No room left on this device');
+  return added.length;
 }
 
 export function resetAll() {

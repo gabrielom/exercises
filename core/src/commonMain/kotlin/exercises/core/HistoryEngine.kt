@@ -65,6 +65,12 @@ class HistoryEngine(
 
     private var view = View.LIST
     private var openDay: String? = null
+
+    /** The day that a link led to ([openAt]). It has a row for as long as the screen is there, however old it is. */
+    private var linked: String? = null
+
+    /** That day as well, until the screen has been drawn with it once. */
+    private var goTo: String? = null
     private var mounted = false
 
     private val shown = MutableStateFlow<HistoryPage?>(null)
@@ -100,6 +106,7 @@ class HistoryEngine(
         if (!mounted) {
             view = View.LIST
             openDay = null
+            linked = null
         }
         mounted = true
         draw()
@@ -126,6 +133,23 @@ class HistoryEngine(
         if (swipe.tap(HistoryTarget.Day(day))) return
         openDay = if (openDay == day) null else day
         draw()
+    }
+
+    /**
+     * A link to one day: the screen stands on its days with that one open,
+     * and the page says which it is, so that it can be scrolled to
+     * ([LogPage.goTo]). The classic app shows the last thirty days on which
+     * something was logged. An older one stands below them after this, until
+     * another screen comes on. A day without a set opens nothing.
+     */
+    internal fun openAt(day: String) {
+        if (!mounted || store.log().none { it is JsonObject && isOf(it, day) }) return
+        view = View.LIST
+        openDay = day
+        linked = day
+        goTo = day
+        draw()
+        goTo = null
     }
 
     /** A tap on the first tile: from the days to the weight changes, and back. */
@@ -221,7 +245,7 @@ class HistoryEngine(
             is HistoryTarget.WeightChange -> nameOf(target.exercise)
         }
         toast.say("Deleted · $what") {
-            if (weights) store.restoreWeightChanges(removed) else store.restoreEntries(removed)
+            if (weights) store.restoreWeightChanges(removed) else store.undelete(removed)
             redraw()
         }
     }
@@ -273,8 +297,17 @@ class HistoryEngine(
             since = days.lastOrNull()?.let { day -> written(Calendar.day(day)) { language.monthAndYear(it) } },
             // It goes back as far either way, so that it stays as it is when the tile is tapped.
             weeks = heatMap(if (weights) changed else sets, (if (byDay.isEmpty()) changed else sets).keys.min(), weights, now),
-            list = if (weights) WeightChanges(months(changes)) else RecentDays(days.take(MOST_DAYS).map { dayRow(it, byDay.getValue(it), log) }),
+            list = if (weights) WeightChanges(months(changes)) else RecentDays(recent(days).map { dayRow(it, byDay.getValue(it), log) }),
+            inARow = weeksInARow(byDay.keys, now).takeIf { it >= 2 }?.let { "$it ${HistoryWords.WEEKS_IN_A_ROW}" },
+            goTo = goTo,
         )
+    }
+
+    /** The days that have a row: the last thirty, and an older one that a link led to. */
+    private fun recent(days: List<String>): List<String> {
+        val last = days.take(MOST_DAYS)
+        val older = linked?.takeIf { it in days && it !in last }
+        return if (older == null) last else last + older
     }
 
     /**
@@ -289,6 +322,25 @@ class HistoryEngine(
         while (clock.localDay(at) in days) {
             n += 1
             at -= DAY
+        }
+        return n
+    }
+
+    /**
+     * Weeks without a gap, counted back from this one, or from the last one
+     * for as long as nothing is logged in this. They go from Monday to
+     * Sunday like the rows of the heat map, and by the calendar: a week has
+     * no hour that a change of the clocks could take away.
+     */
+    private fun weeksInARow(days: Set<String>, now: Long): Int {
+        fun week(day: String): Long? = Calendar.day(day)?.let { Calendar.weekOf(Calendar.dayOfDate(it.year.toLong(), it.month, it.day.toLong())) }
+        val trained = days.mapNotNullTo(HashSet(), ::week)
+        var at = week(clock.localDay(now)) ?: return 0
+        if (at !in trained) at -= 1
+        var n = 0
+        while (at in trained) {
+            n += 1
+            at -= 1
         }
         return n
     }
@@ -328,14 +380,10 @@ class HistoryEngine(
     }
 
     private fun dayRow(day: String, entries: List<JsonValue>, log: List<JsonValue>): DayRow {
-        val reps = total(entries.filter(::countsReps).map { Js.prop(it, "v") })
-        val volume = volume(entries)
         return DayRow(
             day = day,
             label = dayLabel(day),
-            meta = sets(entries.size) +
-                (if (Js.truthy(reps)) " · ${Js.str(reps)} reps" else "") +
-                (if (volume == 0.0 || volume.isNaN()) "" else " · ${language.number(volume)} kg"),
+            meta = Sets.line(entries, language),
             chips = chips(entries),
             open = if (openDay == day) sections(day, entries, log) else null,
         )
@@ -379,18 +427,18 @@ class HistoryEngine(
      */
     private fun exerciseRow(ids: Ids, day: String, sets: List<JsonValue>, ever: List<JsonValue>): ExerciseRow {
         val exercise = Js.prop(sets[0], "ex")
-        val reps = sets.filter(::countsReps).map { Js.num(Js.prop(it, "v")) }
-        val seconds = sets.filterNot(::countsReps).map { Js.num(Js.prop(it, "v")) }
+        val reps = sets.filter(Sets::countsReps).map { Js.num(Js.prop(it, "v")) }
+        val seconds = sets.filterNot(Sets::countsReps).map { Js.num(Js.prop(it, "v")) }
         val bars = yearOf(day, ever)
         // As high as its share of the heaviest of the six, and never so low that it is hard to see.
         val heaviest = bars.fold(1.0) { most, bar -> maxOf(most, bar.weight?.takeUnless { it.isNaN() } ?: 0.0) }
-        val weight = heaviestOf(sets)
+        val weight = Sets.heaviestOf(sets)
         return ExerciseRow(
             id = ids.of(HistoryTarget.OneExercise(day, Js.str(exercise))),
             day = day,
             exercise = Js.str(exercise),
             name = nameOf(exercise),
-            detail = sets(sets.size) +
+            detail = Sets.count(sets.size) +
                 (if (reps.isEmpty()) "" else " · ${range(reps) { Js.str(it) }} reps") +
                 (if (seconds.isEmpty()) "" else " · ${range(seconds) { Format.time(it) }}"),
             bars = bars.map { bar -> if (bar.weight == null) bar else bar.copy(height = Drawn.width(Js.max(12.0, Js.round(bar.weight / heaviest * 100)))) },
@@ -412,7 +460,7 @@ class HistoryEngine(
         for (on in sessions.keys.sorted()) {
             if (on > day) break
             val back = floor((last - Calendar.monthIndex(on)) / 2)
-            if (back in 0.0..5.0) weights[5 - back.toInt()] = heaviestOf(sessions.getValue(on))
+            if (back in 0.0..5.0) weights[5 - back.toInt()] = Sets.heaviestOf(sessions.getValue(on))
         }
         return List(6) { i ->
             val to = last - (5 - i) * 2
@@ -428,10 +476,10 @@ class HistoryEngine(
         val sets = ever.filter { isOf(it, day) }
         if (sets.isEmpty()) return null
         val ex = Catalog.byId(exercise)
-        val reps = sets.filter(::countsReps).map { Js.prop(it, "v") }
-        val seconds = sets.filterNot(::countsReps).map { Js.prop(it, "v") }
-        val volume = volume(sets)
-        val heaviest = heaviestOf(sets)
+        val reps = sets.filter(Sets::countsReps).map { Js.prop(it, "v") }
+        val seconds = sets.filterNot(Sets::countsReps).map { Js.prop(it, "v") }
+        val volume = Sets.volume(sets)
+        val heaviest = Sets.heaviestOf(sets)
         val weights = sets.map { Js.prop(it, "w") }.filter(Js::truthy).map { Js.num(it) }
         return ExerciseSheet(
             day = day,
@@ -442,7 +490,7 @@ class HistoryEngine(
             totals = listOfNotNull(
                 SheetTotal("${sets.size}×", "sets"),
                 // Added up as they are stored, like the reps of a day.
-                if (reps.isNotEmpty()) SheetTotal(Js.str(total(reps)), "reps") else SheetTotal(Format.time(total(seconds)), "time"),
+                if (reps.isNotEmpty()) SheetTotal(Js.str(Sets.total(reps)), "reps") else SheetTotal(Format.time(Sets.total(seconds)), "time"),
                 if (volume != 0.0 && !volume.isNaN()) SheetTotal(language.number(volume), "kg total")
                 else if (heaviest != 0.0 && !heaviest.isNaN()) SheetTotal(Js.str(heaviest), "kg")
                 else null,
@@ -550,8 +598,6 @@ class HistoryEngine(
 
     // ————— words —————
 
-    private fun sets(n: Int): String = if (n == 1) "1 set" else "$n sets"
-
     /** What one set was, for a row that has said how many there were: "30", or "28–30" where they differ. */
     private fun range(values: List<Double>, written: (Double) -> String): String {
         val low = values.reduce(Js::min)
@@ -597,21 +643,6 @@ class HistoryEngine(
     /** Was it logged on this day, and of this exercise? The day and the id are the text they are stored as. */
     private fun isOf(e: JsonValue, day: String, exercise: String? = null): Boolean =
         Js.strictEquals(Js.prop(e, "d"), day) && (exercise == null || Js.strictEquals(Js.prop(e, "ex"), exercise))
-
-    /** Reps or seconds added up as they are stored: a text among them is joined on. */
-    private fun total(values: List<JsonValue?>): JsonValue = values.fold<JsonValue?, JsonValue>(JsonNumber(0)) { sum, v -> Js.plus(sum, v) }
-
-    /** The weight that was moved: the reps of each set times what it weighed. A set that was held for a time adds nothing. */
-    private fun volume(sets: List<JsonValue>): Double =
-        sets.fold(0.0) { sum, e -> sum + (if (countsReps(e)) Js.num(Js.prop(e, "v")) * weightOf(e) else 0.0) }
-
-    private fun countsReps(e: JsonValue): Boolean = Js.strictEquals(Js.prop(e, "mode"), "reps")
-
-    /** The weight of a set as a number, 0 where it has none. */
-    private fun weightOf(e: JsonValue): Double = Js.prop(e, "w").let { if (Js.truthy(it)) Js.num(it) else 0.0 }
-
-    /** The most that some sets weighed, which is no number as soon as one of them weighs none. */
-    private fun heaviestOf(sets: List<JsonValue>): Double = sets.fold(0.0) { most, e -> Js.max(most, weightOf(e)) }
 
     // ————— the catalog —————
 

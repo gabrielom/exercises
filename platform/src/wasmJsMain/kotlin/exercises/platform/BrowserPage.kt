@@ -2,6 +2,7 @@
 
 package exercises.platform
 
+import exercises.core.KeyPress
 import kotlin.js.ExperimentalWasmJsInterop
 
 /**
@@ -57,22 +58,34 @@ object BrowserPage {
     /**
      * Calls [block] for every key of a keyboard that is pressed on the page,
      * with the browser's own name for the key ("Escape", "Enter", "Backspace",
-     * "5", ","), and again and again while the key is held down.
+     * "5", ","), and again and again while the key is held down, which each
+     * of those says of itself ([KeyPress.held]).
      *
      * The classic app listens on the window, and so does this: a key is heard
      * wherever on the page it was pressed. Compose hears a key only while its
      * own canvas has the keyboard, and a finger's tap does not give it that.
-     * Nothing is taken from the browser: what the key does there by itself,
-     * it still does.
+     * A click of the mouse does, and it leaves the keyboard with the button
+     * that was clicked: from then on Compose presses that button once more at
+     * every Space and Enter, and shows nobody that it will. So a key that is
+     * pressed on the canvas is offered to the app first. One that the app
+     * takes, Compose hears nothing of, not of its lift either. One that it
+     * does not take is Compose's as before.
      *
-     * `alone` says that the key is nobody else's. It was pressed without
-     * Ctrl, Alt or the command key, which make a shortcut of a key. Nothing
-     * on the page has said that it dealt with it. And no link, button or
-     * field has the keyboard: those act on a key by themselves. The classic
-     * app asks none of this of the one key it listens for, so a key is handed
-     * on either way and the core says what becomes of it.
+     * Where [block] says that the key was the app's, the browser does nothing
+     * of its own with it any more: the space bar scrolls no page, "/" and
+     * Ctrl with K open no search of the browser's, and an Escape that closes
+     * something in the app leaves Safari's window as large as it was. What
+     * the app does not take does what it always does.
+     *
+     * [KeyPress.alone] says that the key is nobody else's. It was pressed without
+     * Ctrl, Alt or the command key, which make a shortcut of a key. No link,
+     * button or field of the page has the keyboard: those act on a key by
+     * themselves. And nothing on the page has said that it dealt with it. The
+     * classic app asks none of this of the one key it listens for, so a key
+     * is handed on either way and the core says what becomes of it.
      */
-    fun onKeyDown(block: (key: String, alone: Boolean) -> Unit): Unit = jsOnKeyDown(block)
+    fun onKey(block: (KeyPress) -> Boolean): Unit =
+        jsOnKey { key, alone, command, held -> block(KeyPress(key, alone, command, held)) }
 
     /**
      * How many of the screen's own pixels make one CSS pixel: 2 or 3 on a
@@ -87,6 +100,18 @@ object BrowserPage {
      * time: the setting can change while the page is open.
      */
     fun reducedMotion(): Boolean = jsReducedMotion()
+
+    /**
+     * The words that the browser brings up beside a mouse that rests, and that
+     * it draws by itself, as it does for a `title` of the classic app. Null for
+     * none.
+     *
+     * All of the app is one canvas to a browser. It looks for such words after
+     * the page has heard of a move of the mouse, on what lies under the mouse
+     * and on everything around that. So whoever hears of the mouse says them
+     * at once, and they are kept where nothing lies outside of.
+     */
+    fun says(words: String?): Unit = jsSays(words ?: "")
 }
 
 /**
@@ -134,16 +159,55 @@ private fun jsSafeRight(): Int = js(
  * key: a browser that fills a field in by itself sends such a one. Where the
  * key was pressed is asked of the event's own path, which also sees into what
  * Compose keeps apart from the page for a screen reader.
+ *
+ * The command key or Ctrl makes a command of a key, and the two together make
+ * one of the system's: on a Mac they lock the screen and leave the full
+ * screen.
+ *
+ * There are two listeners, and a key is handed on by one of them. The first
+ * hears of a key on its way down to where it was pressed and looks for a
+ * canvas there, before that canvas has heard of the key. The second hears of
+ * every other key on its way back up, as the classic app does, when whatever
+ * it was pressed on has had its say.
+ *
+ * A key belongs to whoever took it as it went down, until it lifts. The app
+ * is told again and again of one that is held, and may have no more use for
+ * it: the Enter that closes the player is still down when the grid is all
+ * there is. Handed on from there, it would press what was clicked last on the
+ * grid, and an Escape would take Safari's window out of its full screen. So
+ * once the app has taken a key, the browser and the canvas get nothing of it
+ * before it goes down anew. It is known by its place on the keyboard, because
+ * its name changes when Shift is let go in between. A Mac does not tell of
+ * the lift of a key that is let go while the command key is down, and so it is
+ * not the lift that ends it but the next time that it goes down.
  */
-private fun jsOnKeyDown(block: (String, Boolean) -> Unit): Unit = js(
-    """void globalThis.addEventListener('keydown', e => {
-        if (!e || typeof e.key !== 'string' || !e.key) return;
-        const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-        const on = path.length ? path[0] : e.target;
-        const theirs = !!(on && typeof on.closest === 'function'
-            && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
-        block(e.key, !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs));
-    })"""
+private fun jsOnKey(block: (key: String, alone: Boolean, command: Boolean, held: Boolean) -> Boolean): Unit = js(
+    """void (() => {
+        const ours = new Set();
+        const where = e => {
+            const path = e && typeof e.composedPath === 'function' ? e.composedPath() : [];
+            return path.length ? path[0] : e && e.target;
+        };
+        const place = e => e.code || e.key;
+        const onCanvas = e => { const on = where(e); return !!on && on.tagName === 'CANVAS'; };
+        const taken = e => {
+            if (!e || typeof e.key !== 'string' || !e.key) return false;
+            const on = where(e);
+            const theirs = !!(on && typeof on.closest === 'function'
+                && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
+            const alone = !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs);
+            const command = e.ctrlKey !== e.metaKey && !(e.altKey || e.shiftKey || e.defaultPrevented);
+            const held = e.repeat === true;
+            if (!held) ours.delete(place(e));
+            if (block(e.key, alone, command, held)) ours.add(place(e));
+            if (!ours.has(place(e))) return false;
+            e.preventDefault();
+            return true;
+        };
+        globalThis.addEventListener('keydown', e => { if (onCanvas(e) && taken(e)) e.stopPropagation(); }, true);
+        globalThis.addEventListener('keyup', e => { if (e && ours.delete(place(e))) e.stopPropagation(); }, true);
+        globalThis.addEventListener('keydown', e => { if (!onCanvas(e)) taken(e); });
+    })()"""
 )
 
 internal fun jsInView(): Boolean = js("globalThis.document.visibilityState === 'visible'")
@@ -175,6 +239,15 @@ private fun jsPixelRatio(): Double = js(
     """(() => {
         const ratio = Number(globalThis.devicePixelRatio);
         return ratio > 0 ? ratio : 1;
+    })()"""
+)
+
+private fun jsSays(words: String): Unit = js(
+    """void (() => {
+        const page = globalThis.document.body;
+        if (page.title === words) return;
+        if (words) page.title = words;
+        else page.removeAttribute('title');
     })()"""
 )
 

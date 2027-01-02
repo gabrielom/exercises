@@ -36,7 +36,9 @@ const {
   onlyWhatShowsIsTold, linesOf, tileOf, classicTiles, leftOf, restingLeftOf, pixelsOf, drawn, LIGHT, DARK, near, rgb,
   pointsOf, isNear, classicWithTwoTicks, figureIn, awayAndBack, agree, classicData, lengthOf, classicBeside, inkOf,
   countKindsOfDrawing, kindsOfDrawing, apart, drawnFine, canvasSized, windowSized, hearsTouches, heard, fingersOn, classicColour, stopTheClock,
+  trailOf, watchTheTrail,
 } = require('./app.cjs');
+const { FIRST, dressed } = require('./today.cjs');
 
 test.use({ deviceScaleFactor: 2, viewport: { width: 390, height: 844 } });
 test.skip(({ browserName }) => browserName !== 'chromium', 'the real app is run in Chromium only');
@@ -191,7 +193,8 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   await expect(tab(page, 'Série H')).toHaveAttribute('aria-selected', 'true');
   await expect(page.getByRole('heading'), 'one sub-group alone has no heading').toHaveCount(0);
   const groupH = await settledTiles(page);
-  expect.soft(groupH[0][2] > shown[0][2] && groupH[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
+  const bars = await tab(page, 'Série H').boundingBox();
+  expect.soft(groupH[0][2] >= bars.y + bars.height && groupH[0][2] < top[0][2], 'and starts at its top: under the two bars, with no heading between').toBe(true);
   // The chosen filter is written bolder, so the words move by a pixel or two. Back at its start the bar would be 160 away.
   const keptAt = await restingLeftOf(page, 'Série H');
   expect.soft(Math.abs(keptAt - pushed), `the bar stays where it was pushed to (${pushed}, then ${keptAt})`).toBeLessThanOrEqual(8);
@@ -300,7 +303,7 @@ test('the real app installs, shows what the classic app holds, filters, ticks, c
   // tick's square is nearer to the light page or to the dark one.
   const emptyMark = async () => {
     const boxes = await page.getByRole('button', { name: /^Quick-log / }).evaluateAll(marks => marks.map(mark => mark.getBoundingClientRect()).map(box => ({ x: box.x, y: box.y })));
-    const box = boxes.find(({ y }) => y > 200 && y < page.viewportSize().height - 250);
+    const box = boxes.find(({ y }) => y > 200 && y < page.viewportSize().height - 200);
     if (!box) throw new Error('no tick of an exercise that is not logged in the middle of the screen');
     const picture = await drawn(page, { x: Math.round(box.x) + 9, y: Math.round(box.y) + 9, width: 26, height: 26 }), sum = [0, 0, 0];
     for (let y = 0; y < 26; y++) for (let x = 0; x < 26; x++) picture.at(x, y).forEach((v, i) => { sum[i] += v; });
@@ -411,6 +414,8 @@ test('the grid has two tiles to a row on a phone, four on a tablet and five in a
   const beside = await context.newPage();
   await beside.goto(server.classic + '?classic=1');
   await beside.waitForSelector('nav.tabbar');
+  // Above the tiles stands what is to be trained today, which the classic app has not (today.cjs).
+  await (await dressed(beside))({ plan: FIRST });
   const classicStands = () => beside.evaluate(() => {
     const ticks = [...document.querySelectorAll('.qlog')].map(tick => tick.getBoundingClientRect()), button = document.querySelector('nav.tabbar button').getBoundingClientRect();
     return { lefts: ticks.filter(tick => tick.top === ticks[0].top).map(tick => tick.left), top: ticks[0].top, tabsUnder: innerHeight - button.bottom, tabsHigh: button.height };
@@ -566,9 +571,15 @@ const classicPlayer = page => page.evaluate(() => {
   put('edit', q('.editbtn')); put('reps', q('.seg [data-mode="reps"]')); put('timer', q('.seg [data-mode="time"]'));
   put('less', q('.stepper button:first-child')); put('number', q('.stepper .val b')); put('label', q('.stepper .val span')); put('more', q('.stepper button:last-child'));
   put('clock', q('.p-clock')); put('done', q('.p-card > .donebtn')); put('next', q('.p-nextline'));
-  put('closingTitle', q('.p-done-screen h2')); put('closingLine', q('.p-done-screen p')); put('back', q('.p-done-screen .donebtn'));
+  put('closingTitle', q('.p-done-screen h2')); put('closingLine', q('.p-done-screen p')); put('closingSum', q('.p-done-screen .sum')); put('back', q('.p-done-screen .donebtn'));
   return found;
 });
+// The page after a list says in v2 besides what was done of it. Here that is one line, which is written into the classic app's page as high as the app has it. How it looks, and what else can stand there, is compared in today.spec.cjs.
+const saysWhatWasDone = (beside, line) => beside.evaluate(line => {
+  const sum = Object.assign(document.createElement('div'), { className: 'sum', textContent: line });
+  sum.style.cssText = 'font-size: 13px; line-height: 19px; margin-top: 4px';
+  document.querySelector('.p-done-screen').lastElementChild.before(sum);
+}, line);
 // The same of the app's player, by the same names, as a screen reader is told
 // it, from the top of the app's own box. The two lines under the name, the
 // Portuguese name and the hint, are looked for by the words that the classic
@@ -601,6 +612,7 @@ async function appPlayer(page, appTop, model) {
   else { await put('number', app.getByText(/^(\d+|\d+:\d\d)$/)); await put('label', app.getByText(/^(reps|timer)( · per side)?$/)); }
   await put('done', app.getByRole('button', { name: /^Done( early)?$/ })); await put('next', app.getByText(/^(Next · .*|Last one)$/));
   await put('closingTitle', app.getByRole('heading', { name: 'Done.', exact: true })); await put('closingLine', app.getByText(/ logged today/)); await put('back', button(app, 'Back to the list'));
+  if (found.closingTitle) await put('closingSum', app.getByText(/^\d+\ssets?(\s·.*)?$/));
   return found;
 }
 // Where the two players differ. A box that no font decides is compared whole:
@@ -622,13 +634,13 @@ async function appPlayer(page, appTop, model) {
 // each app's two are as far apart as its own number and words make them.
 const WHOLE = ['close', 'previous', 'figure', 'done', 'back'];
 const ROUND = ['lessWeight', 'moreWeight', 'fewerSets', 'moreSets'];
-const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'back'];
+const WORDS = ['count', 'name', 'pt', 'cue', 'kg', 'weight', 'sets', 'setsBetween', 'side', 'reps', 'timer', 'number', 'label', 'done', 'next', 'closingTitle', 'closingLine', 'closingSum', 'back'];
 const ROW = ['lessWeight', 'kg', 'weight', 'moreWeight', 'fewerSets', 'sets', 'setsBetween', 'moreSets', 'side', 'edit'];
 const BESIDE = ['less', 'more'];
 // What stands in the middle of the page in both apps, whatever the font makes
 // of its width: the count between the cross and the arrow, which keeps its
 // place when there is no arrow, and each line that is written in the middle.
-const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine'];
+const MIDDLE = ['count', 'name', 'pt', 'cue', 'next', 'closingTitle', 'closingLine', 'closingSum'];
 function differences(model, app) {
   const out = [], off = (a, b) => Math.abs(a - b) > 2, r = n => Math.round(n * 10) / 10;
   for (const name of [...new Set([...Object.keys(model), ...Object.keys(app)])]) {
@@ -865,6 +877,7 @@ test('a tap on a tile opens the player, which stands as the classic app\'s does 
   await marksAsClassic(page, beside, appTop, 'and all the marks of a short list are lit, as wide and as far apart as the classic app\'s');
   await onBoth(page, beside, '.p-card > .donebtn', page.getByRole('button', { name: /^Done( early)?$/ }));
   await expect(page.getByRole('heading', { name: 'Done.', exact: true }), 'after the last exercise of a list the player says that it is done').toHaveCount(1);
+  await saysWhatWasDone(beside, '3 sets');
   await stands('and that page stands as the classic app\'s, with its line of what was logged today');
   await shot('4-after-the-last');
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
@@ -905,6 +918,13 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   // a minute of countdown takes a few seconds, and what a page shows at a
   // given moment does not depend on how busy this machine is.
   await context.clock.install();
+  // And the page keeps a list of what it makes sound with.
+  await page.addInitScript(() => {
+    const Sound = globalThis.AudioContext;
+    globalThis.__sounds = [];
+    globalThis.AudioContext = class extends Sound { constructor(...how) { super(...how); globalThis.__sounds.push(this); } };
+  });
+  const sounds = () => page.evaluate(() => globalThis.__sounds.map(sound => sound.state));
   await page.goto(server.v2);
   await started(page);
   const { beside, appTop } = await classicBeside(context, page, server);
@@ -978,7 +998,12 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
 
   // ————— where nothing counts down, the next exercise slides in —————
   const first = (await settledTiles(page))[0][0];
+  // A browser lets a page start its sound inside a touch, and a countdown
+  // runs out by itself. So the tap that opens the player wakes the sound,
+  // before there is anything to chime.
+  expect(await sounds(), 'no sound before a tap').toEqual([]);
   await open(page, first);
+  await expect.poll(sounds, { message: 'the tap that opened the player has woken the sound' }).toEqual(['running']);
   await stop();
   const slid = await nameMoves(button(page, 'Done'));
   expect(slid.share, 'after Done on an exercise that is counted in reps the next one comes in from the side: this test can see a slide').toBeGreaterThan(0.02);
@@ -1025,12 +1050,12 @@ test('a countdown runs by the clock as the classic app\'s does: a tap holds it, 
   const running = await clocks();
   expect(running.app, 'a second later both show a second less').toBe(running.classic);
   expect(seconds(running.app)).toBe(seconds(begun.app) - 1);
-  // A browser lets a page start its sound inside a touch, and a countdown
-  // runs out by itself. So the tap that opened the player has woken the
-  // sound: the app looks once a second while something counts down, and
-  // what it saw is that sound runs before anything has chimed.
+  // The app looks at its sound once a second while something counts down,
+  // and notes what it saw: it runs, and all that has chimed is the note at
+  // each of the two Done.
   const woken = await page.evaluate(() => globalThis.__exv2.values.effects || {});
-  expect.soft([woken.sound, woken.chimes], 'the tap that opened the player has woken the sound, before anything chimed').toEqual(['running', 0]);
+  expect.soft([woken.sound, woken.chimes], 'sound runs while the countdown does, and has played the notes at Done and nothing else').toEqual(['running', 2]);
+  expect.soft(await sounds(), 'the one sound of the page').toEqual(['running']);
   // And at each of those looks it notes what the browser has answered to
   // the wish that the screen stay on: a test browser refuses, a phone holds
   // it, and neither says nothing while a countdown runs.
@@ -1232,6 +1257,7 @@ test('in a wide window the player is a card in the middle of the dimmed screen, 
   await open(page, last);
   await onBoth(page, beside, '.p-card > .donebtn', page.getByRole('button', { name: /^Done( early)?$/ }));
   await expect(page.getByRole('heading', { name: 'Done.', exact: true })).toHaveCount(1);
+  await saysWhatWasDone(beside, '3 sets');
   await stands('the page after the last exercise is a card as high as what it holds, as in the classic app');
   await info.attach('2-card-after-the-last', { body: await page.screenshot(), contentType: 'image/png' });
   await onBoth(page, beside, '.p-done-screen .donebtn', button(page, 'Back to the list'));
@@ -2632,32 +2658,6 @@ test.describe('on a touch screen', () => {
 });
 
 // ————— Back —————
-// The browser's trail as the page sees it: how deep the entry says it is that
-// the page stands on, which entry of the trail that is (Chromium lists them),
-// and each entry the page has made so far, with the event that the browser
-// was handing to the page at that moment.
-const trailOf = page => page.evaluate(() => {
-  const says = history.state, ours = says && typeof says === 'object' ? says.exv2 : null;
-  return { depth: ours ? ours.depth : 0, at: navigation.currentEntry.index, made: globalThis.__trail.made.slice() };
-});
-// The page's own code never sees the browser's trail without this: it is on
-// the page before any of it. An event is the one in hand from the moment the
-// window first hears of it until it has passed through the page, or until
-// the page's next turn where something on the way stops it.
-const watchTheTrail = page => page.addInitScript(() => {
-  const trail = globalThis.__trail = { made: [], during: null };
-  for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'keydown', 'keyup']) {
-    addEventListener(type, event => { trail.during = event.type; setTimeout(() => { if (trail.during === event.type) trail.during = null; }, 0); }, true);
-    addEventListener(type, event => { if (trail.during === event.type) trail.during = null; });
-  }
-  const push = History.prototype.pushState;
-  History.prototype.pushState = function (...given) {
-    const depth = given[0] && given[0].exv2 ? given[0].exv2.depth : null;
-    trail.made.push(`${depth} at a ${trail.during || 'moment of no event'}${navigator.userActivation.isActive ? '' : ', untouched'}`);
-    return push.apply(this, given);
-  };
-});
-
 test('the browser\'s Back takes away what lies on top, one thing at a time: the figure\'s screen and the player as their crosses do and the keypad as Cancel does, and what the app closes by itself leaves no entry behind', async ({ page, server, seen, tmp }) => {
   test.setTimeout(180_000);
   const real = realBuild(tmp);

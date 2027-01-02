@@ -11,6 +11,7 @@ hamstrings · front split · pancake & glutes) — built from the
 **Live:** https://gabrielom.github.io/exercises/ · **Plan:** [PLAN.html](https://gabrielom.github.io/exercises/PLAN.html)
 
 - All data stays on your device (`localStorage`), with JSON export/import backup.
+  An import adds to what is there and never takes anything away.
 - **Cross-device sync (optional):** History → Sync. Create a **classic** GitHub
   personal access token with only the `gist` scope and paste it once per device;
   the app stores your history in a private gist and union-merges on every sync
@@ -22,7 +23,7 @@ hamstrings · front split · pancake & glutes) — built from the
 ## Two versions: classic 1.99 and the v2 preview
 
 The app described above is the **classic** version. It used to count builds
-(v99); it is now **1.99**, build 100, and stays the app in daily use.
+(v99); it is now **1.99**, build 101, and stays the app in daily use.
 
 **v2** is a rewrite in Kotlin Multiplatform and WebAssembly, built milestone by
 milestone from the roadmap. It lives beside the classic app at
@@ -50,6 +51,21 @@ Rules for changing either version are in [`CLAUDE.md`](CLAUDE.md).
 
 Repo **Settings → Pages → Build and deployment → Source: Deploy from a branch → `main` / `(root)` → Save**.
 The site appears at `https://gabrielom.github.io/exercises/` a minute later.
+
+## Run it from anywhere
+
+The site is a folder of plain files and needs no particular host. A release is
+that folder as one zip, with the classic app and v2 in it. Unpacked, it runs on
+a computer with no internet at all:
+
+```
+python3 -m http.server 8000        # in the folder, then open http://localhost:8000
+```
+
+`node tools/release.mjs` makes one, and so does a tag on GitHub. Beside the zip
+there are the same folder as one IPFS file, whose address says whether a copy
+is the real one, the source with its history, and the hashes of all three. More
+in [`docs/rewrite/M8.md`](docs/rewrite/M8.md).
 
 ## Exercise figures (Gemini "Nano Banana")
 
@@ -109,6 +125,9 @@ tools/diff-gen.mjs    v2: generates the cases the core is tested with, from the 
 v2/                   v2 as served. Generated: never edit it by hand
 tests/                browser tests (Playwright) and a server that behaves like Pages
 docs/rewrite/         what each milestone of the rewrite found
+tools/release.mjs     both: makes a release, the site as a zip and an IPFS file, and the source
+tools/cid.mjs         the address of a file or a folder on IPFS, and what is in a CAR file
+THIRD-PARTY.txt       v2: whose work it is built with, and their licences
 ```
 
 ## Reference

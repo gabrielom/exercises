@@ -18,7 +18,7 @@ const http = require('node:http');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test: base, expect, REPO, until, settled } = require('./support.cjs');
-const { SKIP, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
+const { SKIP, open, run, toldSoon, probeApp, loaded, mayAsk } = require('./probe.cjs');
 const { ALLOWED, FILE, TOKEN, GITHUB, gitHubFor, shellThatMayAsk } = require('./github.cjs');
 
 const test = base.extend({
@@ -67,9 +67,6 @@ function classicAsking(hub) {
     return { gh, whole: file => ${whole} };
   })();`;
 }
-
-// What the probe's page may ask beside its own address, until the next test begins.
-const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
 
 const mayBeAsked = async (page, ...addresses) => { const said = []; for (const address of addresses) said.push(await run(page, 'network.mayAsk', address)); return said; };
 const send = (page, request, breaking = '') => run(page, 'network.send', JSON.stringify(request), breaking);
@@ -475,8 +472,10 @@ test.describe('the network', () => {
     expect(await run(v2, 'app.sync'), 'the classic app does not sync yet').toBe('nothing is offered');
 
     await inClassic('connect', TOKEN);
-    const theirs = () => v2.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('exercises.'))));
-    const before = await theirs();
+    const theirs = page => page.evaluate(() => Object.fromEntries(Object.entries(localStorage).filter(([k]) => k.startsWith('exercises.'))));
+    const before = await theirs(one.page);
+    // WebKit's pages live in processes of their own, and what one has stored reaches the other a moment later.
+    await expect.poll(() => theirs(v2), { message: 'the other page has all that the classic app has written' }).toEqual(before);
     one.asked();
     await run(v2, 'app.start');
     expect(await run(v2, 'app.sync')).toBe('the classic app\'s is offered');
@@ -486,7 +485,7 @@ test.describe('the network', () => {
     expect(one.asked()).toEqual(['GET /gists/made1', 'PATCH /gists/made1']);
     const [name] = (await inClassic('devices'))[0];
     expect(await run(v2, 'app.sync'), 'one that can be told from the other').toBe(`${name} v2, ${name}`);
-    expect(await theirs(), 'nothing of the classic app\'s was written').toEqual(before);
+    expect(await theirs(v2), 'nothing of the classic app\'s was written').toEqual(before);
     // And to the classic app it is one device more.
     expect(await inClassic('now')).toEqual({ pulled: 0 });
     expect(await inClassic('devices')).toEqual([[name, true], [`${name} v2`, false]]);

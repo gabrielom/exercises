@@ -90,10 +90,13 @@ const dress = ({ noSync, rows, styles, looks }) => {
       }
     }
     const texts = (title, help) => element('span', { className: 'set-text' }, element('b', {}, ...title), element('small', { textContent: help }));
+    // While v2 looks for a newer build its line says one word, and keeps the room that it had.
+    const high = its.idle && about.querySelector('.tnum') ? about.querySelector('small').getBoundingClientRect().height : 0;
     about.replaceChildren(
       element('div', { className: 'set-row static' }, texts(['Version ', element('span', { className: 'tnum', textContent: its.version })], its.says), element('button', { className: 'ghostpill' + (its.pill === 'Update' ? ' accent' : ''), textContent: its.pill, disabled: its.idle })),
       ...rows.map(({ title, help, sign, turns }) => element('button', { className: 'set-row' }, element('span', { className: 'set-ico', innerHTML: sign }), texts([title], help), ...(turns ? [element('span', { className: 'turn' + (its.first ? ' on' : '') }, element('i'))] : []))),
     );
+    about.querySelector('small').style.minHeight = high + 'px';
     document.querySelector('.asked')?.remove();
     if (!its.asked) return;
     const [first, ...more] = its.asked.says, answers = its.asked.answers.map(words => element('button', { className: looks[words] ?? '', textContent: words }));
@@ -204,6 +207,8 @@ const settingsPage = () => {
       if (pill) {
         tell(title, 'text', 'left');
         tell(help, 'text', 'left', { roomy: true, parts: true });
+        // Its line can have more room than its words need (`dress`).
+        told.at(-1).box = boxOf(help);
         tell(pill, 'button', 'middle');
         Object.assign(things.at(-1), { corners: true, round: 999, lines: linesOf(pill) });
         write('the word on ' + pill.textContent, pill, { beside: [things.at(-1).name] });

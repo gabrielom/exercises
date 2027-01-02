@@ -19,8 +19,10 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.em
 import org.jetbrains.skia.Data
+import org.jetbrains.skia.Font
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.Typeface
+import org.jetbrains.skia.impl.use
 
 // The app draws its text with the font it brings along (shell/fonts/), and
 // asks the device for no other: a font to fall back on is megabytes, from an
@@ -58,6 +60,21 @@ internal object Letters {
     }
 
     fun has(letter: Char): Boolean = fonts.isNotEmpty() && fonts.all { it.getUTF32Glyph(letter.code).toInt() != 0 }
+
+    /**
+     * How far within its room a word in the heavier letters begins, and how
+     * far before the end of it the last letter stops, in parts of the letters'
+     * size. Every letter has a little room of its own at either side, and not
+     * as much of it here as there.
+     */
+    fun freeBeside(word: String): Pair<Float, Float> {
+        if (fonts.isEmpty() || word.isEmpty()) return 0f to 0f
+        return Font(fonts.last(), 1000f).use { font ->
+            val letters = font.getStringGlyphs(word).let { shortArrayOf(it.first(), it.last()) }
+            val (first, last) = font.getBounds(letters)
+            first.left.coerceAtLeast(0f) / 1000 to (font.getWidths(letters)[1] - last.right).coerceAtLeast(0f) / 1000
+        }
+    }
 }
 
 /** The first `Char` of each character that is drawn: a text that holds none of these is written as it is. */

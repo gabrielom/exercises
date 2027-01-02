@@ -1,7 +1,6 @@
 package exercises.app
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -27,6 +26,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -58,6 +58,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -80,6 +81,7 @@ import exercises.core.Way
 import exercises.core.WeightBar
 import exercises.core.WeightChanges
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 // The History screen: what was logged as three numbers, as a calendar, and day
@@ -98,7 +100,6 @@ private val ROUND = 14.dp
 /** Where the row's delete button shows, and how long a row that was let go is on its way: the classic app's `.18s ease`. */
 private val BIN = Swipe.OPEN.dp
 private const val GLIDE_MS = 180
-private val Ease = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f)
 
 /**
  * @param showing the page as the core publishes it, null while another screen shows
@@ -113,6 +114,7 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
         SettingsScreen(session, page, look, safeBottom) { history.closeSettings() }
         return
     }
+    Scrolls(session.page, place)
     val swipe = history.swipe
     val aside = swipe.state.collectAsState()
     val lines = remember(page) { linesOf(page) }
@@ -126,6 +128,13 @@ internal fun HistoryScreen(session: Session, showing: State<HistoryPage?>, look:
     // A row that lies aside goes back when the page is scrolled.
     LaunchedEffect(place) {
         snapshotFlow { GridPlace(place.firstVisibleItemIndex, place.firstVisibleItemScrollOffset) }.collect { swipe.scrolled() }
+    }
+
+    // A link has led to a day: its row stands at the top of the screen, before the first frame with it. The page says so once.
+    DisposableEffect(page) {
+        val at = (page as? LogPage)?.goTo?.let { day -> keyOf(RowId(HistoryTarget.Day(day))) }?.let { key -> lines.indexOfFirst { it.key == key } } ?: -1
+        if (at >= 0) place.requestScrollToItem(at)
+        onDispose { }
     }
 
     // The tapped day stays where it is under the finger, also when a day above it closes.
@@ -593,22 +602,37 @@ private fun ExerciseOfDay(row: ExerciseRow, look: Look, onTap: () -> Unit) {
             Words(row.name, look.type.rowName)
             BasicText(row.detail, style = look.type.rowDetail)
         }
-        Spacer(Modifier.size(39.dp, 22.dp).drawBehind { drawYear(row.bars, c) })
+        Spacer(Modifier.size(39.dp, YEAR_HIGH).saysToAMouse { barAt(it, row.bars)?.title }.drawBehind { drawYear(row.bars, c) })
         Box(Modifier.widthIn(min = 74.dp), contentAlignment = Alignment.CenterEnd) {
             row.weight?.let { BasicText(it, style = look.type.rowWeight, maxLines = 1) }
         }
     }
 }
 
+private val YEAR_HIGH = 22.dp
+private val THIN_BAR = 4.dp
+private val FROM_BAR_TO_BAR = 7.dp
+
 /** Six bars of two months each, the newest at the end in the full colour. Two months without the exercise keep their place with a short pale stub. */
 private fun DrawScope.drawYear(bars: List<WeightBar>, c: Palette) {
-    val wide = 4.dp.toPx().roundToInt().toFloat()
+    val wide = THIN_BAR.toPx().roundToInt().toFloat()
     bars.forEachIndexed { at, bar ->
-        val height = if (bar.weight == null) 3.dp.toPx() else size.height * ((bar.height ?: 0.0) / 100).toFloat()
-        val top = (size.height - height).roundToInt().toFloat()
+        val top = topOf(bar)
         val color = if (bar.weight == null) c.track else if (at == bars.lastIndex) c.accent else c.heat2
-        if (top < size.height) drawField(color, 2.dp.toPx(), Offset((at * 7).dp.toPx().roundToInt().toFloat(), top), Size(wide, size.height - top))
+        if (top < size.height) drawField(color, 2.dp.toPx(), Offset((FROM_BAR_TO_BAR * at).toPx().roundToInt().toFloat(), top), Size(wide, size.height - top))
     }
+}
+
+private fun Density.topOf(bar: WeightBar): Float {
+    val high = YEAR_HIGH.roundToPx().toFloat()
+    val height = if (bar.weight == null) 3.dp.toPx() else high * ((bar.height ?: 0.0) / 100).toFloat()
+    return (high - height).roundToInt().toFloat()
+}
+
+/** The bar that is drawn there. Between two of them and over a low one is none. */
+private fun Density.barAt(place: Offset, bars: List<WeightBar>): WeightBar? {
+    val at = floor(place.x / FROM_BAR_TO_BAR.toPx()).toInt()
+    return bars.getOrNull(at)?.takeIf { place.x < (FROM_BAR_TO_BAR * at + THIN_BAR).toPx() && place.y >= topOf(it) }
 }
 
 // ————— the weight changes —————

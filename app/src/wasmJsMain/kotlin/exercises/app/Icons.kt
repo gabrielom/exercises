@@ -76,6 +76,10 @@ internal object Icons {
     val refresh = Icon("M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5")
     val copy = Icon(box(9f, 9f, 11f, 11f, 2f) + "M6 15H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v1")
 
+    // The list to find things in, which the classic app has not: a magnifying glass, and what stands on the key that goes to the chosen line.
+    val find = Icon(circle(10.5f, 10.5f, 6.5f) + "M15.3 15.3L20.5 20.5")
+    val enter = Icon("M20 5v6a3 3 0 0 1-3 3H4.5M9 9.5L4.5 14 9 18.5")
+
     /** The keypad's key that erases: a key with a point to the left and a cross on it. The classic app has none. */
     val erase = Icon("M9.2 5H19a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H9.2a2 2 0 0 1-1.5-.7L2.5 12l5.2-6.3A2 2 0 0 1 9.2 5zM11.5 9.5l5 5M16.5 9.5l-5 5")
 

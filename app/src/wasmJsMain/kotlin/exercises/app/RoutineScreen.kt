@@ -73,6 +73,7 @@ internal fun RoutineScreen(session: Session, showing: State<RoutinePage?>, look:
     val page = showing.value ?: return
     // The bar at the foot floats over the page, which ends that much higher.
     val under = look.sizes.underContent + safeBottom
+    Scrolls(session.page, session.routinePlace)
     // One place for the three pages, as the classic app's window has one: a page
     // that is lower than the one before it pulls the place up with it.
     Column(Modifier.fillMaxSize().verticalScroll(session.routinePlace), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -151,18 +152,6 @@ private fun Cycle(page: OverviewPage, look: Look) {
             },
         )
     }
-}
-
-/**
- * A bar with round ends, and what is filled of it.
- *
- * @param filled from 0 to 1
- * @param radius of its corners, which are no rounder than the bar and its filling have the room for, as in CSS
- */
-private fun DrawScope.drawBar(filled: Double, c: Palette, radius: Float, topLeft: Offset = Offset.Zero, size: Size = this.size) {
-    drawField(c.track, radius, topLeft, size)
-    val width = size.width * filled.toFloat()
-    if (width > 0f) drawField(c.accent, radius, topLeft, Size(width, size.height))
 }
 
 /** One série: what it is, how far it is, and the button that starts it, carries it on or does it once more. */

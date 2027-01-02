@@ -49,4 +49,7 @@ async function loaded(page, label) {
   await until(page, label => !!globalThis.__probe && globalThis.__probe.label === label, label);
 }
 
-module.exports = { SKIP, address, open, run, atOnce, toldSoon, probeApp, loaded };
+// What the probe's page may ask beside its own address, until the next test begins.
+const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
+
+module.exports = { SKIP, address, open, run, atOnce, toldSoon, probeApp, loaded, mayAsk };

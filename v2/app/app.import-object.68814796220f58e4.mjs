@@ -227,14 +227,14 @@ const js_code = {
     'exercises.platform.jsTime' : (ctx) => (() => {
             try { const t = ctx.currentTime; return typeof t === 'number' && t >= 0 ? t : -1; } catch (e) { return -1; }
         })(),
-    'exercises.platform.jsTone' : (ctx, hertz, seconds, at) => (() => {
+    'exercises.platform.jsTone' : (ctx, hertz, seconds, peak, at) => (() => {
             try {
                 const osc = ctx.createOscillator();
                 const gain = ctx.createGain();
                 osc.frequency.value = hertz;
                 osc.type = 'sine';
                 gain.gain.setValueAtTime(0.0001, at);
-                gain.gain.exponentialRampToValueAtTime(0.18, at + 0.02);
+                gain.gain.exponentialRampToValueAtTime(peak, at + 0.02);
                 gain.gain.exponentialRampToValueAtTime(0.0001, at + seconds);
                 osc.connect(gain).connect(ctx.destination);
                 osc.start(at);
@@ -278,6 +278,12 @@ const js_code = {
                 if (globalThis.navigator.vibrate) globalThis.navigator.vibrate(pattern.split(',').map(Number));
             } catch (e) { /* not allowed here */ }
         })(),
+    'exercises.platform.jsPlace' : (element, left, top, width, height, holes) => void Object.assign(element.style, {
+            left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px', visibility: 'visible',
+            clipPath: holes ? 'path(evenodd, "M0 0H' + width + 'V' + height + 'H0Z' + holes + '")' : 'none',
+        }),
+    'exercises.platform.jsHide' : (element) => { element.style.visibility = 'hidden'; element.blur(); },
+    'exercises.platform.jsRemove' : (element) => void element.leave(),
     'exercises.platform.jsLay' : (within, kind, style) => (() => {
             const document = globalThis.document, element = document.createElement(kind), fingers = new Map();
             element.style.cssText = 'position:absolute;left:0;top:0;box-sizing:border-box;margin:0;border:0;padding:0;background:none;color:inherit;touch-action:none;visibility:hidden;' + style;
@@ -313,14 +319,32 @@ const js_code = {
             document.getElementById(within).append(element);
             return element;
         })(),
-    'exercises.platform.jsMakeField' : (field, name, type, onText, onKeyboard) => {
-            Object.assign(field, { type, autocomplete: 'off', spellcheck: false });
+    'exercises.platform.jsMakeField' : (field, name, type, onText, onKeyboard, onKey) => {
+            Object.assign(field, { type, autocomplete: 'off', spellcheck: false, autocapitalize: 'off' });
+            field.setAttribute('autocorrect', 'off');
             field.setAttribute('aria-label', name);
             field.addEventListener('input', () => { onText(); });
             field.addEventListener('focus', () => { onKeyboard(true); });
             field.addEventListener('blur', () => { onKeyboard(false); });
+            field.addEventListener('keydown', e => {
+                if (!e.key || e.isComposing || e.keyCode === 229 || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+                if (onKey(e.key, e.repeat === true)) e.preventDefault();
+            });
         },
+    'exercises.platform.__convertKotlinClosureToJsClosure_2' : (f, trampoline) => getCachedJsObject(f, (p0, p1) => trampoline(f, p0, p1)),
+    'exercises.platform.jsWriteIn' : (element, file) => (() => {
+            const { document, FontFace } = globalThis, family = 'exv2';
+            if (!file || !FontFace) return;
+            if (![...document.fonts].some(font => font.family.replace(/["']/g, '') === family)) {
+                const font = new FontFace(family, 'url("' + file + '")');
+                document.fonts.add(font);
+                font.load().catch(() => {});
+            }
+            element.style.fontFamily = family + ',' + globalThis.getComputedStyle(element.parentElement).fontFamily;
+        })(),
     'exercises.platform.jsText' : (field) => field.value,
+    'exercises.platform.jsSetText' : (field, text) => { field.value = text; field.setSelectionRange(text.length, text.length); },
+    'exercises.platform.jsFocus' : (field) => field.focus({ preventScroll: true }),
     'exercises.platform.jsWrite' : (element, text) => void (element.textContent = text),
     'exercises.platform.jsHeightAt' : (element, width) => (() => {
             const had = element.style.cssText;
@@ -329,12 +353,6 @@ const js_code = {
             element.style.cssText = had;
             return height;
         })(),
-    'exercises.platform.jsPlace' : (element, left, top, width, height, holes) => void Object.assign(element.style, {
-            left: left + 'px', top: top + 'px', width: width + 'px', height: height + 'px', visibility: 'visible',
-            clipPath: holes ? 'path(evenodd, "M0 0H' + width + 'V' + height + 'H0Z' + holes + '")' : 'none',
-        }),
-    'exercises.platform.jsHide' : (element) => { element.style.visibility = 'hidden'; element.blur(); },
-    'exercises.platform.jsRemove' : (element) => void element.leave(),
     'exercises.platform.jsDepth' : (deepest) => (() => {
             try {
                 const says = globalThis.history.state;
@@ -416,6 +434,17 @@ const js_code = {
             d.setUTCFullYear(year, month - 1, day);
             return writers[how].format(d);
         })(),
+    'exercises.platform.jsOnLink' : (follow) => (() => {
+            const look = () => {
+                const link = globalThis.location.hash.slice(1);
+                if (!link || !follow(link)) return;
+                try {
+                    globalThis.history.replaceState(globalThis.history.state, '', globalThis.location.pathname + globalThis.location.search);
+                } catch (e) { /* a browser that refuses leaves the link where it is */ }
+            };
+            globalThis.addEventListener('hashchange', look);
+            look();
+        })(),
     'exercises.platform.jsMayAsk' : (address) => (() => {
             const policy = globalThis.document.querySelector('meta[http-equiv="Content-Security-Policy"]');
             const asked = /(?:^|;)\s*connect-src\s([^;]*)/.exec(policy ? policy.content : '');
@@ -444,7 +473,6 @@ const js_code = {
             clearTimeout(limit);
             answered(status, text);
         })(),
-    'exercises.platform.__convertKotlinClosureToJsClosure_2' : (f, trampoline) => getCachedJsObject(f, (p0, p1) => trampoline(f, p0, p1)),
     'exercises.platform.jsInView' : () => globalThis.document.visibilityState === 'visible',
     'exercises.platform.jsOnAway' : (block) => (() => {
             globalThis.document.addEventListener('visibilitychange', () => {
@@ -473,14 +501,33 @@ const js_code = {
             probe.remove();
             return width | 0;
         })(),
-    'exercises.platform.jsOnKeyDown' : (block) => void globalThis.addEventListener('keydown', e => {
-            if (!e || typeof e.key !== 'string' || !e.key) return;
-            const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
-            const on = path.length ? path[0] : e.target;
-            const theirs = !!(on && typeof on.closest === 'function'
-                && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
-            block(e.key, !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs));
-        }),
+    'exercises.platform.jsOnKey' : (block) => void (() => {
+            const ours = new Set();
+            const where = e => {
+                const path = e && typeof e.composedPath === 'function' ? e.composedPath() : [];
+                return path.length ? path[0] : e && e.target;
+            };
+            const place = e => e.code || e.key;
+            const onCanvas = e => { const on = where(e); return !!on && on.tagName === 'CANVAS'; };
+            const taken = e => {
+                if (!e || typeof e.key !== 'string' || !e.key) return false;
+                const on = where(e);
+                const theirs = !!(on && typeof on.closest === 'function'
+                    && on.closest('a[href],button,input,select,textarea,summary,[contenteditable]:not([contenteditable="false"])'));
+                const alone = !(e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented || theirs);
+                const command = e.ctrlKey !== e.metaKey && !(e.altKey || e.shiftKey || e.defaultPrevented);
+                const held = e.repeat === true;
+                if (!held) ours.delete(place(e));
+                if (block(e.key, alone, command, held)) ours.add(place(e));
+                if (!ours.has(place(e))) return false;
+                e.preventDefault();
+                return true;
+            };
+            globalThis.addEventListener('keydown', e => { if (onCanvas(e) && taken(e)) e.stopPropagation(); }, true);
+            globalThis.addEventListener('keyup', e => { if (e && ours.delete(place(e))) e.stopPropagation(); }, true);
+            globalThis.addEventListener('keydown', e => { if (!onCanvas(e)) taken(e); });
+        })(),
+    'exercises.platform.__convertKotlinClosureToJsClosure_4' : (f, trampoline) => getCachedJsObject(f, (p0, p1, p2, p3) => trampoline(f, p0, p1, p2, p3)),
     'exercises.platform.jsPixelRatio' : () => (() => {
             const ratio = Number(globalThis.devicePixelRatio);
             return ratio > 0 ? ratio : 1;
@@ -491,6 +538,12 @@ const js_code = {
             } catch (e) {
                 return false;
             }
+        })(),
+    'exercises.platform.jsSays' : (words) => void (() => {
+            const page = globalThis.document.body;
+            if (page.title === words) return;
+            if (words) page.title = words;
+            else page.removeAttribute('title');
         })(),
     'exercises.platform.jsRead' : (key) => (() => {
             try {

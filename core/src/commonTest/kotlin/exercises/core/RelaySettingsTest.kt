@@ -398,7 +398,12 @@ class RelaySettingsTest {
         assertEquals(calls, net[RelaySync.PROPOSED[0]].calls, "nobody was asked before the tap")
         phone.on.copyBrought()
         assertEquals(link, phone.clipboard.holds)
-        assertEquals(listOf("Setup code copied — paste it on the other device"), phone.take())
+        assertEquals(listOf("Setup code copied — paste it into the Home Screen app"), phone.take())
+        // The same link once more: the field is to have its code again, whatever was typed in it since.
+        assertEquals(1, phone.setup.links)
+        assertTrue(phone.app.places.follow("#$link"))
+        assertEquals(link, phone.setup.brought)
+        assertEquals(2, phone.setup.links)
         phone.app.settings.connect(phone.setup.brought!!)
         net.arriveAll()
         assertEquals(listOf("push-up"), exercises(phone.app.store))

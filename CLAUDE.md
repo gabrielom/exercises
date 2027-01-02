@@ -658,7 +658,7 @@ Nineteen more, learned in milestone 4:
   looked into before a step is written for it: it can be what the app does
   already.
 
-Thirty-three more, learned in milestone 5:
+Thirty-four more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -816,13 +816,17 @@ Thirty-three more, learned in milestone 5:
 - Weeks of training are played through on three devices that share a gist:
   many in the core's tests (`Weeks.kt`), and some in a browser with the classic
   app itself (`tests/v2/weeks.spec.cjs`). Beside them a book is kept by rules of
-  its own. A change to what is merged, to when a sync begins, to an Undo or to
-  what the preview takes in, gives back or leaves out goes through a few
-  hundred rounds (`-Pexercises.weeks=300`) and a dozen in a browser
-  (`EXV2_WEEKS`) before it is pushed. Where a round stops, play it with every
-  step in words (`-Pexercises.weeks.seed`, `EXV2_WEEKS_TELL`) and find out
-  whether the app, the book or the step is wrong, before any of them is
-  changed.
+  its own, and one day v2 takes the classic app's place on each of them. A
+  change to what is merged, to when a sync begins, to an Undo, to what the
+  preview takes in, gives back or leaves out or to what is taken over at the
+  switch goes through a few hundred rounds (`-Pexercises.weeks=300`) and a
+  dozen in a browser (`EXV2_WEEKS`) before it is pushed. Where a round stops,
+  play it with every step in words (`-Pexercises.weeks.seed`,
+  `EXV2_WEEKS_TELL`) and find out whether the app, the book or the step is
+  wrong, before any of them is changed.
+- A test that answers in the place of another address closes its pages before
+  it stops answering. A request that still waits goes out otherwise, to GitHub
+  or to whomever it was meant for.
 - The preview is a device of its own in the list that the gist keeps, named
   beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
   the cutover that name goes.

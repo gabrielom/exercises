@@ -3,12 +3,15 @@
 //
 // Each device is a browser with two pages in it: the classic app, used by its
 // own buttons, and beside it v2's preview (the app without its screens, in the
-// platform module's probe), which joins the gist on some day with one tap. What
-// is done, when, on which device and in which app is drawn from a number, the
-// seed, and so is all that can go wrong on the way: no reception, an answer that
-// is lost when GitHub has done already what it was asked to, a page that the
-// phone puts to sleep in the middle of a sync or throws away, clocks that do not
-// run alike, a browser that hands out the file that it read a moment ago.
+// platform module's probe), which joins the gist on some day with one tap. On
+// another day, or in the end, v2 takes the classic app's place, and from then on
+// the two work on the same data. What is done, when, on which device and in which
+// app is drawn from a number, the seed, and so is all that can go wrong on the
+// way: no reception, an answer that is lost when GitHub has done already what it
+// was asked to, a page that the phone puts to sleep in the middle of a sync or
+// throws away, clocks that do not run alike, a browser that hands out the file
+// that it read a moment ago, a device that has no room at the very start that is
+// to take the preview's data over.
 //
 // Beside the apps somebody keeps a book: what each tap has changed on its page,
 // and nothing else. In the end all devices are online, and every one of them and
@@ -125,8 +128,24 @@ function onThePage(start) {
   };
   // v2, as its screens use it.
   const run = (what, a, b) => { const said = globalThis.__probe.run(what, a, b); if (said.startsWith('!')) throw new Error(`${what}: ${said}`); return said; };
+  let live = false;
   const v2 = {
-    start: () => run('weeks.start'),
+    // What the app says of its start, and which of the preview's keys are there after it. With a number of changes there is room for that many
+    // at the start and no more, or the page is gone after them: then nothing is removed any more either.
+    start(stage, changes, gone) {
+      live = stage === 'live';
+      const { setItem, removeItem } = Storage.prototype;
+      const counted = real => function (...given) {
+        if (changes-- <= 0) throw new DOMException('there is no room', 'QuotaExceededError');
+        return real.apply(this, given);
+      };
+      if (changes !== null) Object.assign(Storage.prototype, { setItem: counted(setItem), ...(gone ? { removeItem: counted(removeItem) } : {}) });
+      try {
+        return { trouble: run('weeks.start', stage), left: Object.keys(localStorage).filter(key => key.startsWith('exv2.data.')).map(key => key.slice(10)) };
+      } finally {
+        Object.assign(Storage.prototype, { setItem, removeItem });
+      }
+    },
     tile: id => run('weeks.tile', id), train: id => run('weeks.train', id), weigh: (id, by) => run('weeks.weigh', id, by), timer: id => run('weeks.timer', id),
     delete: target => { run('weeks.delete', target); return true; },
     undo: () => run('weeks.undo') !== '',
@@ -140,13 +159,14 @@ function onThePage(start) {
     view(state) { view = state; document.dispatchEvent(new Event('visibilitychange', { bubbles: true })); },
     // The answer to the request of this number has been read.
     took: count => soon('an answer was not read', () => over >= count),
-    // This page knows what another page of the same browser has stored.
-    sees: stored => soon('what another page has stored does not arrive', () => Object.entries(stored).every(([key, text]) => localStorage.getItem(key) === text)),
   };
+  // What another page of the same browser has stored is here as well, a moment later.
+  const sees = stored => soon('what another page has stored does not arrive', () => Object.entries(stored).every(([key, text]) => localStorage.getItem(key) === text));
 
   let started = false;
   const due = () => Math.min(...[...timers.values()].filter(t => !t.every).map(t => t.at), started ? Number(run('weeks.due') || Infinity) : Infinity);
-  globalThis.__weeks = async (to, what, given) => {
+  globalThis.__weeks = async (to, what, given, stored) => {
+    if (stored) await sees(stored);
     now = Math.max(now, to);
     for (const [id, { at }] of [...timers].sort(([, a], [, b]) => a.at - b.at)) {
       const timer = timers.get(id);
@@ -164,13 +184,13 @@ function onThePage(start) {
       if (stays) { timers.delete(message); message = globalThis.setTimeout(() => run('weeks.over'), Number(stays)); }
     }
     await turn();
-    const stored = {};
+    const news = {};
     for (const key of ['log', 'deleted', 'prefs', 'wlog', 'sync']) {
-      const at = (globalThis.__probe ? 'exv2.data.' : 'exercises.') + key, text = localStorage.getItem(at);
-      if (told.get(at) !== text) { told.set(at, text); stored[at] = text; }
+      const at = (globalThis.__probe && !live ? 'exv2.data.' : 'exercises.') + key, text = localStorage.getItem(at);
+      if (told.get(at) !== text) { told.set(at, text); news[at] = text; }
     }
     const next = due();
-    return { said: said ?? null, asked, due: next === Infinity ? null : next, stored };
+    return { said: said ?? null, asked, due: next === Infinity ? null : next, stored: news };
   };
 }
 
@@ -191,6 +211,8 @@ function held({ log, deleted, prefs, wlog }) {
     weights: new Map((wlog ?? []).map(change => [changeOf(change), JSON.stringify(change)])),
   };
 }
+// The same of the texts that a page has told of, by their keys.
+const heldIn = texts => held(Object.fromEntries(Object.entries(texts).map(([key, text]) => [key.split('.').pop(), JSON.parse(text)])));
 const isNewer = (text, than, stamp) => than === undefined || JSON.parse(text)[stamp] >= JSON.parse(than)[stamp];
 const without = (map, such) => new Map([...map].filter(([key]) => !such(key)));
 const same = (a, b) => a.size === b.size && [...a].every(([key, text]) => b.get(key) === text);
@@ -239,8 +261,9 @@ class Book {
 // ————— one of the two apps on a device —————
 
 class Page {
-  constructor(weeks, on, preview) {
-    Object.assign(this, { weeks, on, preview, name: on.name + (preview ? ' v2' : '') });
+  constructor(weeks, on, v2) {
+    Object.assign(this, { weeks, on, v2, name: on.name + (v2 ? ' v2' : '') });
+    this.preview = v2;                       // it works on data of its own and brings them up to the classic app's
     this.tab = null;
     this.visit = 0;                          // counts the starts. What is on its way to a page that has gone arrives nowhere
     this.inView = false;
@@ -248,27 +271,34 @@ class Page {
     this.asks = false;                       // a question stands over the screen
     this.waiting = [];
     this.marksSent = new Set();              // every mark of a deletion that has gone out from here
-    this.joined = !preview;                  // what is done here counts everywhere
-    this.own = new Book();                   // and what was done here before that
     this.due = null;                         // when its next timer fires
     this.stored = {};
+    this.knows = null;                       // the last that it has seen of what is stored under the classic app's keys
     this.holds = held({});
   }
 
+  // What is done here counts everywhere.
+  get joined() { return !this.preview || this.on.joined; }
+  // It runs a build from before the switch, and the newer one is there.
+  get isOld() { return this.preview && this.weeks.now >= this.on.switches; }
+
   // Time goes on to this moment on the page, something is done there, and all of it that needs nothing but the page has happened.
   async step(what = '', ...given) {
-    const { said, asked, due, stored } = await this.tab.evaluate(([to, what, given]) => globalThis.__weeks(to, what, given), [this.weeks.now + this.on.ahead, what, given]);
-    this.due = due === null ? null : due - this.on.ahead;
+    const { on } = this, others = this.knows === on.stored ? null : on.stored;
+    const { said, asked, due, stored } = await this.tab.evaluate(([to, what, given, others]) => globalThis.__weeks(to, what, given, others), [this.weeks.now + on.ahead, what, given, others]);
+    this.due = due === null ? null : due - on.ahead;
     if (Object.keys(stored).length) {
+      if (!this.preview) on.stored = { ...on.stored, ...stored };
       Object.assign(this.stored, stored);
       const before = this.holds;
-      this.holds = held(Object.fromEntries(Object.entries(this.stored).map(([key, text]) => [key.split('.').pop(), JSON.parse(text)])));
+      this.holds = heldIn(this.stored);
       // The weight changes are cleared when a sync has come to its end, and not at the tap.
       for (const [key, text] of this.holds.weights) {
         const change = JSON.parse(text);
-        if (before.weights.get(key) !== text && change.deleted && change.t === this.weeks.now + this.on.ahead) (this.joined ? this.weeks.everybody : this.own).weighed(key, text);
+        if (before.weights.get(key) !== text && change.deleted && change.t === this.weeks.now + on.ahead) (this.joined ? this.weeks.everybody : on.own).weighed(key, text);
       }
     }
+    this.knows = on.stored;
     while (this.asked < asked) {
       if (!this.came.length) await new Promise((come, never) => { const late = setTimeout(never, 15_000, new Error(`${this.name}: a request does not arrive`)); this.bell = () => { clearTimeout(late); come(); }; });
       this.weeks.ask(this, this.came.shift(), ++this.asked);
@@ -278,13 +308,15 @@ class Page {
 
   // Something that the user has no part in. No set comes or goes with it that should not.
   async watched(what) {
-    const { everybody, perhaps, everDeleted } = this.weeks, was = this.holds;
+    const { everybody, perhaps, everDeleted } = this.weeks, { on } = this, was = this.holds;
     const said = await what();
-    for (const key of was.log.keys()) if (!this.holds.log.has(key)) expect(everDeleted.has(key) && this.holds.gone.has(key), `${this.name} has lost ${key}, which nobody has deleted`).toBe(true);
+    // Where the start that was to take the preview's data over was cut short, its deletions may be done at the next one only.
+    const cut = !this.preview && on.cut;
+    for (const key of was.log.keys()) if (!this.holds.log.has(key)) expect(everDeleted.has(key) && (this.holds.gone.has(key) || cut), `${this.name} has lost ${key}, which nobody has deleted`).toBe(true);
     for (const key of this.holds.log.keys()) {
       if (was.log.has(key)) continue;
-      expect(everybody.sets.has(key) || perhaps.sets.has(key) || this.own.sets.has(key), `${this.name} has got ${key}, which nobody has logged`).toBe(true);
-      expect(!this.joined || !everybody.gone.get(key)?.has(this), `${key} has come back to ${this.name}, where it was deleted`).toBe(true);
+      expect(everybody.sets.has(key) || perhaps.sets.has(key) || on.own.sets.has(key), `${this.name} has got ${key}, which nobody has logged`).toBe(true);
+      expect(!this.joined || cut || !everybody.gone.get(key)?.has(this), `${key} has come back to ${this.name}, where it was deleted`).toBe(true);
     }
     return said;
   }
@@ -296,39 +328,42 @@ class Page {
     if (this.asleep) this.waiting.push(hear); else await hear(false);
   }
   async heard(number, reads, answer, route) {
-    const deleted = [...this.own.gone.keys()].some(key => this.own.isGone(key));
+    const { own } = this.on, deleted = [...own.gone.keys()].some(key => own.isGone(key));
     // It is that late on the page before the answer comes. And the page may have given up waiting.
     await this.step();
     await (answer ? route.fulfill(answer) : route.abort('connectionreset')).catch(() => {});
     await this.step('took', number);
     if (this.joined || !JSON.parse(this.stored['exv2.data.sync'] ?? 'null')?.lastSync) return;
     // Where there was nothing to send, all that was deleted here has come back just now.
-    if (reads && deleted) this.own.cameBack();
+    if (reads && deleted) own.cameBack();
     this.weeks.say(`${this.name} has joined`);
-    this.weeks.everybody.takeIn(this.own);
+    this.weeks.everybody.takeIn(own);
     // What was deleted after the first sync had looked at the data goes with the next one.
-    for (const key of this.own.gone.keys()) if (this.own.isGone(key)) this.weeks.everybody.deleted(key, this);
-    this.own.clear();
-    this.joined = true;
+    for (const key of own.gone.keys()) if (own.isGone(key)) this.weeks.everybody.deleted(key, this);
+    own.clear();
+    this.on.joined = true;
+    this.weeks.joined++;
   }
 
   async tap(text, what, ...given) {
-    const { say, everybody, everDeleted, tooLate } = this.weeks;
-    if (this.due !== null && this.due <= this.weeks.now) await this.look();
+    const { say, everybody, everDeleted, tooLate } = this.weeks, { on } = this;
+    if (this.knows !== on.stored || (this.due !== null && this.due <= this.weeks.now)) await this.look();
     const was = this.holds, done = await this.step(what, ...given), now = this.holds;
     const gone = [...was.log.keys()].filter(key => !now.log.has(key)), back = [...now.log.keys()].filter(key => !was.log.has(key));
     say(`${this.name}: ${text}${gone.length ? `, deletes ${gone}` : ''}${back.length ? `, logs ${back}` : ''}`);
     for (const key of gone) everDeleted.add(key);
-    (this.joined ? everybody : this.own).note(this, was, now);
+    (this.joined ? everybody : on.own).note(this, was, now);
     for (const key of back) {
       if (!everDeleted.has(key)) continue;
       // Here the two apps are not alike: an Undo that a sync has overtaken does not hold in the classic app.
       if (this.marksSent.has(key)) {
-        expect(this.preview, `${this.name} has brought ${key} back, whose deletion has gone out`).toBe(false);
+        expect(this.v2, `${this.name} has brought ${key} back, whose deletion has gone out`).toBe(false);
         tooLate.add(key);
       }
-      const beside = this.on.preview;
-      if (!this.preview && !everybody.isGone(key) && !beside.own.isGone(key) && beside.holds.gone.has(key)) tooLate.add(key);
+      if (everybody.isGone(key)) continue;
+      // The other app on the device has done something with the deletion already: the preview has taken it over, or the one that works on the same data has sent it.
+      const other = on.pages.find(page => page !== this);
+      if (!this.preview && (other.preview ? !on.own.isGone(key) && other.holds.gone.has(key) : other.marksSent.has(key))) tooLate.add(key);
     }
     return { done, gone, back };
   }
@@ -344,30 +379,48 @@ class Page {
       const came = this.waiting.splice(0), first = chance(50);
       // A connection that was cut meanwhile says so, before the app hears that it is back or after it.
       if (first) for (const hear of came) await hear(chance(40));
-      if (this.preview) await this.step('sees', on.classic.stored);
       await this.watched(() => this.step('view', 'visible'));
       if (!first) for (const hear of came) await hear(chance(40));
       return;
     }
-    say(`${this.name} starts`);
+    // From the switch on, each start of v2 is one in the classic app's place. What was done in the preview alone is everybody's then,
+    // except what was only deleted there. Now and then the device keeps no more than a few changes of it, and the rest comes with the next one.
+    const live = this.v2 && (this.isOld || !this.preview), few = live && !weeks.calm && chance(25) ? weeks.below(8) : null, gone = chance(50);
+    say(`${this.name} starts${live ? ' in the classic app\'s place' : ''}${few === null ? '' : `, and after ${few} changes ${gone ? 'it is gone' : 'there is no room'}`}`);
+    if (live) {
+      if (this.preview) weeks.switched++;
+      this.preview = false;
+      weeks.everybody.takeIn(on.own);
+      this.holds = heldIn(on.stored);
+    }
     this.visit++;
     this.asked = 0;
     this.came = [];
     this.stored = {};
+    this.knows = null;
     this.tab = await on.context.newPage();
     weeks.tabs.set(this.tab, { page: this, visit: this.visit });
     this.tab.on('pageerror', error => { weeks.errors.push(`${this.name}: ${error.message}`); });
     await this.tab.addInitScript(onThePage, weeks.now + on.ahead);
     await this.watched(async () => {
-      await this.tab.goto(this.preview ? address(weeks.server) : weeks.server.classic);
-      if (!this.preview) {
+      await this.tab.goto(this.v2 ? address(weeks.server) : weeks.server.classic);
+      if (!this.v2) {
         // Its own modules, imported from here and not in onThePage: WebKit looks for what that one imports beside the test runner's script and not beside the page.
         await this.tab.evaluate(async () => { globalThis.__classic = { store: await import('/exercises/js/store.js'), sync: await import('/exercises/js/sync.js') }; });
         return this.step();
       }
       await until(this.tab, () => document.getElementById('state').textContent === 'ready');
-      await this.step('sees', on.classic.stored);
-      expect(await this.step('start'), `${this.name} starts`).toBe('');
+      const { trouble, left } = await this.step('start', live ? 'live' : '', few, gone);
+      if (few === null) expect(trouble, `${this.name} starts`).toBe('');
+      if (!live) return;
+      if (left.length) expect(trouble, `${this.name} has left ${left} of the preview's`).not.toBe('');
+      // What has been taken in is the preview's alone no more. The connection goes last.
+      on.cut = left.length > 0;
+      if (on.cut) weeks.cutShort++;
+      if (!left.includes('log')) { on.own.sets.clear(); on.own.gone.clear(); }
+      if (!left.includes('prefs')) on.own.prefs.clear();
+      if (!left.includes('wlog')) on.own.weights.clear();
+      if (!left.includes('sync')) on.joined = false;
     });
   }
 
@@ -421,6 +474,7 @@ class Page {
 
   async act() {
     const { below, oneOf, chance, exercises } = this.weeks, { id } = oneOf(exercises), at = below(100);
+    if (this.knows !== this.on.stored) await this.look();
     if (at < 35) return this.tap(`ticks ${id}`, 'tile', id);
     if (at < 60) return this.tap(`trains ${id}`, 'train', id);
     if (at < 70) {
@@ -477,7 +531,7 @@ class Page {
       this.asks = false;
       // What is left out is nobody's from here on.
       const before = this.holds;
-      if (how === 'other') this.own.clear();
+      if (how === 'other') this.on.own.clear();
       await this.step('answer', how);
       if (how === 'other') return;
       expect(same(before.log, this.holds.log) || how === 'yes', `${this.name}: "Cancel" changes nothing`).toBe(true);
@@ -520,6 +574,7 @@ class Weeks {
     // Sets that were brought back with the classic app's Undo when their deletion had gone out, or when the preview beside it had
     // taken the deletion over. Whether they stay is a matter of luck. All devices still have to agree.
     this.tooLate = new Set();
+    this.joined = this.switched = this.cutShort = 0;
     this.notThere = 0;
     this.errors = [];
     this.tabs = new Map();
@@ -559,11 +614,11 @@ class Weeks {
     this.asked.requests++;
     // What goes out before the preview has joined may be everybody's as soon as it has arrived.
     let own = null;
-    if (!reads && !page.joined) { page.own.cameBack(); own = page.own.copy(); }
+    if (!reads && !page.joined) { on.own.cameBack(); own = on.own.copy(); }
     const hears = (ms, answer) => { if (!answer) this.asked.lost++; later(ms, () => page.hears(visit, number, reads, answer, route)); };
     if (!on.online) return hears(between(20, 500), null);
     // GitHub lets a browser keep an answer for a minute, and the classic app does not say that it wants a fresh one.
-    if (on.kept && reads && !page.preview && !calm && this.now - on.kept.at < 60_000) return hears(between(5, 30), on.kept.answer);
+    if (on.kept && reads && !page.v2 && !calm && this.now - on.kept.at < 60_000) return hears(between(5, 30), on.kept.answer);
     const fate = calm ? 99 : this.below(100), there = calm ? 50 : chance(5) ? between(2000, 20_000) : between(40, 900);
     if (fate < 3) return hears(there + between(100, 30_000), null);
     later(there, () => {
@@ -607,24 +662,39 @@ class Weeks {
       await this.devices();
       await this.beforeV2();
       const arrives = this.below(7);
+      // One day there is the build that takes the classic app's place. A device has it a little later, or not before the end.
+      const switches = START + this.between((arrives + 1) * DAY, this.days * DAY);
+      for (const on of this.machines) if (this.chance(70)) on.switches = switches + this.between(0, 3 * DAY);
       for (let day = 0; day < this.days; day++) {
         for (let uses = 1 + this.below(4); uses; uses--) this.later(START + day * DAY + this.between(0, 14 * HOUR) - this.now, this.someone(day >= arrives));
       }
       await this.play();
-      for (const on of this.machines) on.online = true;
+      for (const on of this.machines) {
+        on.online = true;
+        // Who does not have the build by now gets it in the end. And what a start has left is not lost, it only waits for the next one.
+        if (on.v2.preview) on.switches = Infinity;
+        if (on.cut) await on.v2.close();
+      }
       for (const page of this.pages) if (this.chance(50)) await page.close();
-      await this.everybodySyncs(2);
-      this.news = 0;
-      await this.everybodySyncs(1);
-      expect(this.news, 'all agree, and nothing new is written any more').toBe(0);
-      this.compare();
-      await this.oneOfEach();
+      await this.everybodyAgrees('three weeks');
+      // The classic app in the odd rounds and v2 in the even ones, so that the two rounds of every run have both.
+      await this.oneOfEach(this.seed % 2 === 0);
+      for (const on of this.machines) {
+        on.switches = Math.min(on.switches, this.now);
+        await on.v2.close();
+      }
+      await this.everybodyAgrees('the switch on every device');
+      await this.oneOfEach(true);
       expect(this.errors, 'no page has an error').toEqual([]);
     } catch (error) {
       error.message = `weeks of seed ${this.seed}, on day ${Math.floor((this.now - START) / DAY)}: ${error.message}`;
       throw error;
     } finally {
-      for (const on of this.machines ?? []) { await on.context.unrouteAll({ behavior: 'ignoreErrors' }); await on.context.close(); }
+      // The pages go while the test still stands between them and GitHub: a request that waits for its answer would go out otherwise.
+      for (const on of this.machines ?? []) {
+        for (const tab of on.context.pages()) await tab.close();
+        await on.context.close();
+      }
     }
   }
 
@@ -636,7 +706,14 @@ class Weeks {
       ['Mac', 2000, true, 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/27.0 Safari/605.1.15'],
     ]) {
       const context = await this.browser.newContext({ serviceWorkers: 'block', timezoneId: 'America/New_York', viewport: { width: 390, height: 844 }, userAgent });
-      const on = { name, context, windows, ahead: this.between(-apart, apart), online: true, busy: false, kept: null };
+      const on = {
+        name, context, windows, ahead: this.between(-apart, apart), online: true, busy: false, kept: null,
+        stored: {},                          // what is under the classic app's keys
+        joined: false,                       // the preview's data are everybody's: what is done in it counts everywhere
+        own: new Book(),                     // and what was done in it as long as they are not
+        switches: Infinity,                  // when the build arrives that takes the classic app's place
+        cut: false,                          // its last start was cut short, and has left a part of the preview's data for the next one
+      };
       await context.route(API + '/**', route => {
         if (route.request().method() === 'OPTIONS') {
           return route.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'Authorization, Content-Type', 'access-control-allow-methods': 'GET, POST, PATCH' } });
@@ -649,8 +726,8 @@ class Weeks {
       // The figures say nothing here.
       await context.route('**/img/**', route => route.fulfill({ status: 200, contentType: 'image/webp', body: '' }));
       on.classic = new Page(this, on, false);
-      on.preview = new Page(this, on, true);
-      on.pages = [on.classic, on.preview];
+      on.v2 = new Page(this, on, true);
+      on.pages = [on.classic, on.v2];
       this.machines.push(on);
     }
     this.pages = this.machines.flatMap(on => on.pages);
@@ -692,7 +769,8 @@ class Weeks {
         on.online = false;
         this.later(this.between(60_000, 3 * HOUR), () => { on.online = true; });
       }
-      const first = v2 && this.chance(on.preview.joined ? 60 : 45) ? on.preview : on.classic;
+      if (on.v2.isOld) await on.v2.close();
+      const first = v2 && this.chance(on.v2.joined ? 60 : 45) ? on.v2 : on.classic;
       await first.use();
       // A computer has room for both apps beside each other.
       if (on.windows && v2 && this.chance(40)) this.later(this.between(0, 20_000), () => (first.inView ? on.pages.find(page => page !== first).use() : undefined));
@@ -704,7 +782,7 @@ class Weeks {
     this.calm = true;
     for (; times; times--) {
       for (const page of this.pages) {
-        if (page.preview && !page.visit) continue;
+        if (page.preview && !page.visit && !page.isOld) continue;
         await page.open();
         await this.play(this.now + 10_000);
         if (page.joined || JSON.parse(page.stored['exv2.data.sync'] ?? 'null')) {
@@ -718,10 +796,17 @@ class Weeks {
     }
   }
 
-  // With nothing else to tell, one more thing of each kind reaches everybody by itself. The classic app does it in the odd rounds
-  // and a preview in the even ones, so that the two rounds of every run have both.
-  async oneOfEach() {
-    const joined = this.pages.filter(page => page.joined), turn = joined.filter(page => page.preview === (this.seed % 2 === 0));
+  async everybodyAgrees(after) {
+    await this.everybodySyncs(2);
+    this.news = 0;
+    await this.everybodySyncs(1);
+    expect(this.news, `after ${after} all agree, and nothing new is written any more`).toBe(0);
+    this.compare(after);
+  }
+
+  // With nothing else to tell, one more thing of each kind reaches everybody by itself, from the classic app or from v2.
+  async oneOfEach(v2) {
+    const joined = this.pages.filter(page => page.joined), turn = joined.filter(page => page.v2 === v2);
     const page = this.oneOf(turn.length ? turn : joined), [one] = this.exercises;
     // The rows of the log, each with the number of its sets.
     const rows = () => [...page.holds.log.values()].map(text => JSON.parse(text)).reduce((all, { d, ex }) => all.set(`ex:${d}:${ex}`, (all.get(`ex:${d}:${ex}`) ?? 0) + 1), new Map());
@@ -754,7 +839,7 @@ class Weeks {
   }
 
   // What everybody holds, and the book.
-  compare(after = 'three weeks') {
+  compare(after) {
     const { everybody, perhaps, tooLate } = this;
     const agrees = (what, expected, found, maybe = new Map(), newer = () => true) => {
       const may = key => tooLate.has(key) || (maybe.has(key) && maybe.get(key) === found.get(key) && (!expected.has(key) || newer(maybe.get(key), expected.get(key))));
@@ -772,17 +857,17 @@ class Weeks {
       expect(alike(hold, holds), `after ${after}, ${name} and ${first} hold the same`).toEqual(ALL);
     }
     // And a preview that never joined holds what the classic app beside it holds, and what was done in it.
-    for (const { preview, classic } of this.machines) {
-      if (preview.joined || !preview.visit) continue;
-      const { own, holds } = preview, theirs = classic.holds, both = new Book();
+    for (const { v2, classic, joined, own } of this.machines) {
+      if (!v2.preview || joined || !v2.visit) continue;
+      const { holds } = v2, theirs = classic.holds, both = new Book();
       both.sets = new Map([...without(theirs.log, key => own.isGone(key)), ...without(own.alive(), key => theirs.gone.has(key))]);
       both.prefs = new Map(theirs.prefs);
       for (const [id, text] of own.prefs) both.chose(id, text);
       both.weights = new Map(theirs.weights);
       for (const [key, text] of own.weights) both.weighed(key, text);
-      agrees(`${preview.name} alone, sets`, both.sets, holds.log);
-      agrees(`${preview.name} alone, preferences`, both.prefs, holds.prefs);
-      agrees(`${preview.name} alone, weight changes`, both.weights, holds.weights);
+      agrees(`${v2.name} alone, sets`, both.sets, holds.log);
+      agrees(`${v2.name} alone, preferences`, both.prefs, holds.prefs);
+      agrees(`${v2.name} alone, weight changes`, both.weights, holds.weights);
     }
   }
 }
@@ -793,11 +878,12 @@ for (const seed of SEEDS) {
     await mayAsk(server, API);
     const weeks = new Weeks(browser, server, seed), began = Date.now();
     await weeks.run();
-    const { everybody, everDeleted, tooLate, asked, machines, notThere } = weeks, joined = machines.filter(on => on.preview.joined).length;
-    console.log(`seed ${seed}: ${everybody.sets.size} sets, ${everDeleted.size} of them deleted at some time, ${joined} previews joined, ${asked.requests} requests, ${asked.lost} without an answer, the file written ${asked.written} times, `
-      + `${tooLate.size} sets brought back too late, ${notThere} rows that were not there, ${((Date.now() - began) / 1000).toFixed(0)} s`);
+    const { everybody, everDeleted, tooLate, asked, joined, switched, cutShort, notThere } = weeks;
+    console.log(`seed ${seed}: ${everybody.sets.size} sets, ${everDeleted.size} of them deleted at some time, ${joined} previews joined, v2 took over ${switched} times, ${cutShort} starts of it cut short, ${asked.requests} requests, ${asked.lost} without an answer, `
+      + `the file written ${asked.written} times, ${tooLate.size} sets brought back too late, ${notThere} rows that were not there, ${((Date.now() - began) / 1000).toFixed(0)} s`);
     expect(everybody.sets.size, 'so much was logged that there is something to lose').toBeGreaterThan(150);
     expect(everDeleted.size).toBeGreaterThan(20);
     expect(asked.lost).toBeGreaterThan(10);
+    expect(switched).toBe(3);
   });
 }

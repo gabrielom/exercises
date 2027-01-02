@@ -28,13 +28,16 @@ private class ClassicOnly(private val under: Storage) : Storage {
 /**
  * Some weeks of training, played through on a phone, a tablet and a computer
  * that share one gist. Each has the classic app, and from some day on v2's
- * preview beside it, which joins the gist on another day, with one tap. What
- * the user does, when, on which device and in which app is drawn from a
- * [seed], and so is all that can go wrong on the way: no reception at the
- * gym, an answer that is lost when GitHub has done already what it was asked
- * to, a page that the phone puts to sleep in the middle of a sync or throws
- * away, clocks that do not run alike, a browser that hands out the file that
- * it read a moment ago.
+ * preview beside it, which joins the gist on another day, with one tap. Each
+ * gets one day the build that takes the classic app's place ([Takeover]), some
+ * in the middle of it all and the others in the end. What the user does,
+ * when, on which device and in which app is drawn from a [seed], and so is
+ * all that can go wrong on the way: no reception at the gym, an answer that is
+ * lost when GitHub has done already what it was asked to, a page that the
+ * phone puts to sleep in the middle of a sync or throws away, clocks that do
+ * not run alike, a browser that hands out the file that it read a moment ago,
+ * a device that has no room at the very start that is to take the preview's
+ * data over, a window in which the older build stays open.
  *
  * Beside the apps somebody keeps a book. Every tap is written into it, and
  * what it has changed is read from storage before and after it. So the book
@@ -175,13 +178,21 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
     private val everDeleted = HashSet<String>()
 
     /**
-     * Sets that were deleted in the classic app and brought back with its
-     * Undo, after the preview beside it had looked at the classic app's data
-     * and had taken the deletion over. It keeps that, and once it has joined
-     * it hands it on. That takes two windows and a few seconds. All devices
-     * still have to agree.
+     * Sets that were deleted in one app and brought back with its Undo, when
+     * the other app on the same device had done something with the deletion
+     * already: the preview had looked at the classic app's data and had taken
+     * it over, which it keeps and hands on once it has joined. Or the two
+     * work on the same data, after the switch, and the other one had sent it.
+     * That takes two windows and a few seconds. All devices still have to
+     * agree.
      */
     val tooLate = LinkedHashSet<String>()
+
+    /** How many times an app has taken the classic app's place, and how many of those starts were cut short. */
+    var switched = 0
+        private set
+    var cutShort = 0
+        private set
 
     // ————— GitHub, and the way there —————
 
@@ -222,11 +233,11 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             val payload = request.body?.let { body -> held { key -> Js.prop(Json.parse(Js.str(Js.prop(Js.prop(Js.prop(Json.parse(body), "files"), GistSync.FILE), "content"))), key) } }
             if (payload != null) page.marksSent += payload.gone
             // What goes out before the preview has joined may be everybody's as soon as it has arrived.
-            val own = if (reads || page.joined) null else page.own.let { it.cameBack(); it.copy() }
+            val own = if (reads || page.joined) null else m.own.let { it.cameBack(); it.copy() }
             fun hears(ms: Long, answer: Answer?) = later(ms) { page.hears(visit, reads, answer, answered) }
             if (!m.online) return hears(between(20, 500), null)
             // GitHub lets a browser keep an answer for a minute, and the classic app does not say that it wants a fresh one.
-            m.kept?.takeIf { reads && !page.preview && !calm && now - it.first < 60_000 }?.let { return hears(between(5, 30), it.second) }
+            m.kept?.takeIf { reads && !page.v2 && !calm && now - it.first < 60_000 }?.let { return hears(between(5, 30), it.second) }
             val fate = if (calm) 99 else random.nextInt(100)
             val there = if (calm) 50 else if (chance(5)) between(2_000, 20_000) else between(40, 900)
             if (fate < 3) return hears(there + between(100, 30_000), null)
@@ -269,14 +280,50 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
 
         /** What its browser keeps of GitHub's last answer, and since when. */
         var kept: Pair<Long, Answer>? = null
-        val classic = Page(this, preview = false)
-        val preview = Page(this, preview = true)
+
+        /** The preview's data here are everybody's: what is done in it counts everywhere. */
+        var joined = false
+
+        /** And what was done in the preview as long as they are not. */
+        val own = Book()
+
+        /** When the build arrives that takes the classic app's place. */
+        var switches = Long.MAX_VALUE
+
+        /** Its last start was cut short, and has left a part of the preview's data for the next one. */
+        var cut = false
+        val classic = Page(this, v2 = false)
+        var v2 = Page(this, v2 = true)
+            private set
+
+        /** A window in which the build before that one has stayed open. */
+        var old: Page? = null
+            private set
+
+        fun pages(): List<Page> = listOfNotNull(classic, v2, old)
+
+        /** That build is here. It starts where the older one was open, or beside it, and then there are two. */
+        fun takesTheNewBuild() {
+            if (windows && v2.app != null && chance(40)) {
+                old = v2
+                v2 = Page(this, v2 = true)
+            } else v2.close()
+        }
+
+        /** Whoever opens that window again gets the newer build. */
+        fun hasGone(page: Page) { if (page === old) old = null }
     }
 
+    private fun heldByPreview(on: Machine): Held = held { on.rig.mine(it)?.let(Json::parse) }
+
     /** One of the two apps on a device. */
-    private inner class Page(val on: Machine, val preview: Boolean) {
-        val name = on.name + if (preview) " v2" else ""
+    private inner class Page(val on: Machine, val v2: Boolean) {
+        val name: String get() = on.name + if (!v2) "" else if (this === on.old) " v2 in the old window" else " v2"
         var app: App? = null
+            private set
+
+        /** This one works on data of its own and brings them up to the classic app's. */
+        var preview = v2
             private set
 
         /** Counts the starts. What is on its way to a page that has gone arrives nowhere. */
@@ -292,14 +339,13 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
         val marksSent = HashSet<String>()
 
         /** What is done here counts everywhere. */
-        var joined = !preview
-            private set
+        val joined: Boolean get() = !preview || on.joined
 
-        /** And what was done here before that. */
-        val own = Book()
+        /** It runs a build from before the switch, and the newer one is there. */
+        val isOld: Boolean get() = preview && now >= on.switches
         private val history = FakeHistory()
 
-        fun held(): Held = held { key -> (if (preview) on.rig.mine(key) else on.rig.theirs(key))?.let(Json::parse) }
+        fun held(): Held = if (preview) heldByPreview(on) else held { on.rig.theirs(it)?.let(Json::parse) }
         fun due(): Long? = app?.takeIf { !asleep }?.sync?.dueAt?.value?.let { it - on.ahead }
 
         /** Does something that the user has no part in, and sees to it that no set comes or goes with it that should not. */
@@ -307,10 +353,12 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             val was = held()
             what()
             val now = held()
-            for (key in was.log.keys) if (key !in now.log) check(key in everDeleted && key in now.gone) { "$name has lost $key, which nobody has deleted" }
+            // Where the start that was to take the preview's data over was cut short, its deletions may be done at the next one only.
+            val left = if (!preview && on.joined) heldByPreview(on).gone else emptySet()
+            for (key in was.log.keys) if (key !in now.log) check(key in everDeleted && (key in now.gone || key in left)) { "$name has lost $key, which nobody has deleted" }
             for (key in now.log.keys) if (key !in was.log) {
-                check(key in everybody.sets || key in perhaps.sets || key in own.sets) { "$name has got $key, which nobody has logged" }
-                check(!joined || everybody.gone[key]?.contains(this) != true) { "$key has come back to $name, where it was deleted" }
+                check(key in everybody.sets || key in perhaps.sets || key in on.own.sets) { "$name has got $key, which nobody has logged" }
+                check(!joined || everybody.gone[key]?.contains(this) != true || key in left) { "$key has come back to $name, where it was deleted" }
             }
         }
 
@@ -323,6 +371,7 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
         }
 
         private fun heard(read: Boolean, answer: Answer?, answered: (Answer?) -> Unit) {
+            val own = on.own
             val deleted = own.gone.filterValues { it.isNotEmpty() }.keys.toList()
             answered(answer)
             if (joined || app?.sync?.synced != true) return
@@ -333,7 +382,8 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             // What was deleted after the first sync had looked at the data goes with the next one.
             for (key in own.gone.keys) if (own.isGone(key)) everybody.gone.getOrPut(key) { LinkedHashSet() } += this
             own.clear()
-            joined = true
+            on.joined = true
+            this@Weeks.joined++
         }
 
         fun tap(what: String, act: () -> Unit) {
@@ -344,10 +394,12 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             val back = now.log.keys - was.log.keys
             say("$name: $what" + (if (gone.isEmpty()) "" else ", deletes $gone") + if (back.isEmpty()) "" else ", logs $back")
             everDeleted += gone
-            (if (joined) everybody else own).note(this, was, now)
+            (if (joined) everybody else on.own).note(this, was, now)
             for (key in back) if (key in everDeleted) {
                 check(key !in marksSent) { "$name has brought $key back, whose deletion has gone out" }
-                if (this === on.classic && !everybody.isGone(key) && !on.preview.own.isGone(key) && key in on.preview.held().gone) tooLate += key
+                if (everybody.isGone(key)) continue
+                val byThePreview = !preview && !on.own.isGone(key) && key in heldByPreview(on).gone
+                if (byThePreview || on.pages().any { it !== this && !it.preview && key in it.marksSent }) tooLate += key
             }
         }
 
@@ -367,20 +419,53 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
                 if (!first) came.forEach { it(chance(40)) }
                 return
             }
-            say("$name starts")
             visit++
             val rig = on.rig
             val wire = Wire(this, visit)
+            rig.network = wire
+            rig.history = history
+            if (v2 && (isOld || !preview)) return takesOver()
+            say("$name starts")
             watched {
-                app = if (preview) {
-                    rig.network = wire
-                    rig.history = history
-                    rig.start()
-                } else {
-                    App(ClassicOnly(rig.roomy), rig.clock, rig.device, rig.playerFx.effects, rig.routineFx.effects, history, network = wire, stage = Stage.LIVE)
-                }
+                app = if (preview) rig.start()
+                else App(ClassicOnly(rig.roomy), rig.clock, rig.device, rig.playerFx.effects, rig.routineFx.effects, history, network = wire, stage = Stage.LIVE)
             }
             check(app!!.trouble() == null) { "$name: ${app!!.trouble()}" }
+        }
+
+        /**
+         * It starts in the classic app's place, and what was done in the preview alone is everybody's from now on, except what was
+         * only deleted there. Now and then the device has no room from some point on, or the page is gone there: then nothing is
+         * removed any more either. What is left comes with the next start.
+         */
+        private fun takesOver() {
+            val rig = on.rig
+            val first = preview
+            preview = false
+            var changes = if (!calm && rig.mine().isNotEmpty() && chance(25)) random.nextInt(8) else Int.MAX_VALUE
+            val gone = chance(50)
+            say("$name starts in the classic app's place" + if (changes < 8) ", and after $changes changes ${if (gone) "it is gone" else "there is no room"}" else "")
+            everybody.takeIn(on.own)
+            rig.roomy.full = { changes-- <= 0 }
+            if (gone) rig.roomy.stuck = rig.roomy.full
+            watched { app = rig.live() }
+            rig.roomy.full = { false }
+            rig.roomy.stuck = { false }
+            if (first) switched++
+            if (rig.mine("log") == null) {
+                on.own.sets.clear()
+                on.own.gone.clear()
+            }
+            if (rig.mine("prefs") == null) on.own.prefs.clear()
+            if (rig.mine("wlog") == null) on.own.weights.clear()
+            if (rig.mine("sync") == null) on.joined = false
+            val trouble = app!!.trouble()
+            on.cut = trouble != null
+            if (trouble != null) {
+                check(changes < 0) { "$name: $trouble" }
+                cutShort++
+            }
+            check(on.cut == rig.mine().isNotEmpty()) { "$name has left ${rig.mine().keys} of the preview's, and says ${trouble ?: "nothing"}" }
         }
 
         fun leave() {
@@ -402,6 +487,7 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             inView = false
             asleep = false
             waiting.clear()
+            on.hasGone(this)
         }
 
         /** Later in this visit, if it is still the same one. */
@@ -505,21 +591,19 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             soon(between(500, 8_000)) {
                 when (random.nextInt(100)) {
                     in 0..59 -> { say("$name: Take along"); app.settings.questions.yes() }
-                    in 60..84 -> { say("$name: Leave out"); app.settings.questions.other(); own.clear() }
+                    in 60..84 -> { say("$name: Leave out"); app.settings.questions.other(); on.own.clear() }
                     else -> app.settings.questions.no()
                 }
             }
         }
     }
 
-    private fun Machine.pages() = listOf(classic, preview)
-
     private val machines = listOf(
         Machine("iPhone", ahead = between(-800, 800)),
         Machine("iPad", ahead = between(-4_000, 4_000)),
         Machine("Mac", ahead = between(-2_000, 2_000), windows = true),
     )
-    private val pages = machines.flatMap { it.pages() }
+    private val pages get() = machines.flatMap { it.pages() }
 
     // ————— all of it —————
 
@@ -553,7 +637,7 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
         calm = true
         repeat(times) {
             for (page in pages) {
-                if (page.preview && page.app == null && page.on.rig.mine().isEmpty()) continue
+                if (page.preview && !page.isOld && page.app == null && page.on.rig.mine().isEmpty()) continue
                 page.open()
                 play(now + 10_000)
                 if (page.app!!.sync.connected) page.app!!.sync.syncNow { check(it is SyncResult.Done) { "${page.name} does not sync: ${(it as? SyncResult.Failed)?.why}" } }
@@ -562,6 +646,14 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
                 play(now + 10_000)
             }
         }
+    }
+
+    private fun everybodyAgrees() {
+        everybodySyncs(2)
+        news = 0
+        everybodySyncs(1)
+        check(news == 0) { "all agree, and something new is still written" }
+        compare()
     }
 
     /** One side holds what it should, except that what is [perhaps] with everybody may be there as well, and that of what is [tooLate] either is right. */
@@ -575,6 +667,9 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
     fun run() = try {
         before()
         val arrives = between(0, 6)
+        // One day there is the build that takes the classic app's place. A device has it a little later, or not before the end.
+        val switches = START + between((arrives + 1) * Calendar.DAY_MS, days * Calendar.DAY_MS)
+        for (m in machines) if (chance(70)) m.switches = switches + between(0, 3 * Calendar.DAY_MS)
         for (day in 0 until days) repeat(random.nextInt(1, 5)) {
             val m = machines[intArrayOf(0, 0, 0, 1, 2, 2)[random.nextInt(6)]]
             val at = START + day * Calendar.DAY_MS + between(0, 14 * HOUR)
@@ -585,21 +680,32 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
                         m.online = false
                         later(between(60_000, 3 * HOUR)) { m.online = true }
                     }
-                    val first = if (day >= arrives && chance(if (m.preview.joined) 60 else 45)) m.preview else m.classic
+                    if (m.v2.isOld) m.takesTheNewBuild()
+                    val first = if (day >= arrives && chance(if (m.v2.joined) 60 else 45)) m.v2 else m.classic
                     first.use()
                     // A computer has room for both apps beside each other.
-                    if (m.windows && day >= arrives && chance(40)) later(between(0, 20_000)) { if (first.inView) m.pages().single { it !== first }.use() }
+                    if (m.windows && day >= arrives && chance(40)) later(between(0, 20_000)) { if (first.inView) oneOf(m.pages() - first).use() }
                 }
             }
         }
         play()
-        for (m in machines) m.online = true
+        for (m in machines) {
+            m.online = true
+            // Who does not have the build by now gets it in the end. And what a start has left is not lost, it only waits for the next one.
+            if (m.v2.preview) m.switches = Long.MAX_VALUE
+            if (m.cut) m.v2.close()
+        }
         for (page in pages) if (chance(50)) page.close()
-        everybodySyncs(2)
-        news = 0
-        everybodySyncs(1)
-        check(news == 0) { "all agree, and something new is still written" }
-        compare()
+        everybodyAgrees()
+        oneOfEach()
+        // In the end every device has the newer build, and whatever an older one has left is taken in as that one starts.
+        for (m in machines) {
+            m.switches = minOf(m.switches, now)
+            m.old?.close()
+            m.v2.close()
+        }
+        everybodyAgrees()
+        for (m in machines) check(m.rig.mine().isEmpty()) { "${m.name} has left ${m.rig.mine().keys} of the preview's" }
         oneOfEach()
     } catch (e: Throwable) {
         throw AssertionError("weeks of seed $seed, on day ${(now - START) / Calendar.DAY_MS}: ${e.message}", e)
@@ -607,11 +713,11 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
 
     /**
      * With nothing else to tell, a new set reaches everybody by itself, and so do a deletion, a preference and the end of a weight
-     * change. The classic app does it in the odd rounds and a preview in the even ones.
+     * change. The classic app does it in the odd rounds and v2 in the even ones.
      */
     private fun oneOfEach() {
         val joined = pages.filter { it.joined }
-        val page = oneOf(joined.filter { it.preview == (seed % 2 == 0) }.ifEmpty { joined })
+        val page = oneOf(joined.filter { it.v2 == (seed % 2 == 0) }.ifEmpty { joined })
         val things = listOf<Pair<String, (App) -> Unit>>(
             "logs one more" to { it.store.logSet(it.rules.entryFor(EXERCISES[0], JsonNumber(1))) },
             "deletes one more" to { app -> app.store.log().last().let { last -> app.store.deleteEntries { it === last } } },
@@ -653,9 +759,9 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
             check((holds.gone - tooLate) == (marks - tooLate)) { "$name, deletions: ${holds.gone - marks} too many, ${marks - holds.gone} missing" }
             check(holds.log == first.log && holds.prefs == first.prefs && holds.weights == first.weights && holds.gone == first.gone) { "$name and ${all[0].first} do not hold the same" }
         }
-        // And a preview that never joined holds what the classic app beside it holds, and what was done in it.
-        for (m in machines) if (!m.preview.joined && m.rig.mine().isNotEmpty()) {
-            val own = m.preview.own
+        // And a preview that has not joined holds what the classic app beside it holds, and what was done in it.
+        for (m in machines) if (!m.joined && m.rig.mine().isNotEmpty() && m.pages().any { it.preview }) {
+            val own = m.own
             val theirs = m.classic.held()
             val both = Book().also { book ->
                 book.sets += theirs.log.filterKeys { !own.isGone(it) } + own.alive().filterKeys { it !in theirs.gone }
@@ -664,7 +770,7 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
                 book.weights += theirs.weights
                 for ((key, text) in own.weights) book.weighed(key, text)
             }
-            val holds = m.preview.held()
+            val holds = heldByPreview(m)
             agrees("${m.name} v2 alone, sets", both.alive(), holds.log)
             agrees("${m.name} v2 alone, preferences", both.prefs, holds.prefs)
             agrees("${m.name} v2 alone, weight changes", both.weights, holds.weights)
@@ -672,7 +778,8 @@ internal class Weeks(private val seed: Int, private val days: Int = 21, private 
     }
 
     /** How many previews have joined, for a test that wants to know whether enough has happened. */
-    val joined: Int get() = machines.count { it.preview.joined }
+    var joined = 0
+        private set
     val sets: Int get() = everybody.sets.size
     val deletions: Int get() = everDeleted.size
 

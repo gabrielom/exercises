@@ -78,6 +78,8 @@ class RelaySetup(
     /** A setup code that a link has brought, for the field, or null. */
     val brought: String?,
     override val work: RelayWork?,
+    /** How many links have brought one. By that the same link, followed again, is news for a field that was typed in since. */
+    val links: Int,
 ) : RelayCard
 
 /** This device syncs through relays. */
@@ -148,6 +150,7 @@ class RelaySettings internal constructor(
             field = value
             tell()
         }
+    private var links = 0
     private var codeShown = false
         set(value) {
             field = value
@@ -186,7 +189,7 @@ class RelaySettings internal constructor(
         !sync.possible -> NoRelays
         // For as long as it is not sure that it goes through, the page stays as it is, with what was typed in the field.
         !sync.connected || working == RelayWork.STARTING || working == RelayWork.JOINING ->
-            RelaySetup(if (sync.connected) reported() else chosen.map { row(it, null, chosen.size) }, brought, working)
+            RelaySetup(if (sync.connected) reported() else chosen.map { row(it, null, chosen.size) }, brought, working, links)
         else -> RelayStatus(
             synced = ago(sync.lastSync()),
             devices = devices(),
@@ -279,13 +282,16 @@ class RelaySettings internal constructor(
      * once this device has joined, so that takes a tap.
      */
     internal fun bring(code: String): Boolean {
-        if (sync.connected) toast.say(ALREADY) else brought = code
+        if (sync.connected) toast.say(ALREADY) else {
+            links++
+            brought = code
+        }
         return true
     }
 
     /** "Copy", beside a code that a link has brought. */
     fun copyBrought() {
-        on<RelaySetup>()?.brought?.let(::copy)
+        on<RelaySetup>()?.brought?.let { copy(it, "Setup code copied — paste it into the Home Screen app") }
     }
 
     // ————— on a device that syncs —————

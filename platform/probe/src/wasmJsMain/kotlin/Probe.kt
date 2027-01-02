@@ -20,6 +20,7 @@ import exercises.core.Screens
 import exercises.core.SettingsPage
 import exercises.core.Socket
 import exercises.core.StorageException
+import exercises.core.Stage
 import exercises.core.Store
 import exercises.core.SyncResult
 import exercises.core.SyncSetup
@@ -438,9 +439,10 @@ fun main() {
                     }
                     ""
                 }
-                // Weeks of training (tests/v2/weeks.spec.cjs). The app starts beside the classic app, with a way to GitHub, and hears by itself when the page is put away. Of the time the test tells it, as a screen does.
+                // Weeks of training (tests/v2/weeks.spec.cjs). The app starts beside the classic app, or with "live" in its place, has a way to GitHub, and hears by itself when the page is put away. Of the time the test tells it, as a screen does.
                 "weeks.start" -> {
-                    app = App(storage, clock, device, player, routine, network = BrowserNetwork, host = BrowserHost).also { BrowserPage.onAwayAndBack(it::away, it::back) }
+                    val stage = if (a == "live") Stage.LIVE else Stage.PREVIEW
+                    app = App(storage, clock, device, player, routine, network = BrowserNetwork, host = BrowserHost, stage = stage).also { BrowserPage.onAwayAndBack(it::away, it::back) }
                     app!!.trouble() ?: ""
                 }
                 // When its sync is to begin by itself, and the tick that it wants then.

@@ -157,6 +157,9 @@ tasks.named<Test>("jvmTest") {
     inputs.dir(diffDir)
     systemProperty("exercises.diff.dir", diffDir.get().asFile.path)
     systemProperty("exercises.diff.cases", diffCases.get())
+    // How many times three weeks of training are played through on several devices (ManyWeeksTest).
+    systemProperty("exercises.weeks", providers.gradleProperty("exercises.weeks").getOrElse("100"))
+    providers.gradleProperty("exercises.weeks.seed").orNull?.let { systemProperty("exercises.weeks.seed", it) }
     // -Pexercises.diff.tally: each file of cases also says how many steps of every kind a case of it holds.
     // That is where the numbers come from that a file is held to (assertTheScreenWasUsed and its like).
     if (providers.gradleProperty("exercises.diff.tally").isPresent) systemProperty("exercises.diff.tally", "true")

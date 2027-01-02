@@ -668,7 +668,7 @@ Nineteen more, learned in milestone 4:
   already. Both values are worked out whichever is taken, so a call that is
   to be left out stands behind `if (m(<number>, true, false))`.
 
-Forty-five more, learned in milestone 5:
+Forty-seven more, learned in milestone 5:
 
 - The History screen is one of three pages (`HistoryPage` in `core/`):
   the log, nothing logged, Settings. `HistoryEngine.page` is the one that
@@ -848,6 +848,21 @@ Forty-five more, learned in milestone 5:
   (`Settings.first`). Every way into a sync goes through both. What a sync
   comes to carry beside sets, preferences and weight changes is looked at in
   `Preview.own` as well.
+- An Undo puts back what is not there (`Store.undelete`). A deletion that has
+  gone out counts for good, so a set whose deletion has gone out comes back as
+  a new one, a few milliseconds later (`Store.restoreEntries`). Whatever comes
+  to send the deletions somewhere says so before it does
+  (`Store.deletionsGoOut`).
+- Weeks of training are played through on three devices that share a gist:
+  many in the core's tests (`Weeks.kt`), and some in a browser with the classic
+  app itself (`tests/v2/weeks.spec.cjs`). Beside them a book is kept by rules of
+  its own. A change to what is merged, to when a sync begins, to an Undo or to
+  what the preview takes in, gives back or leaves out goes through a few
+  hundred rounds (`-Pexercises.weeks=300`) and a dozen in a browser
+  (`EXV2_WEEKS`) before it is pushed. Where a round stops, play it with every
+  step in words (`-Pexercises.weeks.seed`, `EXV2_WEEKS_TELL`) and find out
+  whether the app, the book or the step is wrong, before any of them is
+  changed.
 - The preview is a device of its own in the list that the gist keeps, named
   beside the classic app on the same phone (`PreviewDevice`, "iPhone v2"). At
   the cutover that name goes.
@@ -1116,6 +1131,7 @@ The core, against the classic's own code (`docs/rewrite/M1.md` says how):
 ./gradlew :core:jvmTest                                   # all 17,042 generated cases
 ./gradlew :core:jvmTest -Pexercises.diff.cases=600        # a quick run; -Pexercises.diff.seed=2 for other cases
 ./gradlew :core:jvmTest -Pexercises.diff.export=<backup file>   # the same from a real backup
+./gradlew :core:jvmTest -Pexercises.weeks=300 --tests 'exercises.core.ManyWeeksTest'   # weeks of training on three devices that sync, played 300 times
 node tools/diff-gen.mjs --explain A00042                  # one case that disagrees, every text in full (G00042: one on the Exercises screen, P00042: one on the player, V00042: one on the image viewer, R00042: one on the Routine screen, L00042: one on the History screen, D00042: one in Settings, N00042: one on sync)
 node tests/classic-harness.test.cjs                       # is Node's stand-in true to Chromium (needs the server below)
 ```
@@ -1146,7 +1162,7 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform network host fields
+playwright test -c tests --project chromium platform network host fields weeks
 ```
 
 The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`,

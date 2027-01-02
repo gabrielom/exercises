@@ -245,7 +245,7 @@ class HistoryEngine(
             is HistoryTarget.WeightChange -> nameOf(target.exercise)
         }
         toast.say("Deleted · $what") {
-            if (weights) store.restoreWeightChanges(removed) else store.restoreEntries(removed)
+            if (weights) store.restoreWeightChanges(removed) else store.undelete(removed)
             redraw()
         }
     }

@@ -592,6 +592,7 @@ class Recording {
     this.results = new Map();    // step number -> what a delete returned, for a later undo
     this.exports = [];           // backups of this device from earlier in the case, for an import
     this.undo = null;
+    this.gone = new Set();       // the sets whose deletion has gone out in a sync, since the page was loaded
     this.case = { id, seed: env.seed, zone: env.zone, offset: env.offset, initial: this.initial };
     // Cases named S are on the data functions alone. Any other case runs the whole app unless it says so.
     if (!app && id[0] !== 'S') this.case.app = false;
@@ -716,6 +717,12 @@ class Recording {
     const w = this.w;
     const chain = op.op === 'answer' ? this.answered : { act: op.op === 'h' ? op.act : 'itself' };
     for (const _ of sent) this.chains.push(chain);
+    for (const [, , , body] of sent) {
+      if (body === null) continue;
+      // A device that leaves writes the shared file back as it found it, which can be without a list.
+      const [file] = Object.values(JSON.parse(body).files);
+      for (const key of JSON.parse(file.content).deleted ?? []) this.gone.add(key);
+    }
     if (this.chains.length !== w.held.length) throw new Error(`${w.held.length} requests wait, and ${this.chains.length} are known of`);
     if (sent.length) x.net = this.text(JSON.stringify(sent));
     if (w.held.length) x.held = w.held.length;
@@ -736,6 +743,7 @@ class Recording {
     // Whoever asked GitHub is gone.
     this.chains = [];
     this.tapped = null;
+    this.gone = new Set();
     // The toast of the page before is gone, and its Undo with it.
     this.undo = null;
     this.fingers.clear();
@@ -1050,6 +1058,14 @@ const ALL_GONE = [0.7, async rec => {
   await rec.step({ op: 'resetAll' }, () => { rec.store.resetAll(); });
 }];
 
+/**
+ * A sync has taken along that one of these sets was deleted. An Undo that
+ * comes after it does not hold in the classic app: the next sync takes the
+ * set away again. In v2 it comes back as a new one (Store.restoreEntries), so
+ * no case goes that way, and GistSyncTest and WeeksTest hold what v2 does.
+ */
+const isOut = (rec, entries) => entries.some(e => rec.gone.has(logKey(e)));
+
 const DATA_STEPS = [
   [18, async (rec, r, env) => {
     const entry = r.chance(0.97) ? someSet(r, env) : { ...someSet(r, env), t: 5, d: 'x' };
@@ -1071,9 +1087,11 @@ const DATA_STEPS = [
     const kept = [...rec.results].filter(([, v]) => v.kind === 'entries');
     if (kept.length && r.chance(0.7)) {
       const [from, v] = r.pick(kept);
+      if (isOut(rec, v.value)) return;
       await rec.step({ op: 'restoreEntries', from }, () => { rec.store.restoreEntries(v.value); });
     } else if (r.chance(0.5)) {
       const entries = someLog(r, env, r.between(1, 3), rec.w.now);
+      if (isOut(rec, entries)) return;
       await rec.step({ op: 'restoreEntries', list: entries }, () => { rec.store.restoreEntries(rec.w.value(JSON.stringify(entries))); });
     } else {
       const none = r.pick(['null', 'empty']);

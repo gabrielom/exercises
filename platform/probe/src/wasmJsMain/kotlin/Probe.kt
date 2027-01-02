@@ -7,9 +7,12 @@ import exercises.core.CalendarDay
 import exercises.core.Chips
 import exercises.core.Drawn
 import exercises.core.GistSync
+import exercises.core.HistoryTarget
 import exercises.core.KeyPress
 import exercises.core.Layer
+import exercises.core.Message
 import exercises.core.Note
+import exercises.core.PlayerEngine
 import exercises.core.Request
 import exercises.core.Screens
 import exercises.core.SettingsPage
@@ -47,6 +50,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.math.abs
 
 // For the tests only. It puts one function on the page, `__probe.run`, which
 // takes the name of a call and up to two texts and answers with a text. That
@@ -166,6 +170,16 @@ fun main() {
     // The core's own sync over this browser's network, and the app without its screens, once a test has asked for them.
     var sync: GistSync? = null
     var app: App? = null
+
+    /** The message at the foot of the screen that the test has been told of. */
+    var said: Message? = null
+
+    /** An exercise is opened in the player, something is done there, and it is closed again. */
+    fun inPlayer(exercise: String, what: PlayerEngine.() -> Unit): String {
+        app!!.screens.show(Screens.EXERCISES)
+        app!!.player.run { open(listOf(exercise), 0); what(); close() }
+        return ""
+    }
     // How often the shell has said that something may have become otherwise.
     var heard = 0
     // The element that a test has laid over the page last, by the name it gave, and what the fields among them have said, in order.
@@ -416,6 +430,35 @@ fun main() {
                     }
                     ""
                 }
+                // Weeks of training (tests/v2/weeks.spec.cjs). The app starts beside the classic app, with a way to GitHub, and hears by itself when the page is put away. Of the time the test tells it, as a screen does.
+                "weeks.start" -> {
+                    app = App(storage, clock, device, player, routine, network = BrowserNetwork, host = BrowserHost).also { BrowserPage.onAwayAndBack(it::away, it::back) }
+                    app!!.trouble() ?: ""
+                }
+                // When its sync is to begin by itself, and the tick that it wants then.
+                "weeks.due" -> app!!.sync.dueAt.value?.toString() ?: ""
+                "weeks.tick" -> { app!!.tick(); "" }
+                // For how long the message at the foot stays, if it is another one than at the last asking. And its time has passed.
+                "weeks.says" -> app!!.toast.state.value.let { if (it == null || it === said) "" else { said = it; it.staysMs.toString() } }
+                "weeks.over" -> { said?.let(app!!.toast::over); "" }
+                "weeks.said" -> said?.text ?: ""
+                // What a user does there: a tile is ticked; an exercise is done in the player; its weight and its timer are changed there.
+                "weeks.tile" -> { app!!.screens.show(Screens.EXERCISES); app!!.grid.tick(a); "" }
+                "weeks.train" -> inPlayer(a) { done() }
+                "weeks.weigh" -> inPlayer(a) { toggleEditing(); repeat(abs(b.toInt())) { if (b.toInt() > 0) moreWeight() else lessWeight() } }
+                "weeks.timer" -> inPlayer(a) { toggleEditing(); setMode("time"); longerTimer() }
+                // A row of the History screen is deleted ("day:2027-01-15", "ex:2027-01-15:plank", "wc:2027-01-15:calf-press"), and the message that this brings offers to undo it.
+                "weeks.delete" -> {
+                    val (kind, day, exercise) = "$a:".split(':')
+                    app!!.screens.show(Screens.HISTORY)
+                    app!!.history.delete(when (kind) { "day" -> HistoryTarget.Day(day); "ex" -> HistoryTarget.OneExercise(day, exercise); else -> HistoryTarget.WeightChange(day, exercise) })
+                    ""
+                }
+                "weeks.undo" -> if (app!!.toast.state.value?.undo == null) "" else { app!!.toast.undo(); "undone" }
+                // Settings are opened, and a button of theirs is tapped: the recorded weight changes are cleared, or it syncs.
+                "weeks.settings" -> { app!!.screens.show(Screens.EXERCISES); app!!.screens.show(Screens.HISTORY); app!!.history.openSettings(); "" }
+                "weeks.clear" -> { app!!.settings.resetWeights(); app!!.settings.questions.yes(); "" }
+                "weeks.sync" -> { app!!.settings.syncNow(); "" }
                 "app.touched" -> { app!!.touched(); "" }
                 // What lies on top there, and under it which screen shows.
                 "app.shows" -> app!!.let { now ->

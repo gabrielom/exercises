@@ -28,4 +28,4 @@ jobs:
       - working-directory: tests
         env:
           EXV2_WEEKS: '1 2 3 4'
-        run: npx playwright test --project webkit v2/weeks --workers=4 --fully-parallel
+        run: npx playwright test --project=webkit v2/weeks --workers=4 --fully-parallel

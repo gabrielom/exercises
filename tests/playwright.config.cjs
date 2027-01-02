@@ -3,7 +3,7 @@
 // From this folder, after `npm ci` and `npx playwright install chromium webkit`:
 //
 //   npx playwright test                         both browsers
-//   npx playwright test --project chromium      one of them
+//   npx playwright test --project=chromium      one of them
 //   npx playwright test install                 one file
 //
 // Every worker starts a server of its own (tests/server.mjs) and every test

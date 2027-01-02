@@ -1146,7 +1146,7 @@ The shell, in Chromium and WebKit (`tests/v2/`, Playwright's test runner):
 cd tests
 npm ci && npx playwright install chromium webkit          # once
 npx playwright test                                       # every test in both browsers
-npx playwright test --project chromium update             # one browser, one file
+npx playwright test --project=chromium update             # one browser, one file
 ```
 
 Where Playwright is installed for the whole machine instead (the cloud
@@ -1162,7 +1162,7 @@ on GitHub:
 
 ```
 ./gradlew -Pexercises.withoutCompose :platform:probe:wasmJsBrowserDistribution
-playwright test -c tests --project chromium platform network host fields weeks
+playwright test -c tests --project=chromium platform network host fields weeks
 ```
 
 The tests of the screens (`real`, `routine`, `history`, `settings`, `sync`,

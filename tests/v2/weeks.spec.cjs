@@ -119,7 +119,8 @@ function onThePage(start) {
     clear: () => { settings(); tap('[data-act="reset-weights"]'); },
     sync: () => { settings(); button('[data-act="sync-now"]')?.click(); },
     connect: code => { settings(); button('#syncToken').value = code; tap('[data-act="sync-connect"]'); },
-    code: async () => (await import('/exercises/js/sync.js')).setupCode(),
+    code: () => globalThis.__classic.sync.setupCode(),
+    set: (key, value) => globalThis.__classic.store.set(key, value),
     says: () => button('#toast').textContent,
   };
   // v2, as its screens use it.
@@ -141,7 +142,6 @@ function onThePage(start) {
     took: count => soon('an answer was not read', () => over >= count),
     // This page knows what another page of the same browser has stored.
     sees: stored => soon('what another page has stored does not arrive', () => Object.entries(stored).every(([key, text]) => localStorage.getItem(key) === text)),
-    set: async (key, value) => (await import('/exercises/js/store.js')).set(key, value),
   };
 
   let started = false;
@@ -360,7 +360,11 @@ class Page {
     await this.tab.addInitScript(onThePage, weeks.now + on.ahead);
     await this.watched(async () => {
       await this.tab.goto(this.preview ? address(weeks.server) : weeks.server.classic);
-      if (!this.preview) return this.step();
+      if (!this.preview) {
+        // Its own modules, imported from here and not in onThePage: WebKit looks for what that one imports beside the test runner's script and not beside the page.
+        await this.tab.evaluate(async () => { globalThis.__classic = { store: await import('/exercises/js/store.js'), sync: await import('/exercises/js/sync.js') }; });
+        return this.step();
+      }
       await until(this.tab, () => document.getElementById('state').textContent === 'ready');
       await this.step('sees', on.classic.stored);
       expect(await this.step('start'), `${this.name} starts`).toBe('');

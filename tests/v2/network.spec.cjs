@@ -18,7 +18,7 @@ const http = require('node:http');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { test: base, expect, REPO, until, settled } = require('./support.cjs');
-const { SKIP, open, run, toldSoon, probeApp, loaded } = require('./probe.cjs');
+const { SKIP, open, run, toldSoon, probeApp, loaded, mayAsk } = require('./probe.cjs');
 const { ALLOWED, FILE, TOKEN, GITHUB, gitHubFor, shellThatMayAsk } = require('./github.cjs');
 
 const test = base.extend({
@@ -67,9 +67,6 @@ function classicAsking(hub) {
     return { gh, whole: file => ${whole} };
   })();`;
 }
-
-// What the probe's page may ask beside its own address, until the next test begins.
-const mayAsk = (server, ...addresses) => server.ctl('/__connect?to=' + encodeURIComponent(addresses.join(' ')));
 
 const mayBeAsked = async (page, ...addresses) => { const said = []; for (const address of addresses) said.push(await run(page, 'network.mayAsk', address)); return said; };
 const send = (page, request, breaking = '') => run(page, 'network.send', JSON.stringify(request), breaking);
